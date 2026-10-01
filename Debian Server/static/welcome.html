@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <!-- Section: Head: metadata, theme detection, shared styles -->
@@ -585,15 +585,6 @@
             setTimeout(startStatsPolling, 500);
         }
 
-        // Clear login inputs on page load to prevent browser autofill interference
-        document.addEventListener('DOMContentLoaded', function() {
-            setTimeout(function() {
-                const userField = document.getElementById('username');
-                const passField = document.getElementById('password');
-                if (userField) userField.value = '';
-                if (passField) passField.value = '';
-            }, 50);
-        });
     </script>
 </body>
 </html>
