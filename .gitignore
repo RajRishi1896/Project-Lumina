@@ -83,6 +83,8 @@ opencode.json
 # === Dev scratch (not part of the product) ===
 scripts/*
 !scripts/check_i18n.py
+!scripts/check_flutter_analysis.py
+!scripts/check_python_syntax.py
 _test.py
 check_db.py
 verify.py
