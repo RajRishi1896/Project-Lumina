@@ -1,20 +1,24 @@
 #!/bin/bash
 # Purpose: Restore the Lumina Hub from a backup created by backup_hub.sh.
-# Usage:   sudo ./restore_hub.sh backups/20260715_120000
+# Usage:   sudo bash ./restore_hub.sh backups/20260715_120000
 # Args:    $1 = path to backup directory (required)
-# Idempotent: No, overwrites existing data. Stop the server first.
-set -e
+# Idempotent: No, overwrites existing data after a checked service stop.
+set -euo pipefail
 
-if [ -z "$1" ]; then
-    echo "Usage: sudo ./restore_hub.sh <backup_directory>"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [ -z "${1:-}" ]; then
+    echo "Usage: sudo bash ./restore_hub.sh <backup_directory>"
     echo ""
     echo "Available backups:"
-    ls -1d backups/*/ 2>/dev/null || echo "  (none)"
+    ls -1d "$SCRIPT_DIR"/backups/*/ 2>/dev/null || echo "  (none)"
     exit 1
 fi
 
 BACKUP_DIR="$1"
-cd "$(dirname "$0")"
+if [[ "$BACKUP_DIR" != /* ]]; then
+    BACKUP_DIR="$SCRIPT_DIR/$BACKUP_DIR"
+fi
+cd "$SCRIPT_DIR"
 
 if [ ! -d "$BACKUP_DIR" ]; then
     echo "[ERROR] Backup directory not found: $BACKUP_DIR"
@@ -25,9 +29,8 @@ echo "[WARNING] This will OVERWRITE current data with the backup."
 echo "  Backup: $BACKUP_DIR"
 ls -lh "$BACKUP_DIR/"
 echo ""
-echo "  Restores: database (accounts, progress, enrollments),"
-echo "            profile icons, logs."
-echo "  NOT restored: uploaded files (re-upload from source)."
+echo "  Restores: database (accounts, progress, enrollments) and profile icons."
+echo "  NOT restored: uploaded files; archived logs are not automatically restored."
 echo ""
 read -p "Type 'RESTORE' to confirm: " CONFIRM
 if [ "$CONFIRM" != "RESTORE" ]; then
@@ -35,36 +38,43 @@ if [ "$CONFIRM" != "RESTORE" ]; then
     exit 1
 fi
 
-echo "[INFO] Stopping Lumina Hub service..."
-systemctl stop lumina-hub.service 2>/dev/null || true
-
-# 1. Restore database
-if [ -f "$BACKUP_DIR/hub.db" ]; then
-    echo "[INFO] Restoring database..."
-    mkdir -p data
-    cp "$BACKUP_DIR/hub.db" data/hub.db
-    echo "  -> hub.db restored"
-fi
-
-# 2. Restore profile icons
+# Validate the archive before the shell creates a missing data directory. The
+# transaction helper validates it again before stopping the service.
 if [ -f "$BACKUP_DIR/profile_icons.tar.gz" ]; then
-    echo "[INFO] Restoring profile icons..."
-    tar -xzf "$BACKUP_DIR/profile_icons.tar.gz" -C .
-    echo "  -> profile_icons/ restored"
+    python3 "$SCRIPT_DIR/restore_profile_icons.py" \
+        --validate-only "$BACKUP_DIR/profile_icons.tar.gz"
 fi
 
-# 3. Fix permissions
-chmod -R 755 profile_icons/ 2>/dev/null || true
+# Restore available state in one service-quiescence transaction. The helper
+# validates both inputs before stopping the service and retains rollback
+# copies until the service has started successfully.
+RESTORE_ARGS=(--service-unit lumina-hub.service)
+HAS_RESTORE_DATA=0
+if [ -f "$BACKUP_DIR/hub.db" ]; then
+    echo "[INFO] Restoring database through SQLite online backup..."
+    mkdir -p data
+    RESTORE_ARGS=("$BACKUP_DIR/hub.db" "$SCRIPT_DIR/data/hub.db" "${RESTORE_ARGS[@]}")
+    HAS_RESTORE_DATA=1
+else
+    echo "[WARNING] Backup has no hub.db; database was left unchanged."
+fi
 
-echo "[INFO] Starting Lumina Hub service..."
-systemctl start lumina-hub.service 2>/dev/null || echo "  -> Start manually: sudo systemctl start lumina-hub"
+if [ -f "$BACKUP_DIR/profile_icons.tar.gz" ]; then
+    RESTORE_ARGS+=(--profile-icons-archive "$BACKUP_DIR/profile_icons.tar.gz" --hub-root "$SCRIPT_DIR")
+    HAS_RESTORE_DATA=1
+fi
+
+if [ "$HAS_RESTORE_DATA" -eq 1 ]; then
+    python3 "$SCRIPT_DIR/restore_database.py" "${RESTORE_ARGS[@]}"
+fi
 
 echo ""
 echo "========================================="
 echo "  Restore complete from: $BACKUP_DIR"
 echo ""
 echo "  NOTE: Uploaded files (PDFs, videos, quizzes) were NOT backed up."
-echo "  Re-upload them from the original source via the teacher dashboard."
+echo "  Archived log files are not automatically restored."
+echo "  Re-upload files from the original source via the teacher dashboard."
 echo "  The database knows what files existed (titles, metadata) but the"
 echo "  actual files must be re-uploaded."
 echo "========================================="

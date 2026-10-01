@@ -3,14 +3,14 @@
 #          laptop can join a normal WiFi network via nmtui. The ethernet
 #          link and the hub API service (0.0.0.0:8000) stay untouched, so
 #          SSH access and the Lumina API keep working.
-# Usage:   sudo ./restore_ssh.sh
+# Usage:   sudo bash ./restore_ssh.sh
 # Args:    none
 # Idempotent: Yes, re-running is a no-op once the hotspot is down.
 set -e
 
 # nmcli needs root to modify system connections.
 if [ "$(id -u)" != "0" ]; then
-    echo "Run with sudo: sudo ./restore_ssh.sh"
+    echo "Run with sudo: sudo bash ./restore_ssh.sh"
     exit 1
 fi
 
