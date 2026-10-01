@@ -490,9 +490,15 @@
         let courseTopics = [];
         let editingTopicId = null;
 
-        // Pagination handlers: move the course page window and re-render.
-        function coursePrevPage() { if (_coursePage > 1) { _coursePage--; renderCourses(); } }
-        function courseNextPage() { const tp = Math.ceil(_courseFiltered.length / _coursePerPage); if (_coursePage < tp) { _coursePage++; renderCourses(); } }
+        /** Moves to the previous course page. @returns {void} */
+        function coursePrevPage() { if (_coursePage > 1) { _coursePage--; renderCourses(false); } }
+        /** Moves to the next course page. @returns {void} */
+        function courseNextPage() { const tp = Math.ceil(_courseFiltered.length / _coursePerPage); if (_coursePage < tp) { _coursePage++; renderCourses(false); } }
+        /**
+         * Changes the course page size.
+         * @param {string} val - Selected page size.
+         * @returns {void}
+         */
         function courseChangePerPage(val) { _coursePerPage = parseInt(val, 10) || 20; _coursePage = 1; renderCourses(); }
 
         /** Load course list from server */
@@ -507,8 +513,12 @@
             }
         }
 
-        /** Filter courses and render current page */
-        function renderCourses() {
+        /**
+         * Filters courses and renders the current page.
+         * @param {boolean} [resetPage=true] - Whether to return to page one.
+         * @returns {void}
+         */
+        function renderCourses(resetPage) {
             const filterSubject = document.getElementById('courseFilterSubject').value;
             const filterGrade = document.getElementById('courseFilterGrade').value;
             const searchVal = (document.getElementById('courseSearch').value || '').toLowerCase().trim();
@@ -516,7 +526,7 @@
             if (filterSubject !== 'ALL') _courseFiltered = _courseFiltered.filter(function(c) { return c.subject === filterSubject; });
             if (filterGrade !== 'ALL') _courseFiltered = _courseFiltered.filter(function(c) { return String(c.grade) === filterGrade; });
             if (searchVal) _courseFiltered = _courseFiltered.filter(function(c) { return (c.title || '').toLowerCase().includes(searchVal); });
-            _coursePage = 1;
+            if (resetPage !== false) _coursePage = 1;
             renderCoursePage();
         }
 
@@ -577,7 +587,7 @@
                 grades.forEach(function(g) {
                     const n = g.name;
                     const num = parseInt(n.replace(/\D/g, '')) || 0;
-                    gradeOpts += '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+                    gradeOpts += '<option value="' + num + '">' + esc(n) + '</option>';
                     gopts += '<option value="' + num + '">' + esc(n) + '</option>';
                 });
                 const gradeFilter = document.getElementById('courseFilterGrade');

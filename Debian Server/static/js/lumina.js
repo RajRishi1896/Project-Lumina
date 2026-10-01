@@ -394,7 +394,10 @@ function updatePagination(key, page, totalPages, total) {
     const pageInfo = document.getElementById(key + 'PageInfo');
     const prevBtn = document.getElementById('btn-' + key + 'PrevPage');
     const nextBtn = document.getElementById('btn-' + key + 'NextPage');
-    if (el) el.style.display = total > 0 ? 'flex' : 'none';
+    if (el) {
+        el.classList.toggle('hidden', total <= 0);
+        el.style.display = total > 0 ? 'flex' : 'none';
+    }
     if (pageInfo) pageInfo.textContent = __('settings.page_of', {current: page, total: totalPages});
     if (prevBtn) { prevBtn.disabled = page <= 1; prevBtn.style.opacity = page <= 1 ? '0.4' : '1'; }
     if (nextBtn) { nextBtn.disabled = page >= totalPages; nextBtn.style.opacity = page >= totalPages ? '0.4' : '1'; }
