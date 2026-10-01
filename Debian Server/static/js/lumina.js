@@ -1283,26 +1283,22 @@ function initNav() {
 
 
 
-/* ── SPA Navigation ────────────────────────────────────────────────────────── */
+/* ── Document Navigation ───────────────────────────────────────────────────── */
 // Registry lives on window so pages' inline scripts (which run during parse,
 // before this deferred file) can register their init functions on direct load.
 const _pageInitRegistry = window._pageInitRegistry = window._pageInitRegistry || {};
-const _pageCleanupFns = [];
-let _isNavigating = false;
 
 /**
- * Register a cleanup function called before SPA navigation.
- * Runs when navigateTo() replaces the current page; timers and listeners
- * registered by a page's init should be torn down here to avoid leaks.
- * @param {Function} fn - Cleanup function invoked before navigating away
+ * Compatibility hook for page scripts from the former SPA implementation.
+ * Full document navigation tears down the page and its listeners naturally.
+ * @param {Function} fn - Cleanup function accepted for compatibility.
+ * @returns {void}
  */
-window.registerPageCleanup = function(fn) { _pageCleanupFns.push(fn); };
+window.registerPageCleanup = function(fn) { void fn; };
 
 /**
  * Runs the current page's registered init function from _pageInitRegistry.
- * Called on DOMContentLoaded and after every SPA navigation. Pages register
- * in their inline script (they parse before this deferred file loads);
- * a missing registration logs an error instead of failing silently.
+ * @returns {void}
  */
 function initCurrentPage() {
     const path = location.pathname.replace(/\/+$/, '');
@@ -1316,59 +1312,16 @@ function initCurrentPage() {
 }
 
 /**
- * SPA navigation: fetch the target page, swap #app-content, inject its inline
- * scripts, run registered cleanups, then re-init nav and translations without
- * a full page reload. Falls back to a plain location change on any failure.
- * @param {string} url - Absolute path to fetch (e.g. '/static/courses')
- * @param {boolean} [pushHistory=true] - Whether to push a history state entry
- * @returns {Promise<void>}
+ * Navigate to a page as a normal document request. Page-local scripts declare
+ * top-level state, so keeping them in one document would redeclare bindings
+ * when revisiting a route. Full navigation also leaves URL/history ownership
+ * with the browser, including query strings and back/forward traversal.
+ * @param {string} url - Document path to open (e.g. '/static/courses').
+ * @returns {void}
  */
-async function navigateTo(url, pushHistory) {
-    if (pushHistory === undefined) pushHistory = true;
-    if (url === location.pathname) return;
-    if (_isNavigating) return; // prevent concurrent navigation
-    _isNavigating = true;
-    try {
-        const res = await fetch(url, { credentials: 'include' });
-        if (!res.ok) { window.location.href = url; return; }
-        const html = await res.text();
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const newApp = doc.getElementById('app-content');
-        const currApp = document.getElementById('app-content');
-        if (newApp && currApp) currApp.innerHTML = newApp.innerHTML;
-        if (pushHistory) history.pushState({ url: url }, '', url);
-        const newTitle = doc.querySelector('title');
-        if (newTitle) document.title = newTitle.textContent;
-        initNav();
-        await loadTranslations(currentLang);
-        applyLanguage();
-        // Run registered page cleanup functions before evaluating new scripts
-        _pageCleanupFns.forEach(function(fn) { try { fn(); } catch(e) {} });
-        _pageCleanupFns.length = 0;
-        // Register the fetched page's init: run its inline scripts natively via
-        // script injection (no eval, CSP-friendly, errors surface on their own
-        // line instead of being swallowed by an empty catch).
-        doc.querySelectorAll('script').forEach(function(script) {
-            if (!script.src) {
-                const el = document.createElement('script');
-                el.textContent = script.textContent;
-                document.body.appendChild(el);
-                el.remove();
-            }
-        });
-        loadWhoAmI();
-        initCurrentPage();
-    } catch (e) {
-        console.error('SPA navigation failed:', e);
-        window.location.href = url;
-    } finally {
-        _isNavigating = false;
-    }
+function navigateTo(url) {
+    window.location.assign(url);
 }
-
-window.addEventListener('popstate', function(e) {
-    if (e.state && e.state.url) navigateTo(e.state.url, false);
-});
 
 document.addEventListener('DOMContentLoaded', function() {
     try {
@@ -1395,17 +1348,4 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         initCurrentPage();
     });
-});
-
-/* Intercept sidebar and bottom-nav nav clicks for SPA */
-document.addEventListener('click', function(e) {
-    const link = e.target.closest('a');
-    if (!link) return;
-    const href = link.getAttribute('href');
-    if (!href || href.startsWith('http') || href.startsWith('//') || href.startsWith('#') || href.startsWith('/logout') || link.hasAttribute('download')) return;
-    const isNav = href.startsWith('/static/');
-    if (isNav) {
-        e.preventDefault();
-        navigateTo(href);
-    }
 });

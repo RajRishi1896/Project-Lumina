@@ -297,7 +297,7 @@
             </div>
         </div>
 
-        <!-- Quiz Modals (inside #app-content for SPA) -->
+        <!-- Section: Quiz modals: course quiz dialogs. -->
         <div id="quizBuilderModal" class="hidden popup modal-overlay transition">
         <div class="modal" style="max-width:800px;width:95%;">
             <div class="modal-header">
@@ -467,7 +467,7 @@
     <!-- Section: Toast Container -->
     <div id="globalToastContainer" class="toast-container"></div>
 
-    <script src="/static/js/lumina.js?v=16"></script>
+    <script src="/static/js/lumina.js?v=17"></script>
     <!-- Section: Inline Scripts: course CRUD, editor, quiz builder -->
     <script>
         let courses = [];
@@ -1890,8 +1890,7 @@
         // ── Init ──
         /**
          * Page bootstrap: load translations and initial data, then wire every
-         * button/input listener for the course editor. Registered as the
-         * SPA 'courses' page init via registerPageCleanup.
+         * button/input listener for the course editor.
          */
         const _initCourses = function() {
             loadTranslations(currentLang);

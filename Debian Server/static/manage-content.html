@@ -143,7 +143,7 @@
             </div>
         </div>
 
-        <!-- Section: Upload Resource Modal: inside app-content so SPA nav preserves it -->
+        <!-- Section: Upload Resource Modal -->
         <div id="uploadResourceModal" class="hidden popup modal-overlay">
             <div class="modal creation">
                 <h3 class="modal-title creation" style="margin-bottom:1.25rem;" data-i18n="content.upload_title">Upload Resource</h3>
@@ -365,7 +365,7 @@
             </div>
         </div>
 
-        <!-- Section: Add Topic Modal: inside app-content so SPA nav preserves it -->
+        <!-- Section: Add Topic Modal -->
         <div id="addTopicModal" class="hidden popup modal-overlay">
             <div class="modal creation">
                 <h3 class="modal-title creation" style="margin-bottom:1.25rem;" data-i18n="content.topics_modal_title">Add New Topic</h3>
@@ -438,7 +438,7 @@
     <!-- Section: Toast Container: global notification area (top-right, fixed) -->
     <div id="globalToastContainer" class="toast-container"></div>
 
-    <script src="/static/js/lumina.js?v=16"></script>
+    <script src="/static/js/lumina.js?v=17"></script>
     <!-- Section: Inline Scripts: resource CRUD, upload handler, topics -->
     <script>
         let allResources = [];
@@ -1559,7 +1559,6 @@
         /**
          * Page bootstrap: load translations and initial data, then wire the
          * upload modal, quiz builder, filters, tables, and edit modals.
-         * Registered as the SPA 'content' page init via registerPageCleanup.
          */
         const _initContent = function() {
             document.getElementById('btn-resourcePrevPage')?.addEventListener('click', resourcePrevPage);

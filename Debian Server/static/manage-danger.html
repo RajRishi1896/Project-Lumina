@@ -381,7 +381,7 @@
 
     <div id="bottomNav"></div>
 
-    <script src="/static/js/lumina.js?v=15"></script>
+    <script src="/static/js/lumina.js?v=17"></script>
     <script>
         let activeDangerScholars = [];
         let activeDangerTeachers = [];
@@ -1295,7 +1295,6 @@
         /**
          * Page bootstrap: load current user and danger-zone data, then wire
          * pagination, search inputs, and the action buttons on every table.
-         * Registered as the SPA 'danger' page init via registerPageCleanup.
          */
         const _initDanger = function() {
             document.getElementById('btn-studentPrevPage')?.addEventListener('click', studentPrevPage);
