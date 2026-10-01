@@ -30,19 +30,18 @@ void main() {
     expect(next.ease, closeTo(2.6, 0.001));
   });
 
-  test('ease clamps to [1.3, 3.0]', () {
-    expect(scheduleNext(ReviewGrade.easy, 2.9, 1, 0).ease, 3.0);
-    expect(scheduleNext(ReviewGrade.again, 1.3, 1, 0).ease, 1.3);
-  });
-
   test('interval never below 1', () {
     expect(scheduleNext(ReviewGrade.again, 1.3, 0, 0).intervalDays, 1);
   });
 
-  // Cases folded from test/fix_regressions_test.dart (rating-tile semantics).
-
-  test('brand-new card (ease 2.5, interval 0): Again/Hard/Good yield 1 day, Easy yields 4', () {
-    for (final grade in [ReviewGrade.again, ReviewGrade.hard, ReviewGrade.good]) {
+  test(
+      'brand-new card (ease 2.5, interval 0): Again/Hard/Good yield 1 day, Easy yields 4',
+      () {
+    for (final grade in [
+      ReviewGrade.again,
+      ReviewGrade.hard,
+      ReviewGrade.good
+    ]) {
       final next = scheduleNext(grade, 2.5, 0, 1000);
       expect(next.intervalDays, 1,
           reason: '$grade on a new card must produce the 1-day floor');
@@ -54,7 +53,9 @@ void main() {
     expect(easyNext.dueAt, 1000 + 4 * dayMs);
   });
 
-  test('Again always yields the minimum 1-day step regardless of prior interval', () {
+  test(
+      'Again always yields the minimum 1-day step regardless of prior interval',
+      () {
     expect(scheduleNext(ReviewGrade.again, 2.5, 7, 0).intervalDays, 1);
     expect(scheduleNext(ReviewGrade.again, 3.0, 365, 0).intervalDays, 1);
   });
@@ -65,7 +66,9 @@ void main() {
     expect(scheduleNext(ReviewGrade.easy, 2.5, 30, 0).intervalDays, 42);
   });
 
-  test('Easy beats Again/Hard for the same input, and beats Good when ease is low', () {
+  test(
+      'Easy beats Again/Hard for the same input, and beats Good when ease is low',
+      () {
     final lowEase = 10;
     expect(scheduleNext(ReviewGrade.good, 1.3, lowEase, 0).intervalDays, 13);
     expect(scheduleNext(ReviewGrade.easy, 1.3, lowEase, 0).intervalDays, 14);
@@ -79,20 +82,33 @@ void main() {
     );
     for (final ease in [1.3, 2.5, 3.0]) {
       final easyStep = scheduleNext(ReviewGrade.easy, ease, 20, 0).intervalDays;
-      expect(easyStep, greaterThan(scheduleNext(ReviewGrade.again, ease, 20, 0).intervalDays));
-      expect(easyStep, greaterThan(scheduleNext(ReviewGrade.hard, ease, 20, 0).intervalDays));
+      expect(
+          easyStep,
+          greaterThan(
+              scheduleNext(ReviewGrade.again, ease, 20, 0).intervalDays));
+      expect(
+          easyStep,
+          greaterThan(
+              scheduleNext(ReviewGrade.hard, ease, 20, 0).intervalDays));
     }
   });
 
-  test('ease clamps at [1.3, 3.0] with in-range values moving freely', () {
+  test('ease clamps at [1.3, 3.0] and moves in-range values by grade', () {
     expect(scheduleNext(ReviewGrade.easy, 2.95, 10, 0).ease, 3.0);
+    expect(scheduleNext(ReviewGrade.again, 1.3, 10, 0).ease, 1.3);
     expect(scheduleNext(ReviewGrade.easy, 2.5, 10, 0).ease, closeTo(2.6, 1e-9));
     expect(scheduleNext(ReviewGrade.hard, 2.5, 10, 0).ease, closeTo(2.4, 1e-9));
     expect(scheduleNext(ReviewGrade.good, 2.5, 10, 0).ease, 2.5);
   });
 
-  test('next interval grows monotonically with the current interval (Good/Easy/Hard)', () {
-    for (final grade in [ReviewGrade.hard, ReviewGrade.good, ReviewGrade.easy]) {
+  test(
+      'next interval grows monotonically with the current interval (Good/Easy/Hard)',
+      () {
+    for (final grade in [
+      ReviewGrade.hard,
+      ReviewGrade.good,
+      ReviewGrade.easy
+    ]) {
       int? previous;
       for (final current in [1, 2, 4, 8, 16, 32, 64]) {
         final step = scheduleNext(grade, 2.5, current, 0).intervalDays;

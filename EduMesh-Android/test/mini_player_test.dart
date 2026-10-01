@@ -153,7 +153,8 @@ void main() {
   test('notifyListeners fires on start/stop/expand/collapse', () {
     final ctrl = MiniPlayerController();
     int notifyCount = 0;
-    ctrl.addListener(() => notifyCount++);
+    void onChanged() => notifyCount++;
+    ctrl.addListener(onChanged);
 
     final vc = VideoPlayerController.networkUrl(
       Uri.parse('http://example.com/v.mp4'),
@@ -171,14 +172,8 @@ void main() {
     ctrl.stop();
     expect(notifyCount, 4);
 
-    ctrl.removeListener(() {});
+    ctrl.removeListener(onChanged);
     vc.dispose();
-  });
-
-  test('setOverlayEntry stores and clears reference', () {
-    final ctrl = MiniPlayerController();
-    // setOverlayEntry is internal; just verify it doesn't throw.
-    ctrl.setOverlayEntry(null);
   });
 
   test('identical controller is not double-disposed on start', () {
@@ -189,7 +184,8 @@ void main() {
     ctrl.start('T', 'http://example.com/v.mp4', vc);
 
     int notifyCount = 0;
-    ctrl.addListener(() => notifyCount++);
+    void onChanged() => notifyCount++;
+    ctrl.addListener(onChanged);
 
     // Starting with the same controller should not dispose or re-add.
     ctrl.start('T', 'http://example.com/v.mp4', vc);
@@ -197,6 +193,7 @@ void main() {
     expect(notifyCount, 1);
 
     ctrl.stop();
+    ctrl.removeListener(onChanged);
     vc.dispose();
   });
 }

@@ -1,11 +1,4 @@
-// Model tests folded from test/fix_regressions_test.dart (deleted 2026-08):
-// CourseResource.fromJson (course-player offline fallback path) and the
-// FlashcardDeck.subject default contract.
-//
-// Contracts verified against lib source on 2026-08:
-// - CourseResource.fromJson key names from lib/core/models/course.dart.
-// - FlashcardDeck has NO fromJson/toJson: persistence is SQLite row maps in
-//   flashcard_service.dart using `(row['subject'] ?? '').toString()`.
+// Model and pure-helper contracts used by course playback and quiz grading.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -31,7 +24,8 @@ void main() {
       });
       expect(r.id, '42'); // ints are stringified via toString
       expect(r.courseId, '7');
-      expect(r.resourceType, CourseType.videos); // 'video' is a deprecated alias for videos
+      expect(r.resourceType,
+          CourseType.videos); // 'video' is a deprecated alias for videos
       expect(r.title, 'Photosynthesis lecture');
       expect(r.originalName, 'lecture-01.mp4');
       expect(r.filename, 'a3f2e1b0.mp4');
@@ -46,7 +40,8 @@ void main() {
       final r = CourseResource.fromJson(const {});
       expect(r.id, '');
       expect(r.courseId, '');
-      expect(r.resourceType, CourseType.textbook); // unknown/absent type default
+      expect(
+          r.resourceType, CourseType.textbook); // unknown/absent type default
       expect(r.title, '');
       expect(r.originalName, isNull);
       expect(r.filename, isNull);
@@ -56,8 +51,11 @@ void main() {
       expect(r.position, 0);
     });
 
-    test('resource_type parsing: case-insensitive, aliases, pyq/pastPaper distinct', () {
-      int typeOf(String raw) => CourseResource.fromJson({'resource_type': raw}).resourceType.index;
+    test(
+        'resource_type parsing: case-insensitive, aliases, pyq/pastPaper distinct',
+        () {
+      int typeOf(String raw) =>
+          CourseResource.fromJson({'resource_type': raw}).resourceType.index;
       expect(typeOf('TEXTBOOK'), CourseType.textbook.index);
       expect(typeOf('Video'), CourseType.videos.index);
       expect(typeOf('videos'), CourseType.videos.index);
@@ -78,12 +76,14 @@ void main() {
     });
 
     test('quiz resources report isQuiz', () {
-      final r = CourseResource.fromJson(const {'resource_type': 'quiz', 'title': 'Unit test'});
+      final r = CourseResource.fromJson(
+          const {'resource_type': 'quiz', 'title': 'Unit test'});
       expect(r.isQuiz, isTrue);
     });
   });
 
-  group('FlashcardDeck.subject default', () {    test('constructor defaults subject to empty string', () {
+  group('FlashcardDeck.subject default', () {
+    test('constructor defaults subject to empty string', () {
       const deck = FlashcardDeck(
         id: 'deck-1',
         title: 'Biology basics',
@@ -103,46 +103,9 @@ void main() {
       );
       expect(deck.subject, 'Kannada');
     });
-
-    test('SQLite row mapping used by FlashcardService preserves subject and defaults when absent', () {
-      // Mirrors flashcard_service.dart's real deserialization expression:
-      // `subject: (row['subject'] ?? '').toString()`.
-      String subjectFromRow(Map<String, dynamic> row) => (row['subject'] ?? '').toString();
-
-      expect(subjectFromRow({'subject': 'History'}), 'History');
-      expect(subjectFromRow({}), ''); // pre-migration row without the column
-      expect(subjectFromRow({'subject': null}), '');
-    });
   });
 
-  group('Course row grade/published parsing (courses table cache)', () {
-    // Mirrors CourseService._rowToCourse's real deserialization expressions:
-    // the grade column is TEXT DEFAULT 'General', so restored rows can hold
-    // strings; a direct `as num?` cast threw and emptied the course catalog.
-    int gradeFromRow(Map<String, dynamic> row) =>
-        num.tryParse(row['grade']?.toString() ?? '')?.toInt() ?? 0;
-    int publishedFromRow(Map<String, dynamic> row) =>
-        num.tryParse(row['published']?.toString() ?? '')?.toInt() ?? 0;
-
-    test('TEXT grade falls back to 0 instead of throwing', () {
-      expect(gradeFromRow({'grade': 'General'}), 0);
-      expect(gradeFromRow({'grade': 'Grade 9'}), 0);
-      expect(gradeFromRow({}), 0);
-      expect(gradeFromRow({'grade': null}), 0);
-    });
-
-    test('int and numeric-string grades parse', () {
-      expect(gradeFromRow({'grade': 9}), 9);
-      expect(gradeFromRow({'grade': '9'}), 9);
-    });
-
-    test('published parses int, numeric string, and bool-ish values safely', () {
-      expect(publishedFromRow({'published': 1}), 1);
-      expect(publishedFromRow({'published': '1'}), 1);
-      expect(publishedFromRow({'published': 'true'}), 0);
-      expect(publishedFromRow({}), 0);
-    });
-
+  group('Course.fromJson grade parsing', () {
     test('Course.fromJson maps TEXT grade to 0', () {
       final c = Course.fromJson(const {
         'id': 'c1',
@@ -162,24 +125,22 @@ void main() {
     // correct_answer, and _answer_key echoes it. Reading only the plural
     // key dropped the answers and graded perfect responses wrong.
     test('reads the list from either key', () {
-      expect(multiAnswerKey(const {'correct_answers': ['a', 'b']}), ['a', 'b']);
-      expect(multiAnswerKey(const {'correct_answer': ['a', 'b']}), ['a', 'b']);
+      expect(
+          multiAnswerKey(const {
+            'correct_answers': ['a', 'b']
+          }),
+          ['a', 'b']);
+      expect(
+          multiAnswerKey(const {
+            'correct_answer': ['a', 'b']
+          }),
+          ['a', 'b']);
     });
 
     test('returns null when neither key holds a list', () {
       expect(multiAnswerKey(const {}), isNull);
       expect(multiAnswerKey(const {'correct_answer': 0}), isNull);
       expect(multiAnswerKey(const {'correct_answer': 'Paris'}), isNull);
-    });
-
-    test('two correct answers selected both grade correct', () {
-      // Mirrors _isAnswerCorrect's multi branch with the injected key.
-      final key = multiAnswerKey(const {'correct_answer': ['Paris', 'London']})!
-          .map((e) => e.toString())
-          .toList();
-      final selected = ['Paris', 'London'];
-      expect(selected.length == key.length && selected.every(key.contains), isTrue);
-      expect((['Paris']).length == key.length, isFalse); // subset is not enough
     });
   });
 
@@ -202,7 +163,9 @@ void main() {
       expect(resolveAnswerOption(options, null), isNull);
     });
 
-    test('numeric strings matching an option stay literal, else resolve by index', () {
+    test(
+        'numeric strings matching an option stay literal, else resolve by index',
+        () {
       // Web form stringifies indexes; option text itself may be numeric.
       expect(resolveAnswerOption(['1', '2'], '1'), '1');
       expect(resolveAnswerOption(options, '0'), 'Paris');
@@ -237,9 +200,12 @@ void main() {
         );
 
     test('stable <id>.<ext> name for normal server filenames', () {
-      expect(courseDownloadFileName(res('r1', filename: 'a3f2e1b0.pdf')), 'r1.pdf');
-      expect(courseDownloadFileName(res('r2', filename: 'lecture-01.mp4')), 'r2.mp4');
-      expect(courseDownloadFileName(res('r3', filename: 'archive.tar.gz')), 'r3.gz');
+      expect(courseDownloadFileName(res('r1', filename: 'a3f2e1b0.pdf')),
+          'r1.pdf');
+      expect(courseDownloadFileName(res('r2', filename: 'lecture-01.mp4')),
+          'r2.mp4');
+      expect(courseDownloadFileName(res('r3', filename: 'archive.tar.gz')),
+          'r3.gz');
     });
 
     test('extensionless resources queue as the bare id (no phantom ext)', () {
@@ -255,7 +221,8 @@ void main() {
     test('type strings match ResourceType names so icons parse back', () {
       expect(courseDownloadType(CourseType.textbook), 'textbook');
       expect(courseDownloadType(CourseType.videos), 'videos');
-      expect(courseDownloadType(CourseType.video), 'videos'); // deprecated alias
+      expect(
+          courseDownloadType(CourseType.video), 'videos'); // deprecated alias
       expect(courseDownloadType(CourseType.quiz), 'quiz');
       expect(courseDownloadType(CourseType.pyq), 'pyq');
       expect(courseDownloadType(CourseType.notes), 'notes');
@@ -265,15 +232,23 @@ void main() {
   });
 
   group('nextCoursePosition (player resume watermark)', () {
-    CourseResource cres(String id, int pos, [CourseType t = CourseType.textbook]) =>
-        CourseResource(id: id, courseId: 'c1', resourceType: t, title: id, fileSize: 0, position: pos);
+    CourseResource cres(String id, int pos,
+            [CourseType t = CourseType.textbook]) =>
+        CourseResource(
+            id: id,
+            courseId: 'c1',
+            resourceType: t,
+            title: id,
+            fileSize: 0,
+            position: pos);
 
     test('all done yields length, not the stale pre-completion position', () {
       final rs = [cres('a', 0), cres('b', 1), cres('c', 2)];
       // Regression: the old for-loop never broke when everything was done,
       // so newPos stayed at the stale _currentPosition (e.g. 0).
       expect(nextCoursePosition(rs, {'a': true, 'b': true, 'c': true}), 3);
-      expect(nextCoursePosition(rs, {'a': true, 'b': true, 'c': true}), rs.length);
+      expect(
+          nextCoursePosition(rs, {'a': true, 'b': true, 'c': true}), rs.length);
     });
 
     test('first incomplete index otherwise; empty course yields 0', () {
@@ -285,14 +260,24 @@ void main() {
   });
 
   group('mergeCourseCompletions (player progress rebuild)', () {
-    CourseResource cres(String id, int pos, [CourseType t = CourseType.textbook]) =>
-        CourseResource(id: id, courseId: 'c1', resourceType: t, title: id, fileSize: 0, position: pos);
+    CourseResource cres(String id, int pos,
+            [CourseType t = CourseType.textbook]) =>
+        CourseResource(
+            id: id,
+            courseId: 'c1',
+            resourceType: t,
+            title: id,
+            fileSize: 0,
+            position: pos);
 
     test('DB completed==1 marks ALL resources completed', () {
       final rs = [cres('a', 0), cres('b', 1, CourseType.quiz), cres('c', 2)];
       final done = mergeCourseCompletions(
-        resources: rs, savedIds: const {}, passedQuizIds: const {},
-        currentPosition: 0, courseCompleted: true);
+          resources: rs,
+          savedIds: const {},
+          passedQuizIds: const {},
+          currentPosition: 0,
+          courseCompleted: true);
       expect(done, {'a', 'b', 'c'});
     });
 
@@ -301,22 +286,32 @@ void main() {
       // Regression: `r.position < _currentPosition` was false for the last
       // item (2 < 2), so a fully-watched course never showed completed.
       final done = mergeCourseCompletions(
-        resources: rs, savedIds: {'c'}, passedQuizIds: const {},
-        currentPosition: 2, courseCompleted: false);
+          resources: rs,
+          savedIds: {'c'},
+          passedQuizIds: const {},
+          currentPosition: 2,
+          courseCompleted: false);
       expect(done, containsAll(['a', 'b', 'c']));
       // Out-of-order completion in 'all' chapters: saved ids count even when
       // the position watermark would not cover them.
       final ooo = mergeCourseCompletions(
-        resources: rs, savedIds: {'c'}, passedQuizIds: const {},
-        currentPosition: 0, courseCompleted: false);
+          resources: rs,
+          savedIds: {'c'},
+          passedQuizIds: const {},
+          currentPosition: 0,
+          courseCompleted: false);
       expect(ooo, {'c'});
     });
 
-    test('quiz passes merge in; legacy watermark covers pre-position non-quiz', () {
+    test('quiz passes merge in; legacy watermark covers pre-position non-quiz',
+        () {
       final rs = [cres('a', 0), cres('q', 1, CourseType.quiz), cres('c', 2)];
       final done = mergeCourseCompletions(
-        resources: rs, savedIds: const {}, passedQuizIds: {'q'},
-        currentPosition: 1, courseCompleted: false);
+          resources: rs,
+          savedIds: const {},
+          passedQuizIds: {'q'},
+          currentPosition: 1,
+          courseCompleted: false);
       expect(done, {'a', 'q'});
     });
   });

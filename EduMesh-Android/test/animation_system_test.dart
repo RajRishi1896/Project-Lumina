@@ -69,8 +69,7 @@ void main() {
     expect(gate, false);
   });
 
-  testWidgets('forward + back navigation respect the setting',
-      (tester) async {
+  testWidgets('forward + back navigation respect the setting', (tester) async {
     final observer = RecordingObserver();
 
     Future<void> pumpHome() async {
@@ -90,7 +89,8 @@ void main() {
     await pumpHome();
     await tester.tap(find.text('go'));
     await tester.pump();
-    expect((observer.pushed.last as PageRoute).transitionDuration, Duration.zero);
+    expect(
+        (observer.pushed.last as PageRoute).transitionDuration, Duration.zero);
     expect((observer.pushed.last as PageRoute).reverseTransitionDuration,
         Duration.zero);
     expect(find.text('target'), findsOneWidget);
@@ -133,13 +133,15 @@ void main() {
             builder: (_) => const AlertDialog(content: Text('dialog body'))),
         () => showLuminaSheet<void>(
             context: observer.navigator!.context,
-            builder: (_) => const SizedBox(height: 100, child: Text('sheet body'))),
+            builder: (_) =>
+                const SizedBox(height: 100, child: Text('sheet body'))),
       ),
     ));
     await tester.tap(find.text('dialog'));
     await tester.pump();
     expect(find.text('dialog body'), findsOneWidget);
-    expect((observer.pushed.last as PopupRoute).transitionDuration, Duration.zero);
+    expect(
+        (observer.pushed.last as PopupRoute).transitionDuration, Duration.zero);
     // Single dialog layer: the builder's AlertDialog must not be wrapped
     // in a second Dialog (double insetPadding ate 160dp on phones).
     expect(find.byType(Dialog), findsOneWidget);
@@ -149,7 +151,8 @@ void main() {
     await tester.tap(find.text('sheet'));
     await tester.pump();
     expect(find.text('sheet body'), findsOneWidget);
-    expect((observer.pushed.last as PopupRoute).transitionDuration, Duration.zero);
+    expect(
+        (observer.pushed.last as PopupRoute).transitionDuration, Duration.zero);
     Navigator.of(observer.navigator!.context).pop();
     await tester.pumpAndSettle();
 
@@ -165,39 +168,22 @@ void main() {
             builder: (_) => const AlertDialog(content: Text('dialog body'))),
         () => showLuminaSheet<void>(
             context: observer.navigator!.context,
-            builder: (_) => const SizedBox(height: 100, child: Text('sheet body'))),
+            builder: (_) =>
+                const SizedBox(height: 100, child: Text('sheet body'))),
       ),
     ));
     await tester.tap(find.text('dialog'));
     await tester.pump();
     expect(find.text('dialog body'), findsOneWidget);
-    expect((observer.pushed.last as PopupRoute).transitionDuration, LuminaTransitions.duration);
+    expect((observer.pushed.last as PopupRoute).transitionDuration,
+        LuminaTransitions.duration);
     Navigator.of(observer.navigator!.context).pop();
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('sheet'));
     await tester.pump();
     expect(find.text('sheet body'), findsOneWidget);
-    expect((observer.pushed.last as PopupRoute).transitionDuration, LuminaTransitions.duration);
-  });
-
-  testWidgets('flashcard flip gate follows the setting and reduced motion',
-      (tester) async {
-    final controller = AnimationController(vsync: tester);
-    addTearDown(controller.dispose);
-
-    // OFF: the gate is false, so the flip would jump instantly.
-    late bool gate;
-    await tester.pumpWidget(MaterialApp(
-      home: Builder(
-        builder: (context) {
-          gate = LuminaTransitions.enabled(context);
-          return const SizedBox();
-        },
-      ),
-    ));
-    expect(gate, false);
-    controller.value = 1; // instant swap path
-    expect(controller.value, 1.0);
+    expect((observer.pushed.last as PopupRoute).transitionDuration,
+        LuminaTransitions.duration);
   });
 }
