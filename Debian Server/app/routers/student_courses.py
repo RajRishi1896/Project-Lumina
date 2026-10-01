@@ -15,9 +15,8 @@ from app.routers.teacher_courses import COURSES_DIR
 
 router = APIRouter()
 
-# Question fields safe to send to students. Everything else (notably
-# correct_answer/correct_answers/explanation) is the answer key: grading
-# happens server-side in submit_quiz_attempt, which reloads this file.
+# Question fields displayed before submission. Offline keys are supplied
+# separately; the server independently grades synchronized answers.
 SAFE_QUESTION_FIELDS = frozenset({"id", "question", "type", "options", "image"})
 
 
@@ -29,7 +28,7 @@ def strip_answer_keys(questions: list) -> list:
 
     Returns:
         New list of dicts with only SAFE_QUESTION_FIELDS kept, so the
-        answer key never reaches the client.
+        displayed questions do not contain answer fields.
     """
     return [{k: v for k, v in q.items() if k in SAFE_QUESTION_FIELDS} for q in questions]
 
@@ -386,7 +385,7 @@ async def sync_progress(course_id: str, data: ProgressSync, student_id: str = De
 
 @router.get("/api/courses/{course_id}/quiz/{resource_id}", response_model=dict,
             summary="Get quiz JSON",
-            description="Returns the quiz JSON file for a course resource. Requires enrollment.",
+            description="Returns quiz questions and a separate _answer_key for offline grading. Requires enrollment; synchronized submissions are independently graded by the server.",
             tags=["Courses"],
             responses={401: {"description": "Unauthorized"}, 403: {"description": "Not enrolled"}, 404: {"description": "Quiz not found"}})
 async def get_quiz(course_id: str, resource_id: str, student_id: str = Depends(verify_student)):
@@ -398,7 +397,8 @@ async def get_quiz(course_id: str, resource_id: str, student_id: str = Depends(v
 
     Returns:
         Quiz JSON content with quiz_version field added and per-question
-        answer fields stripped: grading is server-side only.
+        answer fields separated into _answer_key for offline grading.
+        Downloaded keys are inspectable by the client; server scores are re-graded.
     Raises:
         HTTPException 403: If the student is not enrolled.
         HTTPException 404: If the quiz file does not exist.
@@ -432,10 +432,8 @@ async def get_quiz(course_id: str, resource_id: str, student_id: str = Depends(v
         if "image" not in q and "image_data" in q:
             q["image"] = q.pop("image_data")
 
-    # The _answer_key is sent with the quiz for offline grading (client
-    # cannot reach the server while offline). The Flutter UI never displays
-    # answers before the student submits — answers are only revealed in the
-    # results screen after _submitted = true.
+    # Offline grading requires a downloadable key. It is separated from
+    # displayed questions, but the client can inspect it before submission.
     quiz_inner["_answer_key"] = {
         q.get("id", f"q-{i}"): {
             k: v for k, v in q.items()
@@ -470,7 +468,9 @@ async def submit_quiz_attempt(course_id: str, resource_id: str, data: QuizAttemp
     # Idempotency check: an attempt belongs to its submitting student only
     existing = await db_fetch_one("SELECT * FROM quiz_attempts WHERE id = ?", (data.attempt_id,))
     if existing:
-        if existing["student_id"] != student_id:
+        if (existing["student_id"] != student_id
+                or existing["course_id"] != course_id
+                or existing["resource_id"] != resource_id):
             # 404 so the existence of another student's attempt is not leaked
             raise HTTPException(status_code=404, detail="Attempt not found.")  # i18n: user-facing error message
         return dict(existing)
@@ -501,10 +501,20 @@ async def submit_quiz_attempt(course_id: str, resource_id: str, data: QuizAttemp
     )
 
     row = await db_fetch_one("SELECT * FROM quiz_attempts WHERE id = ?", (data.attempt_id,))
+    # A competing insert may own this ID; check scope again before returning it.
+    if (row is None or row["student_id"] != student_id
+            or row["course_id"] != course_id or row["resource_id"] != resource_id):
+        raise HTTPException(status_code=404, detail="Attempt not found.")
     response = dict(row)
-    response["results"] = results
-    # Return the answer key ONLY after grading — never before submission.
     quiz_inner = quiz.get("quiz", quiz)
+    # A competing request may have stored different answers under this ID.
+    # Changed quiz versions cannot explain the persisted result reliably.
+    if (row["quiz_version"] or 1) != quiz_inner.get("quiz_version", 1):
+        return response
+    if row["answers_json"] != data.answers_json:
+        _, _, _, results = grade_quiz_detailed(quiz, row["answers_json"] or "")
+    response["results"] = results
+    # Attach grading details; offline downloads also include this key.
     response["_answer_key"] = {
         q.get("id", f"q-{i}"): {
             k: v for k, v in q.items()

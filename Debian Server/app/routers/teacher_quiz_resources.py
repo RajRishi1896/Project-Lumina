@@ -127,7 +127,7 @@ async def update_quiz_resource(resource_id: str, data: dict, teacher_user: str =
 
 @router.get("/api/quiz-resource/{resource_id}",
             summary="Get standalone quiz JSON", tags=["Quizzes"],
-            description="Returns the quiz definition JSON for a standalone resource. Legacy flat-format quizzes are wrapped for consistent client parsing.",
+            description="Returns quiz questions and a separate _answer_key for offline grading. Legacy flat-format quizzes are wrapped; the server independently grades synchronized submissions.",
             response_model=dict,
             responses={200: {"description": "Quiz JSON"}, 404: {"description": "Quiz resource not found"}})
 async def get_quiz_resource(resource_id: str, user: str = Depends(verify_user)):
@@ -135,7 +135,8 @@ async def get_quiz_resource(resource_id: str, user: str = Depends(verify_user)):
 
     Gated with ``verify_user`` (not teacher-only): the Flutter student app
     fetches standalone quizzes through this exact route
-    (``quiz_player_page.dart``), and grading happens server-side on submit.
+    (``quiz_player_page.dart``). A separate ``_answer_key`` enables offline
+    grading; the server independently grades synchronized submissions.
     Uses the resource's stored filename (``.quiz`` for new quizzes,
     ``.json`` for legacy quizzes).  Legacy flat format (no ``"quiz"``
     wrapper) is automatically wrapped for consistent client parsing.
@@ -188,6 +189,32 @@ async def get_quiz_resource(resource_id: str, user: str = Depends(verify_user)):
     return quiz_data
 
 
+def _standalone_attempt_response(row, quiz=None):
+    """Return stored attempt data and compatible grading details on replay."""
+    response = dict(row)
+    if quiz is None:
+        return response
+
+    quiz_inner = quiz.get("quiz", quiz)
+    # A changed quiz definition can no longer explain the stored score. Keep
+    # the persisted attempt contract without attaching contradictory details.
+    stored_version = row["quiz_version"] or 1
+    current_version = quiz_inner.get("quiz_version", 1)
+    if stored_version != current_version:
+        return response
+
+    _, _, _, stored_results = grade_quiz_detailed(quiz, row["answers_json"] or "")
+    response["results"] = stored_results
+    response["_answer_key"] = {
+        q.get("id", f"q-{i}"): {
+            k: v for k, v in q.items()
+            if k in ("correct_answer", "correct_answers")
+        }
+        for i, q in enumerate(quiz_inner.get("questions", []))
+    }
+    return response
+
+
 @router.post("/api/quiz-resource/{resource_id}/submit",
              summary="Submit a standalone quiz attempt", tags=["Quizzes"],
              description="Submits a quiz attempt. The score is re-graded server-side; the client's score is never trusted.",
@@ -197,12 +224,24 @@ async def submit_quiz_attempt(resource_id: str, data: dict, student_id: str = De
     """Submit a quiz attempt for a standalone resource.
     Stores in quiz_attempts table.
     """
-    existing = await db_fetch_one("SELECT * FROM quiz_attempts WHERE id = ?", (data.get("attempt_id", ""),))
+    attempt_id = data.get("attempt_id", "")
+    existing = await db_fetch_one("SELECT * FROM quiz_attempts WHERE id = ?", (attempt_id,))
     if existing:
-        if existing["student_id"] != student_id:
-            # 404 so the existence of another student's attempt is not leaked
+        if (existing["student_id"] != student_id
+                or existing["resource_id"] != resource_id
+                or existing["course_id"] != ""):
+            # 404 avoids leaking another student's attempt or a course-bound
+            # attempt through the standalone endpoint.
             raise HTTPException(status_code=404, detail="Attempt not found.")  # i18n: user-facing error message
-        return dict(existing)
+
+        # Idempotency survives resource deletion. Add grading details only
+        # when the original quiz file is still available and same-version.
+        resource = await db_fetch_one("SELECT filename FROM resources WHERE id = ?", (resource_id,))
+        if not resource:
+            return dict(existing)
+        quiz_path = os.path.join(UPLOAD_DIR, resource["filename"] or "")
+        quiz = await asyncio.to_thread(load_quiz_file, quiz_path)
+        return _standalone_attempt_response(existing, quiz)
 
     resource = await db_fetch_one("SELECT id, title, filename, resource_type, status FROM resources WHERE id = ?", (resource_id,))
     if not resource or resource["resource_type"] != "quiz" or resource["status"] != "approved":
@@ -213,10 +252,10 @@ async def submit_quiz_attempt(resource_id: str, data: dict, student_id: str = De
     quiz = await asyncio.to_thread(load_quiz_file, quiz_path)
     if quiz is None:
         raise HTTPException(status_code=404, detail="Quiz not found.")  # i18n: user-facing error message
-    score, passed, threshold, results = grade_quiz_detailed(quiz, data.get("answers_json", ""))
+    score, passed, threshold, _ = grade_quiz_detailed(quiz, data.get("answers_json", ""))
 
     await db_exec(
-        """INSERT INTO quiz_attempts (id, student_id, course_id, resource_id, attempt_number, score, passed, answers_json, started_at, submitted_at, time_taken_seconds, quiz_version, threshold_at_submission)
+        """INSERT OR IGNORE INTO quiz_attempts (id, student_id, course_id, resource_id, attempt_number, score, passed, answers_json, started_at, submitted_at, time_taken_seconds, quiz_version, threshold_at_submission)
            VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (data.get("attempt_id", ""), student_id, resource_id,
          data.get("attempt_number", 1), score,
@@ -226,19 +265,13 @@ async def submit_quiz_attempt(resource_id: str, data: dict, student_id: str = De
          threshold)
     )
 
-    row = await db_fetch_one("SELECT * FROM quiz_attempts WHERE id = ?", (data.get("attempt_id", ""),))
-    response = dict(row)
-    response["results"] = results
-    # Return the answer key ONLY after grading — never before submission.
-    quiz_inner = quiz.get("quiz", quiz)
-    response["_answer_key"] = {
-        q.get("id", f"q-{i}"): {
-            k: v for k, v in q.items()
-            if k in ("correct_answer", "correct_answers")
-        }
-        for i, q in enumerate(quiz_inner.get("questions", []))
-    }
-    return response
+    row = await db_fetch_one("SELECT * FROM quiz_attempts WHERE id = ?", (attempt_id,))
+    if (row is None or row["student_id"] != student_id
+            or row["resource_id"] != resource_id or row["course_id"] != ""):
+        # 404 avoids leaking whether another student owns the attempt id and
+        # prevents replaying an id against a different quiz resource.
+        raise HTTPException(status_code=404, detail="Attempt not found.")  # i18n: user-facing error message
+    return _standalone_attempt_response(row, quiz)
 
 
 @router.get("/api/quiz-resource/{resource_id}/best-score",
@@ -293,14 +326,13 @@ async def update_quiz_resource_best_score(resource_id: str, data: QuizBestScoreU
         raise HTTPException(status_code=403, detail="Attempt does not belong to this student.")  # i18n: user-facing error message
 
     new_score = min(data.score, attempt["score"] if attempt["score"] is not None else 0.0)
-    existing = await db_fetch_one(
-        "SELECT best_score FROM quiz_best_scores WHERE scholar_id = ? AND course_id = '' AND resource_id = ?",
-        (student_id, resource_id))
-    if existing and (existing["best_score"] or 0) >= new_score:
-        return {"status": "ok"}
     await db_exec(
         """INSERT INTO quiz_best_scores (scholar_id, course_id, resource_id, best_score, best_attempt_id, updated_at)
            VALUES (?, '', ?, ?, ?, datetime('now'))
-           ON CONFLICT(scholar_id, course_id, resource_id) DO UPDATE SET best_score = ?, best_attempt_id = ?, updated_at = datetime('now')""",
-        (student_id, resource_id, new_score, data.attempt_id, new_score, data.attempt_id))
+           ON CONFLICT(scholar_id, course_id, resource_id) DO UPDATE SET
+             best_score = excluded.best_score,
+             best_attempt_id = excluded.best_attempt_id,
+             updated_at = datetime('now')
+           WHERE excluded.best_score > COALESCE(quiz_best_scores.best_score, 0.0)""",
+        (student_id, resource_id, new_score, data.attempt_id))
     return {"status": "ok"}

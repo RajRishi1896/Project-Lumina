@@ -337,10 +337,14 @@ async def update_quiz_best_score(course_id: str, resource_id: str, data: QuizBes
         raise HTTPException(status_code=403, detail="Attempt does not belong to this student.")  # i18n: user-facing error message
 
     accepted_score = min(data.score, attempt["score"] if attempt["score"] is not None else 0.0)
-    existing = await db_fetch_one("SELECT best_score FROM quiz_best_scores WHERE scholar_id = ? AND course_id = ? AND resource_id = ?", (student_id, course_id, resource_id))
-    if existing and (existing["best_score"] or 0) >= accepted_score:
-        return {"status": "ok"}
     await db_exec(
-        "INSERT INTO quiz_best_scores (scholar_id, course_id, resource_id, best_score, best_attempt_id, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(scholar_id, course_id, resource_id) DO UPDATE SET best_score = ?, best_attempt_id = ?, updated_at = datetime('now')",
-        (student_id, course_id, resource_id, accepted_score, data.attempt_id, accepted_score, data.attempt_id))
+        """INSERT INTO quiz_best_scores
+           (scholar_id, course_id, resource_id, best_score, best_attempt_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(scholar_id, course_id, resource_id) DO UPDATE SET
+             best_score = excluded.best_score,
+             best_attempt_id = excluded.best_attempt_id,
+             updated_at = datetime('now')
+           WHERE excluded.best_score > COALESCE(quiz_best_scores.best_score, 0.0)""",
+        (student_id, course_id, resource_id, accepted_score, data.attempt_id))
     return {"status": "ok"}

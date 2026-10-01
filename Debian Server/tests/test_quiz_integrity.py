@@ -3,8 +3,8 @@
 Covers: server-side re-grading (client score/passed ignored), attempt
 ownership on idempotent resubmission, enrollment gating on progress sync,
 published-only course visibility, resource-type/status validation for
-standalone quiz submits, title updates persisting, answer keys stripped
-from every quiz-serving route, quiz answer-key JSON blocked on the /files
+standalone quiz submits, title updates persisting, answer fields stripped
+from displayed questions with separate offline keys, quiz answer-key JSON blocked on the /files
 mount, and best-score upserts bounded by server-graded attempts.
 """
 import json
@@ -297,7 +297,7 @@ def _assert_no_answer_keys(questions):
 
 @pytest.mark.asyncio
 async def test_course_quiz_served_without_answer_keys(client):
-    """GET course quiz strips the answer key; grading stays server-side."""
+    """GET course quiz separates displayed questions from offline keys."""
     _, token = await _make_student("stu_f1")
     cid = await _seed_course()
     rid = await _seed_course_quiz(cid, questions=ANSWER_KEY_QUESTIONS)
@@ -323,7 +323,7 @@ async def test_course_quiz_served_without_answer_keys(client):
 
 @pytest.mark.asyncio
 async def test_standalone_quiz_served_without_answer_keys(client):
-    """GET standalone quiz strips the answer key too."""
+    """GET standalone quiz strips answer fields from displayed questions."""
     rid = await _seed_standalone_quiz()
     _, token = await _make_student("stu_f2")
 

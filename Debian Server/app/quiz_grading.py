@@ -64,10 +64,9 @@ def grade_quiz(quiz: dict, answers_json: str):
 def grade_quiz_detailed(quiz: dict, answers_json: str):
     """Grade an attempt and return per-question results for post-submit review.
 
-    Quiz-serving routes strip the answer key, so the client cannot grade
-    locally. This returns everything the client needs to render the review
-    screen AFTER the attempt is stored: revealing the key at that point is
-    safe because the score was already computed server-side.
+    Quiz downloads include answer keys for offline practice. This response
+    supplies the server's authoritative review after storing the attempt;
+    scores and passing status are computed from the stored quiz definition.
 
     Args:
         quiz: Inner quiz dict with ``questions`` and ``pass_threshold``.
