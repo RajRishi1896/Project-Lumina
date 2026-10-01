@@ -490,4 +490,14 @@ class ApiClient {
     }
   }
 
+  /// Sets a local HTTP fixture endpoint for native integration workflows.
+  @visibleForTesting
+  static void resetResolutionForTesting(String baseUrl) {
+    _baseUrl = baseUrl;
+    _dio.options.baseUrl = baseUrl;
+    _initialized = true;
+    _initCompleter = null;
+    _resolveCompleter = null;
+    _lastResolveAttempt = DateTime.fromMillisecondsSinceEpoch(0);
+  }
 }

@@ -87,6 +87,7 @@ scripts/*
 !scripts/check_i18n.py
 !scripts/check_flutter_analysis.py
 !scripts/check_python_syntax.py
+!scripts/run_android_e2e.py
 _test.py
 check_db.py
 verify.py
