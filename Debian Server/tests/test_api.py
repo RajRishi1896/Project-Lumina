@@ -141,6 +141,15 @@ async def test_audit_change_settings_emits_event(admin_client):
 @pytest.mark.asyncio
 async def test_audit_force_reset_password_emits_event(admin_client):
     """Admin resetting a teacher password emits an audit event."""
+    created = await admin_client.post(
+        "/api/admin/create-teacher",
+        json={
+            "username": "audit_test_teacher",
+            "password": "Lumina2026",
+            "name": "Audit Test",
+        },
+    )
+    assert created.status_code == 200, created.text
     _clear_audit_log()
     resp = await admin_client.post("/teacher/reset-password/audit_test_teacher")
     assert resp.status_code == 200
