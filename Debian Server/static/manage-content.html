@@ -1359,20 +1359,30 @@
                 if (!checkedRadio) return showAlert(__('content.quiz.correct_required'), true);
                 correct_answer = parseInt(checkedRadio.dataset.optindex, 10);
             } else {
-                const optInputs = document.querySelectorAll('.q-opt-text');
-                options = Array.from(optInputs).map(function(inp) { return inp.value.trim(); }).filter(function(v) { return v; });
+                const optInputs = Array.from(document.querySelectorAll('.q-opt-text'));
+                const optionValues = optInputs.map(function(inp) { return inp.value.trim(); });
+                const validOptionIndexes = optionValues.reduce(function(indexes, value, index) {
+                    if (value) indexes.push(index);
+                    return indexes;
+                }, []);
+                options = validOptionIndexes.map(function(index) { return optionValues[index]; });
                 if (options.length < 2) return showAlert(__('content.quiz.options_required'), true);
                 const checkedInputs = document.querySelectorAll('.q-correct-opt:checked');
                 if (!checkedInputs.length) return showAlert(__('content.quiz.correct_required'), true);
-                const allOptInputs = Array.from(document.querySelectorAll('.q-opt-text'));
                 if (type === 'multi') {
                     correct_answer = Array.from(checkedInputs).map(function(cb) {
-                        const idx = allOptInputs.indexOf(cb.closest('div').querySelector('.q-opt-text'));
-                        return options[idx];
-                    }).filter(function(v) { return v !== undefined; });
+                        const input = cb.closest('div').querySelector('.q-opt-text');
+                        const originalIndex = optInputs.indexOf(input);
+                        const normalizedIndex = validOptionIndexes.indexOf(originalIndex);
+                        return normalizedIndex >= 0 ? options[normalizedIndex] : null;
+                    });
                 } else {
-                    const idx = allOptInputs.indexOf(checkedInputs[0].closest('div').querySelector('.q-opt-text'));
-                    correct_answer = idx;
+                    const input = checkedInputs[0].closest('div').querySelector('.q-opt-text');
+                    const originalIndex = optInputs.indexOf(input);
+                    correct_answer = validOptionIndexes.indexOf(originalIndex);
+                }
+                if ((!Array.isArray(correct_answer) && correct_answer < 0) || (Array.isArray(correct_answer) && correct_answer.some(function(v) { return v === null; }))) {
+                    return showAlert(__('content.quiz.correct_required'), true);
                 }
             }
             const q = { type: type, text: text, options: options, correct_answer: correct_answer, explanation: explanation };
