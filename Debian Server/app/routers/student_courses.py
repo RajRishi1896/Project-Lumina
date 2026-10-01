@@ -326,7 +326,7 @@ async def unenroll_course(course_id: str, student_id: str = Depends(verify_stude
 
 @router.put("/api/courses/{course_id}/progress", response_model=dict,
             summary="Sync course progress",
-            description="Upserts the student's progress for a course. Creates a row if none exists, updates if it does.",
+            description="Updates enrolled-course progress. Completion counts and completion status never decrease; current_position records the latest request.",
             tags=["Courses"],
             responses={401: {"description": "Unauthorized"}, 404: {"description": "Course not published or student not enrolled"}})
 async def sync_progress(course_id: str, data: ProgressSync, student_id: str = Depends(verify_student)):
@@ -338,7 +338,11 @@ async def sync_progress(course_id: str, data: ProgressSync, student_id: str = De
             and completed (1 once the whole course is finished).
 
     Returns:
-        Updated progress dict with total_resources as the authoritative live count.
+        Updated progress with cumulative completion and the live resource count.
+
+    Raises:
+        HTTPException: 401 without authentication; 404 for an unavailable course
+            or enrollment removed before the update.
     """
     # Verify course exists and is published: unpublished courses are invisible to students
     course = await db_fetch_one("SELECT id FROM courses WHERE id = ? AND published = 1", (course_id,))
@@ -354,18 +358,29 @@ async def sync_progress(course_id: str, data: ProgressSync, student_id: str = De
 
     live_row = await db_fetch_one("SELECT COUNT(*) FROM course_resources WHERE course_id = ?", (course_id,))
     live = live_row[0] if live_row else 0
+    # Completion is cumulative. An older offline sync may arrive after a
+    # newer one, so it must not lower completed_count or clear completed.
+    # current_position is a navigation location and can legitimately move
+    # backwards, so it continues to follow the latest accepted request.
     await db_exec(
-        "UPDATE course_progress SET current_position = ?, completed_count = ?, completed = ?, total_resources = ?, last_synced = datetime('now') WHERE student_id = ? AND course_id = ?",
+        "UPDATE course_progress SET current_position = ?, completed_count = MAX(COALESCE(completed_count, 0), ?), completed = MAX(COALESCE(completed, 0), ?), total_resources = ?, last_synced = datetime('now') WHERE student_id = ? AND course_id = ?",
         (data.current_position, data.completed_count, data.completed, live, student_id, course_id)
     )
 
+    progress = await db_fetch_one(
+        "SELECT current_position, completed_count, completed, enrolled_at FROM course_progress WHERE student_id = ? AND course_id = ?",
+        (student_id, course_id))
+    if not progress:
+        # The enrollment may have been removed while this sync was in flight.
+        raise HTTPException(status_code=404, detail="Not enrolled in this course.")  # i18n: user-facing error message
+
     return {
-        "current_position": data.current_position,
-        "completed_count": data.completed_count,
+        "current_position": progress["current_position"],
+        "completed_count": progress["completed_count"],
         "total_resources": live,
-        "completed": data.completed,
+        "completed": progress["completed"],
         "last_synced": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-        "enrolled_at": enrolled["enrolled_at"],
+        "enrolled_at": progress["enrolled_at"],
     }
 
 
