@@ -72,6 +72,7 @@ coverage/
 *.md
 !README.md
 !docs/adr/ADR-006-hotspot-http.md
+!docs/adr/ADR-007-browser-journeys.md
 
 # === Ocode plugins ===
 hooks/
