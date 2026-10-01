@@ -1,7 +1,12 @@
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../../core/models/zim_article_model.dart';
 import '../../core/network/api_client.dart';
+import '../../core/storage/db_helper.dart';
 
 /// Saves a ZIM article's HTML and assets to disk as separate files.
 ///
@@ -18,16 +23,25 @@ class ZimDownloadHelper {
   /// Directory name prefix for saved articles.
   static const _dirPrefix = 'zim_';
 
-  /// Returns the article directory path for [articleId].
-  static Future<String> _articleDir(String articleId) async {
+  /// Returns the archive-scoped article directory path.
+  static Future<String> _articleDir(String articleId, String archiveId,
+      String profile) async {
+    final profileToken = sha256.convert(utf8.encode(profile)).toString();
     final dir = await getApplicationDocumentsDirectory();
-    return '${dir.path}/$_dirPrefix$articleId';
+    final key = ZimArticleKey(archiveId: archiveId, articleId: articleId);
+    final articleToken = sha256.convert(utf8.encode(key.encoded)).toString();
+    return p.join(dir.path, 'LuminaZim', profileToken, '$_dirPrefix$articleToken');
   }
 
   /// Returns the `index.html` path for a saved article, or null.
-  static Future<String?> findSavedArticle(String articleId) async {
+  static Future<String?> findSavedArticle({
+    required String articleId,
+    required String archiveId,
+  }) async {
+    if (articleId.isEmpty || archiveId.isEmpty) return null;
     try {
-      final adir = await _articleDir(articleId);
+      final profile = DBHelper().activeProfileStorageKey;
+      final adir = await _articleDir(articleId, archiveId, profile);
       final file = File('$adir/index.html');
       if (await file.exists()) return file.path;
     } catch (_) {}
@@ -41,15 +55,32 @@ class ZimDownloadHelper {
   static Future<String> saveArticle({
     required String articleId,
     required String archiveId,
+    int? sessionGeneration,
   }) async {
+    if (articleId.isEmpty || archiveId.isEmpty) {
+      throw ArgumentError('A ZIM article requires archive and article IDs.');
+    }
+    final generation = sessionGeneration ?? ApiClient.sessionGeneration;
+    final profileStorageKey = DBHelper().activeProfileStorageKey;
+    if (generation != ApiClient.sessionGeneration) {
+      throw StateError('Profile changed before saving ZIM article.');
+    }
     final res = await ApiClient.get('/zim/page', queryParameters: {
       'article_id': articleId,
       'archive_id': archiveId,
-    }).timeout(const Duration(seconds: 10));
+    }, sessionGeneration: generation).timeout(const Duration(seconds: 10));
+    if (generation != ApiClient.sessionGeneration ||
+        profileStorageKey != DBHelper().activeProfileStorageKey) {
+      throw StateError('Profile changed while saving ZIM article.');
+    }
     var html = res.data['html'] as String? ?? '';
     if (html.isEmpty) throw Exception('Empty article HTML');
 
-    final adir = await _articleDir(articleId);
+    final adir = await _articleDir(articleId, archiveId, profileStorageKey);
+    if (generation != ApiClient.sessionGeneration ||
+        profileStorageKey != DBHelper().activeProfileStorageKey) {
+      throw StateError('Profile changed while saving ZIM article.');
+    }
     final assetsDir = Directory('$adir/assets');
     await assetsDir.create(recursive: true);
 
@@ -66,10 +97,20 @@ class ZimDownloadHelper {
           final assetResp = await ApiClient.getBinary('/zim/asset', queryParameters: {
             'archive_id': archiveId,
             'path': assetPath,
-          }).timeout(const Duration(seconds: 5));
+          }, sessionGeneration: generation).timeout(const Duration(seconds: 5));
+          if (generation != ApiClient.sessionGeneration ||
+              profileStorageKey != DBHelper().activeProfileStorageKey) {
+            return;
+          }
           if (assetResp.data == null || assetResp.data!.isEmpty) return;
           // Sanitize the full ZIM path into a flat filename.
-          final safeName = assetPath.replaceAll('/', '__');
+          final extension = p.posix.extension(p.posix.basename(assetPath));
+          final safeExtension = RegExp(r'^\.[A-Za-z0-9]{1,10}$')
+                  .hasMatch(extension)
+              ? extension.toLowerCase()
+              : '';
+          final safeName =
+              '${sha256.convert(utf8.encode(assetPath))}$safeExtension';
           final assetFile = File('${assetsDir.path}/$safeName');
           await assetFile.writeAsBytes(assetResp.data!);
           html = html.replaceAll(fullUrl, 'assets/$safeName');
@@ -79,6 +120,10 @@ class ZimDownloadHelper {
       }));
     }
 
+    if (generation != ApiClient.sessionGeneration ||
+        profileStorageKey != DBHelper().activeProfileStorageKey) {
+      throw StateError('Profile changed while saving ZIM article.');
+    }
     final file = File('$adir/index.html');
     await file.writeAsString(html);
     debugPrint('ZimDownloadHelper: saved $articleId → ${file.path} '
@@ -87,9 +132,15 @@ class ZimDownloadHelper {
   }
 
   /// Deletes a saved article and its assets directory.
-  static Future<void> deleteArticle(String articleId) async {
+  static Future<void> deleteArticle({
+    required String articleId,
+    required String archiveId,
+    String? profileStorageKey,
+  }) async {
+    if (articleId.isEmpty || archiveId.isEmpty) return;
     try {
-      final adir = Directory(await _articleDir(articleId));
+      final profile = profileStorageKey ?? DBHelper().activeProfileStorageKey;
+      final adir = Directory(await _articleDir(articleId, archiveId, profile));
       if (await adir.exists()) await adir.delete(recursive: true);
     } catch (_) {}
   }

@@ -4,11 +4,11 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/lumina_colors.dart';
 import '../../core/constants/app_spacing.dart';
 import '../../core/models/resource_model.dart';
+import '../../core/models/zim_article_model.dart';
+import '../../core/network/api_client.dart';
 import '../../core/storage/db_helper.dart';
 import '../../core/utils/file_utils.dart';
 import '../../shared/services/download_service.dart';
@@ -16,7 +16,6 @@ import '../../shared/services/download_queue.dart';
 import '../../shared/services/zim_download_helper.dart';
 import '../../shared/services/zim_sync_service.dart';
 import '../../features/dashboard/presentation/kiwix_view.dart';
-import '../../core/network/api_client.dart';
 import '../../core/services/recent_resources.dart';
 import 'pdf_viewer_page.dart';
 import 'video_player_page.dart';
@@ -78,9 +77,10 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
   }
 
   Future<void> _delete(String resourceId, String title, Map<String, dynamic> item) async {
+    final generation = ApiClient.sessionGeneration;
     final tt = Theme.of(context).textTheme;
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showLuminaDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.deleteDownloadDialogTitle),
@@ -91,30 +91,27 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
         ],
       ),
     );
-    if (confirmed == true) {
-      final isZim = item['is_zim'] == true;
-      if (isZim) {
-        final articleId = (item['article_id'] as String?) ?? '';
-        if (articleId.isNotEmpty) {
-          // Delete the article directory from disk.
-          await ZimDownloadHelper.deleteArticle(articleId);
-          // Reset the download flag in the local DB.
-          final db = await DBHelper().database;
-          await db.update('zim_articles_local', {'is_downloaded': 0},
-              where: 'article_id = ?', whereArgs: [articleId]);
-          // Update the in-memory set so the browse UI stops showing it as downloaded.
-          ZimSyncService.instance.unmarkDownloaded(articleId);
-          // Remove cached page preference.
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.remove('zim_page_$articleId');
-          } catch (_) {}
-        }
-      } else {
-        await DownloadService().deleteDownload(resourceId);
-      }
-      unawaited(_load());
+    if (generation != ApiClient.sessionGeneration ||
+        confirmed != true ||
+        !mounted) {
+      return;
     }
+    final isZim = item['is_zim'] == true;
+    if (isZim) {
+      final articleId = (item['article_id'] as String?) ?? '';
+      final archiveId = (item['archive_id'] as String?) ?? '';
+      if (articleId.isNotEmpty && archiveId.isNotEmpty) {
+        await ZimSyncService.instance.removeDownloaded(
+          articleId,
+          archiveId: archiveId,
+          sessionGeneration: generation,
+        );
+      }
+    } else {
+      await DownloadService().deleteDownload(resourceId);
+    }
+    if (generation != ApiClient.sessionGeneration || !mounted) return;
+    unawaited(_load());
   }
 
   @override
@@ -205,28 +202,19 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                               icon: Icon(Icons.open_in_new, color: cs.primary, size: 20),
                               onPressed: () async {
                                 final articleId = item['article_id'] as String? ?? '';
-                                if (articleId.isEmpty) return;
-                                // New file-based save first (matches
-                                // ZimDownloadHelper.saveArticle), then legacy.
-                                final savedPath = await ZimDownloadHelper.findSavedArticle(articleId);
+                                final archiveId = item['archive_id'] as String? ?? '';
+                                if (articleId.isEmpty || archiveId.isEmpty) return;
+                                final savedPath = await ZimDownloadHelper.findSavedArticle(
+                                  articleId: articleId,
+                                  archiveId: archiveId,
+                                );
                                 if (savedPath != null && context.mounted) {
-                                  unawaited(RecentResources.record(articleId, title, 'kiwix'));
+                                  final key = ZimArticleKey(archiveId: archiveId, articleId: articleId);
+                                  unawaited(RecentResources.record(key.resourceId, title, 'kiwix'));
                                   unawaited(Navigator.push(context, luminaRoute(
                                     builder: (_) => KiwixView(filePath: savedPath, title: title),
                                   )));
                                   return;
-                                }
-                                String? html;
-                                try {
-                                  final dir = await getApplicationDocumentsDirectory();
-                                  final file = File('${dir.path}/zim_${articleId.replaceAll('/', '_')}.html');
-                                  if (await file.exists()) html = await file.readAsString();
-                                } catch (_) {}
-                                if (html != null && context.mounted) {
-                                  unawaited(RecentResources.record(articleId, title, 'kiwix'));
-                                  unawaited(Navigator.push(context, luminaRoute(
-                                    builder: (_) => KiwixView(initialHtml: html, title: title, baseUrl: ApiClient.baseUrl),
-                                  )));
                                 }
                               },
                             ),
@@ -353,14 +341,17 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
       return;
     }
     final articleId = item['article_id'] as String? ?? '';
-    if (articleId.isEmpty) return;
-    // New file-based save first (matches ZimDownloadHelper.saveArticle),
-    // then the legacy single-file and prefs formats.
-    final savedPath = await ZimDownloadHelper.findSavedArticle(articleId);
+    final archiveId = item['archive_id'] as String? ?? '';
+    if (articleId.isEmpty || archiveId.isEmpty) return;
+    final key = ZimArticleKey(archiveId: archiveId, articleId: articleId);
+    final savedPath = await ZimDownloadHelper.findSavedArticle(
+      articleId: articleId,
+      archiveId: archiveId,
+    );
     if (savedPath != null) {
       if (!mounted) return;
       unawaited(RecentResources.record(
-          articleId, item['title'] as String? ?? '', 'kiwix'));
+          key.resourceId, item['title'] as String? ?? '', 'kiwix'));
       unawaited(Navigator.push(
           context,
           luminaRoute(
@@ -370,16 +361,6 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
           )));
       return;
     }
-    String? html;
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/zim_${articleId.replaceAll('/', '_')}.html');
-      if (await file.exists()) html = await file.readAsString();
-    } catch (_) {}
-    if (html == null || !mounted) return;
-    unawaited(RecentResources.record(articleId, item['title'] as String? ?? '', 'kiwix'));
-    unawaited(Navigator.push(context, luminaRoute(
-      builder: (_) => KiwixView(initialHtml: html, title: item['title'] as String? ?? '', baseUrl: ApiClient.baseUrl),
-    )));
+    if (!mounted) return;
   }
 }

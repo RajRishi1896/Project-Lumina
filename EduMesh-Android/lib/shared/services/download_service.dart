@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
 import 'package:dio/dio.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
 import '../../core/network/api_client.dart';
 import '../../core/storage/db_helper.dart';
 import 'share_server.dart';
@@ -15,6 +19,8 @@ enum DownloadErrorCode {
   rangeNotSupported,
   storageFull,
   emptyResponse,
+  cancelled,
+  staleSession,
   network,
   unknown,
 }
@@ -28,15 +34,28 @@ class DownloadError implements Exception {
   DownloadError(this.code, [this.detail]);
 
   @override
-  String toString() => detail == null ? 'DownloadError.${code.name}' : 'DownloadError.${code.name}: $detail';
+  String toString() => detail == null
+      ? 'DownloadError.${code.name}'
+      : 'DownloadError.${code.name}: $detail';
 }
 
 /// Downloads resource files to local storage with resumable `.part` staging.
 class DownloadService {
+  static final Map<CancelToken, Completer<void>> _trackedDownloads = {};
 
-  Future<String> get _localPath async {
+  /// Cancels and waits for direct tracked downloads before a profile change.
+  static Future<void> cancelTrackedDownloads() async {
+    final active = Map<CancelToken, Completer<void>>.of(_trackedDownloads);
+    for (final token in active.keys) {
+      token.cancel('Profile changed');
+    }
+    await Future.wait(active.values.map((done) => done.future));
+  }
+
+  Future<String> _profileDirectory(String profileStorageKey) async {
     final directory = await getApplicationDocumentsDirectory();
-    final path = '${directory.path}/LuminaResources';
+    final profileToken = sha256.convert(utf8.encode(profileStorageKey)).toString();
+    final path = p.join(directory.path, 'LuminaResources', profileToken);
     final dir = Directory(path);
     if (!await dir.exists()) {
       await dir.create(recursive: true);
@@ -44,25 +63,87 @@ class DownloadService {
     return path;
   }
 
-  /// Streams [url] to a file named [fileName], resuming partially downloaded
-  /// `.part` files when the server supports ranges. Returns the saved [File].
-  Future<File?> downloadFile(String url, String fileName, {Function(int, int)? onProgress}) async {
+  String _resourceFileName(String resourceId, String suggestedName, String url) {
+    String? extensionFrom(String value) {
+      final parsed = Uri.tryParse(value);
+      final candidate = parsed != null && parsed.pathSegments.isNotEmpty
+          ? parsed.pathSegments.last
+          : value;
+      final basename = p.basename(candidate.replaceAll('\\', '/'));
+      final match = RegExp(r'\.([A-Za-z0-9]{1,8})$').firstMatch(basename);
+      return match?.group(1)?.toLowerCase();
+    }
+
+    final extension = extensionFrom(suggestedName) ?? extensionFrom(url);
+    final resourceToken = sha256.convert(utf8.encode(resourceId)).toString();
+    return '$resourceToken${extension == null ? '' : '.$extension'}';
+  }
+
+  Future<String> _resourcePath({
+    required String resourceId,
+    required String suggestedName,
+    required String url,
+    required String profileStorageKey,
+  }) async {
+    if (resourceId.trim().isEmpty) {
+      throw ArgumentError.value(resourceId, 'resourceId', 'Must not be empty');
+    }
+    final directory = await _profileDirectory(profileStorageKey);
+    return p.join(directory, _resourceFileName(resourceId, suggestedName, url));
+  }
+
+  /// The downloaded [File] for [resourceId], isolated by profile and identity.
+  ///
+  /// Uses [fileName] only for its extension and resumes partial `.part` files
+  /// when the server supports ranges.
+  Future<File?> downloadFile(
+    String url,
+    String fileName, {
+    required String resourceId,
+    String? profileStorageKey,
+    Function(int, int)? onProgress,
+    CancelToken? cancelToken,
+    int? sessionGeneration,
+  }) async {
+    final generation = sessionGeneration ?? ApiClient.sessionGeneration;
     String? savePath;
     String? partPath;
+    void checkSession() {
+      if (generation != ApiClient.sessionGeneration) {
+        throw DownloadError(DownloadErrorCode.staleSession);
+      }
+      if (cancelToken?.isCancelled == true) {
+        throw DownloadError(DownloadErrorCode.cancelled);
+      }
+    }
+
     try {
+      checkSession();
       await ApiClient.ensureInitialized();
-      
-      final baseDir = await _localPath;
-      savePath = '$baseDir/$fileName';
+      checkSession();
+
+      final path = await _resourcePath(
+        resourceId: resourceId,
+        suggestedName: fileName,
+        url: url,
+        profileStorageKey:
+            profileStorageKey ?? DBHelper().activeProfileStorageKey,
+      );
+      checkSession();
+      savePath = path;
       partPath = '$savePath.part';
-      
+
       int startByte = 0;
       final partFile = File(partPath);
       if (await partFile.exists()) {
+        checkSession();
         final len = await partFile.length();
+        checkSession();
         if (len > 0) {
           final modified = (await partFile.stat()).modified;
-          if (DateTime.now().difference(modified) >= const Duration(seconds: 5)) {
+          checkSession();
+          if (DateTime.now().difference(modified) >=
+              const Duration(seconds: 5)) {
             startByte = len;
           }
         }
@@ -70,19 +151,23 @@ class DownloadService {
           await partFile.delete();
         }
       }
-      
+
       // Stream the response to disk chunk-by-chunk: buffering the whole file
       // in RAM (ResponseType.bytes) OOM-crashes low-end devices on videos.
       // Range header + FileMode.append keeps .part resume working.
+      checkSession();
       final response = await ApiClient.dio.get<ResponseBody>(
         url,
+        cancelToken: cancelToken,
         onReceiveProgress: onProgress,
         options: Options(
           responseType: ResponseType.stream,
           receiveTimeout: const Duration(minutes: 5),
           headers: startByte > 0 ? {'Range': 'bytes=$startByte-'} : null,
+          extra: {'lumina_gen': generation},
         ),
       );
+      checkSession();
 
       // Server ignored Range header, .part file is corrupt, restart
       if (startByte > 0 && response.statusCode == 200) {
@@ -90,27 +175,41 @@ class DownloadService {
         throw DownloadError(DownloadErrorCode.rangeNotSupported);
       }
 
+      final body = response.data;
+      if (body == null) {
+        throw DownloadError(DownloadErrorCode.emptyResponse);
+      }
       final sink = partFile.openWrite(mode: FileMode.append);
       try {
         // IOSink IS a StreamConsumer<List<int>>, which accepts Stream<Uint8List>.
         // A cast to StreamConsumer<Uint8List> throws (reified generics), which
         // killed every download before it started.
-        await sink.addStream(response.data!.stream);
+        await sink.addStream(body.stream);
+        checkSession();
       } finally {
         await sink.close();
       }
 
+      checkSession();
       if (await partFile.length() == 0) {
         await partFile.delete();
         throw DownloadError(DownloadErrorCode.emptyResponse);
       }
 
       if (await partFile.exists()) {
+        checkSession();
         await partFile.rename(savePath);
       }
-      
+
+      checkSession();
       return File(savePath);
     } on DioException catch (e) {
+      if (generation != ApiClient.sessionGeneration) {
+        throw DownloadError(DownloadErrorCode.staleSession);
+      }
+      if (cancelToken?.isCancelled == true) {
+        throw DownloadError(DownloadErrorCode.cancelled);
+      }
       // .part file remains for resume on next attempt
       final code = e.response?.statusCode;
       if (code == 404) throw DownloadError(DownloadErrorCode.notFound);
@@ -125,6 +224,12 @@ class DownloadService {
     } on DownloadError {
       rethrow;
     } catch (e) {
+      if (generation != ApiClient.sessionGeneration) {
+        throw DownloadError(DownloadErrorCode.staleSession);
+      }
+      if (cancelToken?.isCancelled == true) {
+        throw DownloadError(DownloadErrorCode.cancelled);
+      }
       // .part file remains for resume on next attempt
       debugPrint('Unexpected download error: $e');
       throw DownloadError(DownloadErrorCode.unknown, e.toString());
@@ -143,11 +248,41 @@ class DownloadService {
     String type = '',
     double mtime = 0,
     Function(int, int)? onProgress,
+    CancelToken? cancelToken,
+    int? sessionGeneration,
   }) async {
+    final generation = sessionGeneration ?? ApiClient.sessionGeneration;
+    if (generation != ApiClient.sessionGeneration) return null;
+    final dbHelper = DBHelper();
+    final profileStorageKey = dbHelper.activeProfileStorageKey;
+    final dbFuture = dbHelper.database;
+    final token = cancelToken ?? CancelToken();
+    final completed = Completer<void>();
+    _trackedDownloads[token] = completed;
     try {
-      final file = await downloadFile(url, fileName, onProgress: onProgress);
-      if (file != null) {
-        await DBHelper().insertDownload(resourceId, file.path, title, subject, grade, type, mtime: mtime);
+      final db = await dbFuture;
+      if (generation != ApiClient.sessionGeneration) return null;
+      final file = await downloadFile(url, fileName,
+          resourceId: resourceId,
+          profileStorageKey: profileStorageKey,
+          onProgress: onProgress,
+          cancelToken: token,
+          sessionGeneration: generation);
+      if (file != null && generation == ApiClient.sessionGeneration) {
+        await db.insert(
+            'downloads',
+            {
+              'resource_id': resourceId,
+              'local_path': file.path,
+              'title': title,
+              'subject': subject,
+              'grade': grade,
+              'type': type,
+              'mtime': mtime,
+              'downloaded_at': DateTime.now().millisecondsSinceEpoch,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace);
+        if (generation != ApiClient.sessionGeneration) return null;
         // A new shareable file exists, the ShareServer index must reflect it.
         ShareServer().markIndexDirty();
         return file.path;
@@ -155,7 +290,78 @@ class DownloadService {
       return null;
     } catch (e) {
       debugPrint('DownloadService: downloadAndTrack failed: $e');
-      if (e is DownloadError && e.code == DownloadErrorCode.storageFull) rethrow;
+      if (e is DownloadError && e.code == DownloadErrorCode.storageFull) {
+        rethrow;
+      }
+      return null;
+    } finally {
+      _trackedDownloads.remove(token);
+      if (!completed.isCompleted) completed.complete();
+    }
+  }
+
+  /// Promotes an already cached file into this profile's stable resource path.
+  Future<String?> promoteCachedFile(
+    String resourceId,
+    String sourcePath,
+    String fileName, {
+    String title = '',
+    String subject = '',
+    String grade = '',
+    String type = '',
+    double mtime = 0,
+    int? sessionGeneration,
+  }) async {
+    final generation = sessionGeneration ?? ApiClient.sessionGeneration;
+    if (generation != ApiClient.sessionGeneration) return null;
+    final dbHelper = DBHelper();
+    final profileStorageKey = dbHelper.activeProfileStorageKey;
+    final dbFuture = dbHelper.database;
+    final db = await dbFuture;
+    if (generation != ApiClient.sessionGeneration) return null;
+
+    final source = File(sourcePath);
+    if (!await source.exists()) return null;
+    final destinationPath = await _resourcePath(
+      resourceId: resourceId,
+      suggestedName: fileName,
+      url: fileName,
+      profileStorageKey: profileStorageKey,
+    );
+    final part = File('$destinationPath.part');
+    try {
+      await source.copy(part.path);
+      if (generation != ApiClient.sessionGeneration) {
+        if (await part.exists()) await part.delete();
+        return null;
+      }
+      if (await File(destinationPath).exists()) {
+        await File(destinationPath).delete();
+      }
+      await part.rename(destinationPath);
+      if (generation != ApiClient.sessionGeneration) return null;
+      await db.insert(
+        'downloads',
+        {
+          'resource_id': resourceId,
+          'local_path': destinationPath,
+          'title': title,
+          'subject': subject,
+          'grade': grade,
+          'type': type,
+          'mtime': mtime,
+          'downloaded_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      if (generation != ApiClient.sessionGeneration) return null;
+      ShareServer().markIndexDirty();
+      return destinationPath;
+    } catch (error) {
+      try {
+        if (await part.exists()) await part.delete();
+      } catch (_) {}
+      debugPrint('DownloadService: cached file promotion failed: $error');
       return null;
     }
   }
@@ -163,17 +369,30 @@ class DownloadService {
   /// Delete a downloaded file and its DB record.
   Future<void> deleteDownload(String resourceId) async {
     try {
-      final db = DBHelper();
+      final dbHelper = DBHelper();
+      final profileStorageKey = dbHelper.activeProfileStorageKey;
+      final dbFuture = dbHelper.database;
+      final db = await dbFuture;
       // ponytail: indexed point lookup instead of loading the full downloads table
-      final record = await db.getDownloadedResource(resourceId);
+      final records = await db.query('downloads',
+          where: 'resource_id = ?', whereArgs: [resourceId], limit: 1);
+      final record = records.isEmpty ? null : records.first;
       final localPath = record?['local_path'] as String?;
       if (localPath != null) {
         final file = File(localPath);
-        if (await file.exists()) {
+        final expectedDirectory = await _profileDirectory(profileStorageKey);
+        final resourceToken = sha256.convert(utf8.encode(resourceId)).toString();
+        final basename = p.basename(file.absolute.path);
+        final isOwnedPath = p.normalize(p.dirname(file.absolute.path)) ==
+                p.normalize(p.absolute(expectedDirectory)) &&
+            (basename == resourceToken || basename.startsWith('$resourceToken.'));
+        if (isOwnedPath && await file.exists()) {
           await file.delete();
         }
       }
-      await db.removeDownload(resourceId);
+      await db.delete('downloads',
+          where: 'resource_id = ?', whereArgs: [resourceId]);
+      ShareServer().markIndexDirty();
     } catch (e) {
       debugPrint('DownloadService: deleteDownload failed: $e');
     }
@@ -184,7 +403,7 @@ class DownloadService {
       final baseDir = await getApplicationDocumentsDirectory();
       final dir = Directory('${baseDir.path}/LuminaResources');
       if (!await dir.exists()) return;
-      await for (final entity in dir.list()) {
+      await for (final entity in dir.list(recursive: true)) {
         if (entity.path.endsWith('.part')) {
           final stat = await entity.stat();
           if (DateTime.now().difference(stat.modified) > maxAge) {

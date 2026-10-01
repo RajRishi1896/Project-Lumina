@@ -362,10 +362,19 @@ class CourseService extends ChangeNotifier {
   /// Enrolls the current student in [courseId] and creates a local progress record.
   Future<bool> enroll(String courseId) async {
     try {
+      // Snapshot identity before the network round-trip. A delayed response
+      // from profile A must never create progress in profile B's database.
+      final generation = ApiClient.sessionGeneration;
+      final studentId = await AuthService().getUniqueUserId() ?? '';
+      if (generation != ApiClient.sessionGeneration) return false;
       final resp = await ApiClient.post('/api/courses/$courseId/enroll');
       if (resp.statusCode == 200 || resp.statusCode == 201) {
+        if (generation != ApiClient.sessionGeneration ||
+            studentId != (await AuthService().getUniqueUserId() ?? '')) {
+          return false;
+        }
         final db = await DBHelper().database;
-        final studentId = await AuthService().getUniqueUserId() ?? '';
+        if (generation != ApiClient.sessionGeneration) return false;
         await db.insert('course_progress', {
           'student_id': studentId,
           'course_id': courseId,
@@ -546,16 +555,27 @@ class CourseService extends ChangeNotifier {
   /// Loads enrolled courses from local DB, fetching remote details for any not yet cached.
   Future<void> loadEnrolledCourses() async {
     try {
+      final generation = ApiClient.sessionGeneration;
       final db = await DBHelper().database;
+      if (generation != ApiClient.sessionGeneration) return;
       final studentId = await _getStudentId();
+      if (generation != ApiClient.sessionGeneration) return;
       final progressRows = await db.query('course_progress',
         where: 'student_id = ?', whereArgs: [studentId]);
+      if (generation != ApiClient.sessionGeneration) return;
+
+      if (progressRows.isNotEmpty) {
+        await _mergeServerProgress(db, studentId, progressRows, generation);
+        if (generation != ApiClient.sessionGeneration) return;
+      }
 
       // If empty (after data clear), restore from server first
       if (progressRows.isEmpty) {
         await _restoreEnrollmentsFromServer();
+        if (generation != ApiClient.sessionGeneration) return;
         final restoredRows = await db.query('course_progress',
           where: 'student_id = ?', whereArgs: [studentId]);
+        if (generation != ApiClient.sessionGeneration) return;
         if (restoredRows.isNotEmpty) {
           return await loadEnrolledCourses(); // recurse with now-populated DB
         }
@@ -590,17 +610,11 @@ class CourseService extends ChangeNotifier {
             if (cid.isEmpty) continue;
             final live = liveById[cid] ?? 0;
             final storedTotal = (pRow['total_resources'] as num?)?.toInt() ?? 0;
-            final storedDone = (pRow['completed_count'] as num?)?.toInt() ?? 0;
-            final healedDone =
-                (live > 0 && storedDone > live) ? live : storedDone;
-            if (live != storedTotal || healedDone != storedDone) {
-              await db.update(
-                  'course_progress',
-                  {'total_resources': live, 'completed_count': healedDone},
+            if (live != storedTotal) {
+              await db.update('course_progress', {'total_resources': live},
                   where: 'course_id = ? AND student_id = ?',
                   whereArgs: [cid, studentId]);
               pRow['total_resources'] = live;
-              pRow['completed_count'] = healedDone;
             }
           }
         } catch (_) {}
@@ -625,16 +639,76 @@ class CourseService extends ChangeNotifier {
     }
   }
 
+  /// Reconciles cumulative server progress without replacing local navigation.
+  /// The server owns the high-water completion count; current_position remains
+  /// the latest position saved on this device until the user navigates again.
+  Future<void> _mergeServerProgress(Database db, String studentId,
+      List<Map<String, Object?>> progressRows, int generation) async {
+    try {
+      final response = await ApiClient.get(
+        '/student/enrolled-courses',
+        sessionGeneration: generation,
+      ).timeout(const Duration(seconds: 8));
+      if (generation != ApiClient.sessionGeneration || response.data is! Map) {
+        return;
+      }
+      final courses = (response.data as Map)['courses'];
+      if (courses is! List) return;
+      final localByCourse = <String, Map<String, Object?>>{
+        for (final row in progressRows)
+          (row['course_id'] ?? '').toString(): row,
+      };
+      await db.transaction((txn) async {
+        for (final item in courses) {
+          if (generation != ApiClient.sessionGeneration || item is! Map) return;
+          final courseId = (item['course_id'] ?? '').toString();
+          final local = localByCourse[courseId];
+          if (courseId.isEmpty || local == null) continue;
+          final localCount = (local['completed_count'] as num?)?.toInt() ?? 0;
+          final remoteCount = (item['completed_count'] as num?)?.toInt() ?? 0;
+          final localCompleted = (local['completed'] as num?)?.toInt() ?? 0;
+          final remoteCompleted = (item['completed'] as num?)?.toInt() ?? 0;
+          final remoteTotal = (item['total_resources'] as num?)?.toInt();
+          final completedCount = localCount > remoteCount ? localCount : remoteCount;
+          final completed = localCompleted > remoteCompleted
+              ? localCompleted
+              : remoteCompleted;
+          if (completedCount == localCount &&
+              completed == localCompleted &&
+              (remoteTotal == null || remoteTotal == (local['total_resources'] as num?)?.toInt())) {
+            continue;
+          }
+          await txn.update('course_progress', {
+            'completed_count': completedCount,
+            'completed': completed,
+            if (remoteTotal != null) 'total_resources': remoteTotal,
+          }, where: 'course_id = ? AND student_id = ?',
+              whereArgs: [courseId, studentId]);
+          local['completed_count'] = completedCount;
+          local['completed'] = completed;
+          if (remoteTotal != null) local['total_resources'] = remoteTotal;
+        }
+      });
+    } catch (_) {
+      // Offline and unauthenticated reads leave the local high-water mark intact.
+    }
+  }
+
   /// Restore enrolled courses from server (after data clear or fresh install).
   Future<void> _restoreEnrollmentsFromServer() async {
+    final generation = ApiClient.sessionGeneration;
     try {
-      final resp = await ApiClient.get('/student/enrolled-courses');
+      final db = await DBHelper().database;
+      if (generation != ApiClient.sessionGeneration) return;
+      final studentId = await _getStudentId();
+      if (generation != ApiClient.sessionGeneration) return;
+      final resp = await ApiClient.get('/student/enrolled-courses',
+          sessionGeneration: generation);
+      if (generation != ApiClient.sessionGeneration) return;
       if (resp.statusCode != 200 || resp.data is! Map) return;
       final data = resp.data as Map<String, dynamic>;
       final items = data['courses'] as List<dynamic>? ?? [];
       if (items.isEmpty) return;
-      final db = await DBHelper().database;
-      final studentId = await _getStudentId();
       final lastSynced = DateTime.now().toIso8601String();
       final syncedAt = DateTime.now().millisecondsSinceEpoch;
       await db.transaction((txn) async {

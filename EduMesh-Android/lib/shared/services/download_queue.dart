@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../core/services/activity_tracker.dart';
+import '../../core/network/api_client.dart';
 import '../../core/storage/db_helper.dart';
 import 'download_service.dart';
 import 'notification_service.dart';
@@ -23,11 +26,17 @@ class _QueuedDownload {
   /// Course-batch grouping: '' means ungrouped (legacy per-drain summary).
   final String groupId;
   final String groupTitle;
+  final String profileStorageKey;
+  final int sessionGeneration;
 
   /// Remaining retry attempts before the download is abandoned (max 5).
   int retries = 5;
+  final Completer<void> cancelSignal = Completer<void>();
 
-  _QueuedDownload(this.resourceId, this.url, this.fileName, {
+  _QueuedDownload(
+    this.resourceId,
+    this.url,
+    this.fileName, {
     this.title = '',
     this.subject = '',
     this.grade = '',
@@ -35,6 +44,8 @@ class _QueuedDownload {
     this.mtime = 0,
     this.groupId = '',
     this.groupTitle = '',
+    required this.profileStorageKey,
+    required this.sessionGeneration,
   });
 }
 
@@ -73,7 +84,10 @@ class DownloadGroupTracker {
     }
     if (g.done + g.failed >= g.total) {
       _groups.remove(groupId);
-      return (g.failed > 0 ? GroupVerdict.failed : GroupVerdict.complete, g.title);
+      return (
+        g.failed > 0 ? GroupVerdict.failed : GroupVerdict.complete,
+        g.title
+      );
     }
     return null;
   }
@@ -91,7 +105,10 @@ class DownloadGroupTracker {
     }
     if (g.done + g.failed >= g.total && g.done + g.failed > 0) {
       _groups.remove(groupId);
-      return (g.failed > 0 ? GroupVerdict.failed : GroupVerdict.complete, g.title);
+      return (
+        g.failed > 0 ? GroupVerdict.failed : GroupVerdict.complete,
+        g.title
+      );
     }
     return null;
   }
@@ -121,6 +138,13 @@ class DownloadQueue extends ChangeNotifier {
 
   final List<_QueuedDownload> _queue = [];
   bool _processing = false;
+  int _queueGeneration = 0;
+  CancelToken? _activeCancelToken;
+  _QueuedDownload? _activeTask;
+  final Set<_QueuedDownload> _cancelledTasks = <_QueuedDownload>{};
+  final Set<(int, String)> _enqueueReservations = <(int, String)>{};
+  Completer<void>? _cancelCompleter;
+  Future<void> _idleFuture = Future<void>.value();
 
   /// In-memory progress of grouped (course-batch) downloads.
   final DownloadGroupTracker _groups = DownloadGroupTracker();
@@ -132,6 +156,37 @@ class DownloadQueue extends ChangeNotifier {
   /// Whether the queue is paused waiting for the hub to come back.
   bool get isPaused => _paused;
 
+  Future<void> _removePending(Database db, String resourceId) async {
+    await db.delete('pending_downloads',
+        where: 'resource_id = ?', whereArgs: [resourceId]);
+  }
+
+  Future<void> _recordDownloaded(
+      Database db, _QueuedDownload task, String path) async {
+    await db.insert(
+        'downloads',
+        {
+          'resource_id': task.resourceId,
+          'local_path': path,
+          'title': task.title,
+          'subject': task.subject,
+          'grade': task.grade,
+          'type': task.type,
+          'mtime': task.mtime,
+          'downloaded_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<bool> _settleCancelledTask(Database db, _QueuedDownload task) async {
+    if (!_cancelledTasks.contains(task)) return false;
+    await _removePending(db, task.resourceId);
+    _cancelledTasks.remove(task);
+    _queue.removeWhere((candidate) => identical(candidate, task));
+    if (task.groupId.isNotEmpty) _groups.discard(task.groupId);
+    return true;
+  }
+
   Set<String> get queuedIds => _queue.map((d) => d.resourceId).toSet();
 
   /// Display titles of the in-memory queued items, keyed by resource ID.
@@ -139,16 +194,20 @@ class DownloadQueue extends ChangeNotifier {
   Map<String, String> get queuedTitles =>
       {for (final d in _queue) d.resourceId: d.title};
 
-  /// Drops every queued download.
+  /// Drops in-memory work while retaining persisted pending downloads.
   ///
   /// Called on logout/profile switch so one student's pending downloads never
   /// run under another student's session.
-  // ponytail: an in-flight download may still complete; full cancellation
-  // needs a CancelToken threaded through DownloadService.
   void clear() {
+    _queueGeneration++;
+    _activeCancelToken?.cancel('Profile changed');
+    final cancelSignal = _cancelCompleter;
+    if (cancelSignal != null && !cancelSignal.isCompleted) {
+      cancelSignal.complete();
+    }
     _queue.clear();
+    _cancelledTasks.clear();
     _groups.clear();
-    _processing = false;
     _paused = false;
     // Best-effort cleanup: logout/profile switch must not leak the CPU
     // wakelock or leave the foreground service running between profiles.
@@ -157,28 +216,56 @@ class DownloadQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Cancels queued work and waits until an in-flight request has settled.
+  /// The outgoing profile's pending DB row is deliberately preserved.
+  Future<void> clearAndWait() async {
+    clear();
+    await _idleFuture;
+  }
+
   /// Cancels a single queued download by resource ID.
   ///
-  /// If the item is currently being downloaded it will complete but not retry;
-  /// pending items are removed from queue and DB.
+  /// Cancels an active transfer or retry wait and removes its pending row.
+  /// Other queued downloads continue.
   Future<void> cancel(String resourceId) async {
-    var groupId = '';
-    for (final d in _queue) {
-      if (d.resourceId == resourceId) {
-        groupId = d.groupId;
+    final generation = ApiClient.sessionGeneration;
+    final activeTask = _activeTask;
+    if (activeTask != null &&
+        activeTask.resourceId == resourceId &&
+        activeTask.sessionGeneration == generation) {
+      _cancelledTasks.add(activeTask);
+      if (!activeTask.cancelSignal.isCompleted) {
+        activeTask.cancelSignal.complete();
+      }
+      _activeCancelToken?.cancel('Download cancelled');
+      notifyListeners();
+      return;
+    }
+    final db = await DBHelper().database;
+    if (generation != ApiClient.sessionGeneration) return;
+    _QueuedDownload? queuedTask;
+    for (final task in _queue) {
+      if (task.resourceId == resourceId &&
+          task.sessionGeneration == generation) {
+        queuedTask = task;
         break;
       }
     }
-    _queue.removeWhere((d) => d.resourceId == resourceId);
-    await DBHelper().removePendingDownload(resourceId);
+    await _removePending(db, resourceId);
+    if (generation != ApiClient.sessionGeneration) return;
+    if (queuedTask != null) {
+      _queue.removeWhere((candidate) => identical(candidate, queuedTask));
+    }
+    final groupId = queuedTask?.groupId ?? '';
     if (groupId.isNotEmpty) {
       final verdict = _groups.discard(groupId);
       if (verdict != null) _notifyGroupVerdict(verdict);
     }
     notifyListeners();
-    if (_queue.isEmpty) {
-      _processing = false;
-      try { await WakelockPlus.disable(); } catch (_) {}
+    if (_queue.isEmpty && !_processing) {
+      try {
+        await WakelockPlus.disable();
+      } catch (_) {}
       unawaited(_stopBackgroundServiceIfIdle());
     }
   }
@@ -192,7 +279,8 @@ class DownloadQueue extends ChangeNotifier {
   }
 
   /// The resource ID currently being downloaded, or `null` if idle.
-  String? get active => _processing && _queue.isNotEmpty ? _queue.first.resourceId : null;
+  String? get active =>
+      _processing && _queue.isNotEmpty ? _queue.first.resourceId : null;
 
   bool contains(String id) => _queue.any((d) => d.resourceId == id);
 
@@ -210,7 +298,10 @@ class DownloadQueue extends ChangeNotifier {
   /// group verdict ([NotificationService.showDownloadComplete] with
   /// [groupTitle] when all succeed, `showDownloadFailed` otherwise) once the
   /// group's last task settles. '' keeps the legacy ungrouped behavior.
-  Future<void> enqueue(String resourceId, String url, String fileName, {
+  Future<void> enqueue(
+    String resourceId,
+    String url,
+    String fileName, {
     String title = '',
     String subject = '',
     String grade = '',
@@ -219,24 +310,67 @@ class DownloadQueue extends ChangeNotifier {
     String groupId = '',
     String groupTitle = '',
   }) async {
-    if (_queue.any((d) => d.resourceId == resourceId)) return;
-    final downloadedIds = await DBHelper().getDownloadedIds();
-    if (downloadedIds.contains(resourceId)) {
-      await DBHelper().removePendingDownload(resourceId);
+    final generation = ApiClient.sessionGeneration;
+    final dbHelper = DBHelper();
+    final profileStorageKey = dbHelper.activeProfileStorageKey;
+    final dbFuture = dbHelper.database;
+    final reservation = (generation, resourceId);
+    if (_queue.any((d) =>
+            d.resourceId == resourceId && d.sessionGeneration == generation) ||
+        !_enqueueReservations.add(reservation)) {
       return;
     }
-    await DBHelper().addPendingDownload(resourceId, url, fileName,
-      title: title, subject: subject, grade: grade, type: type, mtime: mtime,
-      groupId: groupId, groupTitle: groupTitle);
-    if (ConnectivityService().isOnline) {
-      if (groupId.isNotEmpty) _groups.add(groupId, groupTitle);
-      _queue.add(_QueuedDownload(resourceId, url, fileName,
-        title: title, subject: subject, grade: grade, type: type, mtime: mtime,
-        groupId: groupId, groupTitle: groupTitle));
-      notifyListeners();
-      if (!_processing) unawaited(_processNext());
-    } else {
-      notifyListeners();
+    try {
+      final db = await dbFuture;
+      if (generation != ApiClient.sessionGeneration) return;
+      final downloaded = (await db.query('downloads',
+              columns: ['resource_id'],
+              where: 'resource_id = ?',
+              whereArgs: [resourceId],
+              limit: 1))
+          .isNotEmpty;
+      if (generation != ApiClient.sessionGeneration) return;
+      if (downloaded) {
+        await _removePending(db, resourceId);
+        return;
+      }
+      if (generation != ApiClient.sessionGeneration) return;
+      await db.insert(
+          'pending_downloads',
+          {
+            'resource_id': resourceId,
+            'url': url,
+            'file_name': fileName,
+            'title': title,
+            'subject': subject,
+            'grade': grade,
+            'type': type,
+            'mtime': mtime,
+            'added_at': DateTime.now().millisecondsSinceEpoch,
+            'group_id': groupId,
+            'group_title': groupTitle,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      if (generation != ApiClient.sessionGeneration) return;
+      if (ConnectivityService().isOnline) {
+        if (groupId.isNotEmpty) _groups.add(groupId, groupTitle);
+        _queue.add(_QueuedDownload(resourceId, url, fileName,
+            title: title,
+            subject: subject,
+            grade: grade,
+            type: type,
+            mtime: mtime,
+            groupId: groupId,
+            groupTitle: groupTitle,
+            profileStorageKey: profileStorageKey,
+            sessionGeneration: generation));
+        notifyListeners();
+        if (!_processing) unawaited(_processNext());
+      } else {
+        notifyListeners();
+      }
+    } finally {
+      _enqueueReservations.remove(reservation);
     }
   }
 
@@ -248,122 +382,222 @@ class DownloadQueue extends ChangeNotifier {
   Future<void> _processNext() async {
     if (_processing) return;
     _processing = true;
+    final idleCompleter = Completer<void>();
+    _idleFuture = idleCompleter.future;
+    final runCancelSignal = Completer<void>();
+    _cancelCompleter = runCancelSignal;
+    final runQueueGeneration = _queueGeneration;
+    final runSessionGeneration = ApiClient.sessionGeneration;
     _paused = false;
     final service = FlutterBackgroundService();
-    try { await WakelockPlus.enable(); } catch (_) {}
     try {
-      final isRunning = await service.isRunning();
-      if (!isRunning) await service.startService();
-    } catch (_) {
-      // ponytail: background service is best-effort; download still works in foreground
-    }
-
-    int completedCount = 0;
-    int failedCount = 0;
-    int groupedCompleted = 0;
-    String lastCompletedTitle = '';
-
-    while (_queue.isNotEmpty) {
-      final task = _queue.first;
-      String? path;
       try {
-        // Reset the isolate-side percent: a finished download leaves 100%
-        // displayed while this one sits at 0.
-        service.invoke('progress', {'percent': 0});
-        // downloadFile (not downloadAndTrack) so the error type survives for
-        // permanent-failure classification; tracking is replicated below.
-        final file = await DownloadService().downloadFile(
-          task.url, task.fileName,
-          onProgress: (received, total) {
-            // The foreground-service notification is the single progress
-            // indicator: forward the percent to the background isolate instead
-            // of posting a second per-download notification.
-            if (total > 0 && _progressThrottle.elapsed >= const Duration(milliseconds: 500)) {
-              _progressThrottle.reset();
-              service.invoke('progress', {'percent': received * 100 ~/ total});
-            }
-          },
-        );
-        if (file != null) {
-          await DBHelper().insertDownload(task.resourceId, file.path, task.title, task.subject, task.grade, task.type, mtime: task.mtime);
-          ShareServer().markIndexDirty();
-          path = file.path;
-        }
-        _lastErrorIsPermanent = false;
-      } catch (e) {
-        _lastErrorIsPermanent = _isPermanentFailure(e);
-        path = null;
-        // Hub went away mid-download: pause instead of burning retries.
-        // The task stays queued (and persisted) and resumes from its
-        // .part offset on reconnect via Range. Permanent failures and
-        // reachable-hub errors keep the existing retry/drop path below.
-        if (!_lastErrorIsPermanent && await _hubUnreachable()) {
-          _paused = true;
-          notifyListeners();
+        await WakelockPlus.enable();
+      } catch (_) {}
+      try {
+        final isRunning = await service.isRunning();
+        if (!isRunning) await service.startService();
+      } catch (_) {
+        // ponytail: background service is best-effort; download still works in foreground
+      }
+
+      int completedCount = 0;
+      int failedCount = 0;
+      int groupedCompleted = 0;
+      String lastCompletedTitle = '';
+
+      while (_queue.isNotEmpty &&
+          runQueueGeneration == _queueGeneration &&
+          runSessionGeneration == ApiClient.sessionGeneration) {
+        final task = _queue.first;
+        if (task.sessionGeneration != runSessionGeneration) break;
+        _activeTask = task;
+        String? path;
+        final cancelToken = CancelToken();
+        _activeCancelToken = cancelToken;
+        final taskDb = await DBHelper().database;
+        if (runQueueGeneration != _queueGeneration ||
+            runSessionGeneration != ApiClient.sessionGeneration) {
           break;
         }
-      }
-      if (path != null) {
-        try { await DBHelper().removePendingDownload(task.resourceId); } catch (_) {}
-        _queue.removeAt(0);
-        if (task.groupId.isEmpty) {
-          completedCount++;
-          lastCompletedTitle = task.title;
-        } else {
-          groupedCompleted++;
-          final verdict = _groups.settle(task.groupId, success: true);
-          if (verdict != null) _notifyGroupVerdict(verdict);
+        if (await _settleCancelledTask(taskDb, task)) {
+          _activeCancelToken = null;
+          _activeTask = null;
+          notifyListeners();
+          continue;
         }
-      } else if (task.retries > 0 && !_lastErrorIsPermanent) {
-        task.retries--;
-        debugPrint('DownloadQueue: retrying ${task.resourceId} (${task.retries} attempts left)');
-        final retryCount = 5 - task.retries;
-        await Future.delayed(Duration(seconds: 3 * (1 << retryCount)));
-        continue; // same task stays at the head
-      } else {
-        try { await DBHelper().removePendingDownload(task.resourceId); } catch (_) {}
-        _queue.removeAt(0);
-        if (task.groupId.isEmpty) {
-          failedCount++;
-        } else {
-          final verdict = _groups.settle(task.groupId, success: false);
-          if (verdict != null) _notifyGroupVerdict(verdict);
+        try {
+          // Reset the isolate-side percent: a finished download leaves 100%
+          // displayed while this one sits at 0.
+          try {
+            service.invoke('progress', {'percent': 0});
+          } catch (_) {}
+          // downloadFile (not downloadAndTrack) so the error type survives for
+          // permanent-failure classification; tracking is replicated below.
+          final file = await DownloadService().downloadFile(
+            task.url,
+            task.fileName,
+            resourceId: task.resourceId,
+            profileStorageKey: task.profileStorageKey,
+            cancelToken: cancelToken,
+            sessionGeneration: runSessionGeneration,
+            onProgress: (received, total) {
+              // The foreground-service notification is the single progress
+              // indicator: forward the percent to the background isolate instead
+              // of posting a second per-download notification.
+              if (total > 0 &&
+                  _progressThrottle.elapsed >=
+                      const Duration(milliseconds: 500)) {
+                _progressThrottle.reset();
+                try {
+                  service
+                      .invoke('progress', {'percent': received * 100 ~/ total});
+                } catch (_) {}
+              }
+            },
+          );
+          final downloadedPath = file?.path;
+          if (downloadedPath != null &&
+              runQueueGeneration == _queueGeneration &&
+              runSessionGeneration == ApiClient.sessionGeneration &&
+              !_cancelledTasks.contains(task)) {
+            await _recordDownloaded(taskDb, task, downloadedPath);
+            ShareServer().markIndexDirty();
+            path = downloadedPath;
+          }
+          _lastErrorIsPermanent = false;
+        } catch (e) {
+          if (runQueueGeneration != _queueGeneration ||
+              runSessionGeneration != ApiClient.sessionGeneration) {
+            break;
+          }
+          _lastErrorIsPermanent = _isPermanentFailure(e);
+          path = null;
+          // Hub went away mid-download: pause instead of burning retries.
+          // The task stays queued (and persisted) and resumes from its
+          // .part offset on reconnect via Range. Permanent failures and
+          // reachable-hub errors keep the existing retry/drop path below.
+          if (!_lastErrorIsPermanent && !_cancelledTasks.contains(task)) {
+            final unreachable = await _hubUnreachable();
+            if (unreachable &&
+                runQueueGeneration == _queueGeneration &&
+                runSessionGeneration == ApiClient.sessionGeneration &&
+                !_cancelledTasks.contains(task)) {
+              _paused = true;
+              notifyListeners();
+              break;
+            }
+          }
         }
+        if (runQueueGeneration != _queueGeneration ||
+            runSessionGeneration != ApiClient.sessionGeneration) {
+          break;
+        }
+        if (await _settleCancelledTask(taskDb, task)) {
+          _activeCancelToken = null;
+          _activeTask = null;
+          notifyListeners();
+          continue;
+        }
+        _activeCancelToken = null;
+        if (path != null) {
+          try {
+            await _removePending(taskDb, task.resourceId);
+          } catch (_) {}
+          _queue.removeWhere((candidate) => identical(candidate, task));
+          if (task.groupId.isEmpty) {
+            completedCount++;
+            lastCompletedTitle = task.title;
+          } else {
+            groupedCompleted++;
+            final verdict = _groups.settle(task.groupId, success: true);
+            if (verdict != null) _notifyGroupVerdict(verdict);
+          }
+        } else if (task.retries > 0 && !_lastErrorIsPermanent) {
+          task.retries--;
+          debugPrint(
+              'DownloadQueue: retrying ${task.resourceId} (${task.retries} attempts left)');
+          final retryCount = 5 - task.retries;
+          final delay =
+              Future<void>.delayed(Duration(seconds: 3 * (1 << retryCount)));
+          await Future.any<void>([
+            delay,
+            task.cancelSignal.future,
+            runCancelSignal.future,
+          ]);
+          continue; // same task stays at the head
+        } else {
+          try {
+            await _removePending(taskDb, task.resourceId);
+          } catch (_) {}
+          _queue.removeWhere((candidate) => identical(candidate, task));
+          if (task.groupId.isEmpty) {
+            failedCount++;
+          } else {
+            final verdict = _groups.settle(task.groupId, success: false);
+            if (verdict != null) _notifyGroupVerdict(verdict);
+          }
+        }
+        notifyListeners();
+        _activeTask = null;
       }
-      notifyListeners();
-    }
 
-    // Single summary notification instead of per-item (ungrouped tasks only;
-    // grouped tasks already produced exactly one verdict notification each).
-    if (completedCount > 0 || failedCount > 0) {
-      final msg = completedCount == 1
-          ? lastCompletedTitle
-          : completedCount > 1
-              ? '$completedCount downloads complete'
-              : '';
-      if (msg.isNotEmpty) {
-        unawaited(NotificationService().showDownloadComplete(msg).catchError((_) {}));
-      }
-      if (completedCount + groupedCompleted > 0) {
-        final totalCompleted = completedCount + groupedCompleted;
-        final activityMeta = completedCount == 1 && groupedCompleted == 0
+      _activeCancelToken = null;
+      final ownsRun = runQueueGeneration == _queueGeneration &&
+          runSessionGeneration == ApiClient.sessionGeneration;
+      // Single summary notification instead of per-item (ungrouped tasks only;
+      // grouped tasks already produced exactly one verdict notification each).
+      if (ownsRun && (completedCount > 0 || failedCount > 0)) {
+        final msg = completedCount == 1
             ? lastCompletedTitle
-            : '$totalCompleted resources downloaded';
-        unawaited(ActivityTracker().logAction('download', metadata: activityMeta).catchError((_) {}));
+            : completedCount > 1
+                ? '$completedCount downloads complete'
+                : '';
+        if (msg.isNotEmpty) {
+          unawaited(NotificationService()
+              .showDownloadComplete(msg)
+              .catchError((_) {}));
+        }
+        if (completedCount + groupedCompleted > 0) {
+          final totalCompleted = completedCount + groupedCompleted;
+          final activityMeta = completedCount == 1 && groupedCompleted == 0
+              ? lastCompletedTitle
+              : '$totalCompleted resources downloaded';
+          unawaited(ActivityTracker()
+              .logAction('download',
+                  metadata: activityMeta,
+                  sessionGeneration: runSessionGeneration)
+              .catchError((_) {}));
+        }
+        if (failedCount > 0) {
+          unawaited(NotificationService()
+              .showDownloadFailed(
+                  '$failedCount download${failedCount > 1 ? 's' : ''} failed')
+              .catchError((_) {}));
+        }
+      } else if (ownsRun && groupedCompleted > 0) {
+        unawaited(ActivityTracker()
+            .logAction('download',
+                metadata: '$groupedCompleted resources downloaded',
+                sessionGeneration: runSessionGeneration)
+            .catchError((_) {}));
       }
-      if (failedCount > 0) {
-        unawaited(NotificationService().showDownloadFailed('$failedCount download${failedCount > 1 ? 's' : ''} failed').catchError((_) {}));
+    } finally {
+      _activeCancelToken = null;
+      _activeTask = null;
+      _cancelledTasks.clear();
+      try {
+        await WakelockPlus.disable();
+      } catch (_) {}
+      _processing = false;
+      _cancelCompleter = null;
+      if (!idleCompleter.isCompleted) idleCompleter.complete();
+      try {
+        notifyListeners();
+      } finally {
+        unawaited(_stopBackgroundServiceIfIdle());
       }
-    } else if (groupedCompleted > 0) {
-      unawaited(ActivityTracker()
-          .logAction('download', metadata: '$groupedCompleted resources downloaded')
-          .catchError((_) {}));
     }
-
-    try { await WakelockPlus.disable(); } catch (_) {}
-    _processing = false;
-    notifyListeners();
-    unawaited(_stopBackgroundServiceIfIdle());
   }
 
   bool _lastErrorIsPermanent = false;
@@ -374,9 +608,11 @@ class DownloadQueue extends ChangeNotifier {
   void _notifyGroupVerdict((GroupVerdict, String) fired) {
     final (verdict, title) = fired;
     if (verdict == GroupVerdict.complete) {
-      unawaited(NotificationService().showDownloadComplete(title).catchError((_) {}));
+      unawaited(
+          NotificationService().showDownloadComplete(title).catchError((_) {}));
     } else {
-      unawaited(NotificationService().showDownloadFailed(title).catchError((_) {}));
+      unawaited(
+          NotificationService().showDownloadFailed(title).catchError((_) {}));
     }
   }
 
@@ -397,14 +633,18 @@ class DownloadQueue extends ChangeNotifier {
   /// a range-resume the server rejected, empty response body, or full storage.
   /// Only network and unknown errors go through the retry loop.
   bool _isPermanentFailure(Object error) {
-    return error is DownloadError && switch (error.code) {
-      DownloadErrorCode.notFound ||
-      DownloadErrorCode.forbidden ||
-      DownloadErrorCode.rangeNotSupported ||
-      DownloadErrorCode.storageFull ||
-      DownloadErrorCode.emptyResponse => true,
-      _ => false,
-    };
+    return error is DownloadError &&
+        switch (error.code) {
+          DownloadErrorCode.notFound ||
+          DownloadErrorCode.forbidden ||
+          DownloadErrorCode.rangeNotSupported ||
+          DownloadErrorCode.storageFull ||
+          DownloadErrorCode.emptyResponse ||
+          DownloadErrorCode.cancelled ||
+          DownloadErrorCode.staleSession =>
+            true,
+          _ => false,
+        };
   }
 
   Future<void> _stopBackgroundServiceIfIdle() async {

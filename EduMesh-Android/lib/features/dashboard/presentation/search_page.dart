@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:edumesh_android/core/navigation/lumina_transitions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:edumesh_android/core/models/resource_model.dart';
 import 'package:edumesh_android/core/models/zim_article_model.dart';
 import 'package:edumesh_android/core/constants/lumina_colors.dart';
@@ -19,7 +17,6 @@ import '../../../shared/services/connectivity_service.dart';
 import '../../../shared/services/zim_sync_service.dart';
 import '../../../shared/services/zim_download_helper.dart';
 import '../../../core/services/catalog_service.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../../shared/widgets/resource_thumbnail.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 import 'kiwix_view.dart';
@@ -247,47 +244,37 @@ class _SearchPageState extends State<SearchPage> {
     } catch (_) {}
   }
 
-  Future<void> _openArticle(String articleId, String title, {String? archiveId}) async {
+  Future<void> _openArticle(String articleId, String title, {required String archiveId}) async {
     final messenger = ScaffoldMessenger.of(context);
     final l10n = AppLocalizations.of(context)!;
+    if (articleId.isEmpty || archiveId.isEmpty) return;
+    final key = ZimArticleKey(archiveId: archiveId, articleId: articleId);
     try {
       // Try new file-based save first (assets as separate files).
-      final savedPath = await ZimDownloadHelper.findSavedArticle(articleId);
+      final savedPath = await ZimDownloadHelper.findSavedArticle(
+        articleId: articleId,
+        archiveId: archiveId,
+      );
       if (savedPath != null) {
         if (!mounted) return;
-        unawaited(RecentResources.record(articleId, title, 'kiwix'));
+        unawaited(RecentResources.record(key.resourceId, title, 'kiwix'));
         unawaited(Navigator.push(context, luminaRoute(
           builder: (_) => KiwixView(filePath: savedPath, title: title),
         )));
         return;
       }
-      // Legacy: single-file fallback.
-      String? html;
-      try {
-        final dir = await getApplicationDocumentsDirectory();
-        final file = File('${dir.path}/zim_${articleId.replaceAll('/', '_')}.html');
-        if (await file.exists()) html = await file.readAsString();
-      } catch (_) {}
-      if (html == null) {
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          html = prefs.getString('zim_page_$articleId');
-        } catch (_) {}
-      }
-      if (html == null) {
-        if (!mounted) return;
-        final response = await fetchWithLoading(
-          context,
-          ApiClient.get('/zim/page', queryParameters: {
-            'article_id': articleId,
-            if (archiveId != null) 'archive_id': archiveId,
-          }).timeout(const Duration(seconds: 8)),
-        );
-        html = response.data?['html']?.toString() ?? '';
-      }
+      if (!mounted) return;
+      final response = await fetchWithLoading(
+        context,
+        ApiClient.get('/zim/page', queryParameters: {
+          'article_id': articleId,
+          'archive_id': archiveId,
+        }).timeout(const Duration(seconds: 8)),
+      );
+      final html = response.data?['html']?.toString() ?? '';
       if (!mounted) return;
       if (html.isNotEmpty) {
-        unawaited(RecentResources.record(articleId, title, 'kiwix'));
+        unawaited(RecentResources.record(key.resourceId, title, 'kiwix'));
         unawaited(Navigator.push(context, luminaRoute(
           builder: (_) => KiwixView(initialHtml: html, title: title, baseUrl: ApiClient.baseUrl),
         )));
@@ -306,12 +293,21 @@ class _SearchPageState extends State<SearchPage> {
     required String archiveId,
     String title = '',
   }) async {
+    final generation = ApiClient.sessionGeneration;
     try {
-      await ZimDownloadHelper.saveArticle(articleId: articleId, archiveId: archiveId);
-      await ZimSyncService.instance.markDownloaded(articleId, title: title);
+      await ZimDownloadHelper.saveArticle(
+          articleId: articleId,
+          archiveId: archiveId,
+          sessionGeneration: generation);
+      if (generation != ApiClient.sessionGeneration) return;
+      await ZimSyncService.instance.markDownloaded(articleId,
+          title: title,
+          archiveId: archiveId,
+          sessionGeneration: generation);
+      if (generation != ApiClient.sessionGeneration) return;
       if (mounted) setState(() {});
     } catch (e) {
-      if (mounted) {
+      if (mounted && generation == ApiClient.sessionGeneration) {
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(l10n.snackbarDownloadFailed),
@@ -327,7 +323,9 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _buildDownloadButton(ResourceModel original, ColorScheme cs) {
     final resourceId = original.id.toString();
-    final isDownloaded = _downloadedIds.contains(resourceId);
+    final isDownloaded = original.type == ResourceType.kiwix
+        ? ZimSyncService.instance.downloadedIds.contains(resourceId)
+        : _downloadedIds.contains(resourceId);
     final isDownloading = _downloadingIds.contains(resourceId);
     final isPending = _pendingIds.contains(resourceId);
 
@@ -355,6 +353,7 @@ class _SearchPageState extends State<SearchPage> {
       onPressed: isPending
           ? null
           : () async {
+        final generation = ApiClient.sessionGeneration;
         final messenger = ScaffoldMessenger.of(context);
         final l10n = AppLocalizations.of(context)!;
 
@@ -364,19 +363,26 @@ class _SearchPageState extends State<SearchPage> {
         }
 
         if (isDownloaded) {
-          await DownloadService().deleteDownload(resourceId);
           if (original.type == ResourceType.kiwix) {
-            var zimId = original.id;
-            if (zimId.startsWith('zim_')) zimId = zimId.substring(4);
-            ZimSyncService.instance.unmarkDownloaded(zimId);
+            final key = ZimArticleKey.tryFromResourceId(original.id);
+            if (key == null) return;
+            await ZimSyncService.instance.removeDownloaded(
+                key.articleId,
+                archiveId: key.archiveId,
+                sessionGeneration: generation);
+          } else {
+            await DownloadService().deleteDownload(resourceId);
           }
-          if (mounted) {
-            setState(() => _downloadedIds.remove(resourceId));
+          if (generation != ApiClient.sessionGeneration || !mounted) {
+            return;
           }
-          messenger.showSnackBar(SnackBar(
-            content: Text(l10n.snackbarDownloadRemoved),
-            duration: const Duration(milliseconds: 600),
-          ));
+          setState(() => _downloadedIds.remove(resourceId));
+          if (messenger.mounted) {
+            messenger.showSnackBar(SnackBar(
+              content: Text(l10n.snackbarDownloadRemoved),
+              duration: const Duration(milliseconds: 600),
+            ));
+          }
         } else {
           final base = ApiClient.fileBaseUrl;
           final url = original.pdfUrl ?? '$base/files/$resourceId';
@@ -388,6 +394,7 @@ class _SearchPageState extends State<SearchPage> {
               title: original.title, subject: original.subject,
               grade: original.grade, type: original.type.name,
             );
+            if (generation != ApiClient.sessionGeneration) return;
             if (mounted) {
               setState(() => _pendingIds.add(resourceId));
               messenger.showSnackBar(SnackBar(
@@ -406,6 +413,7 @@ class _SearchPageState extends State<SearchPage> {
               grade: original.grade,
               type: original.type.name,
             );
+            if (generation != ApiClient.sessionGeneration) return;
             if (mounted) {
               setState(() {
                 _downloadingIds.remove(resourceId);
@@ -419,6 +427,7 @@ class _SearchPageState extends State<SearchPage> {
               ));
             }
           } catch (e) {
+            if (generation != ApiClient.sessionGeneration) return;
             debugPrint('Download error: $e');
             if (mounted) {
               setState(() => _downloadingIds.remove(resourceId));
@@ -768,6 +777,7 @@ class _SearchPageState extends State<SearchPage> {
           'originalObject': null,
           'isZim': true,
           'articleId': article.articleId,
+          'resourceId': article.key.resourceId,
           'zimArticle': article,
         });
       }
@@ -776,7 +786,7 @@ class _SearchPageState extends State<SearchPage> {
     // Server-ranked index per article id, built once: the sort comparator
     // runs O(n log n) lookups, a linear scan there is O(n·m).
     final zimRank = <String, int>{
-      for (var i = 0; i < _zimArticles.length; i++) _zimArticles[i].articleId: i,
+      for (var i = 0; i < _zimArticles.length; i++) _zimArticles[i].key.resourceId: i,
     };
 
     results.sort((a, b) {
@@ -784,8 +794,8 @@ class _SearchPageState extends State<SearchPage> {
       final bZim = b['isZim'] == true;
       if (aZim && bZim) {
         // Preserve server-side relevance ranking: do NOT re-sort alphabetically.
-        final ai = zimRank[a['articleId']] ?? zimRank.length;
-        final bi = zimRank[b['articleId']] ?? zimRank.length;
+        final ai = zimRank[a['resourceId']] ?? zimRank.length;
+        final bi = zimRank[b['resourceId']] ?? zimRank.length;
         return ai.compareTo(bi);
       }
       // When searching, ZIM results (server-ranked) appear first.
@@ -1111,7 +1121,7 @@ class _SearchPageState extends State<SearchPage> {
           ? ClipRRect(
               borderRadius: BorderRadius.circular(6.r),
               child: Image.network(
-                '${ApiClient.baseUrl}/zim/thumbnail?article_id=${zimArticle.articleId}',
+                '${ApiClient.baseUrl}/zim/thumbnail?article_id=${Uri.encodeQueryComponent(zimArticle.articleId)}&archive_id=${Uri.encodeQueryComponent(zimArticle.archiveId)}',
                 width: 48, height: 48, fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => CircleAvatar(
                   backgroundColor: cs.primaryContainer,
@@ -1125,7 +1135,7 @@ class _SearchPageState extends State<SearchPage> {
             ),
       onTap: () {
         _openArticle(item['articleId'] as String, item['title'] as String,
-            archiveId: (item['zimArticle'] as ZimArticle?)?.archiveId);
+            archiveId: (item['zimArticle'] as ZimArticle).archiveId);
       },
       title: Row(
         children: [
@@ -1161,7 +1171,7 @@ class _SearchPageState extends State<SearchPage> {
               listenable: ZimSyncService.instance,
               builder: (ctx, _) {
                 final dl = ZimSyncService.instance.downloadedIds
-                    .contains(zimArticle.articleId);
+                    .contains(zimArticle.key.resourceId);
                 return IconButton(
                   icon: Icon(
                     dl ? Icons.check_circle : Icons.download_outlined,

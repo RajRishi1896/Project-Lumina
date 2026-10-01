@@ -1,6 +1,7 @@
 ﻿import 'dart:convert';
 import 'package:path/path.dart' show join;
 import 'package:sqflite/sqflite.dart';
+import '../models/zim_article_model.dart';
 
 /// Local SQLite storage isolated by active profile.
 ///
@@ -15,6 +16,9 @@ class DBHelper {
 
   DBHelper._init();
   factory DBHelper() => instance;
+
+  /// Stable non-path traversal profile component used for profile-owned files.
+  String get activeProfileStorageKey => _safeName(_activeProfileId);
 
   /// Switch the active local database. A stable sanitized profile identifier
   /// is used as part of the filename so multiple users can coexist safely.
@@ -47,10 +51,13 @@ class DBHelper {
   }
 
   Future<Database> get database async {
-    final existing = _databases[_activeProfileId];
+    final profileId = _activeProfileId;
+    final existing = _databases[profileId];
     if (existing != null && existing.isOpen) return existing;
-    final db = await _initDB('lumina_${_safeName(_activeProfileId)}.db');
-    _databases[_activeProfileId] = db;
+    final db = await _initDB('lumina_${_safeName(profileId)}.db');
+    // Opening is asynchronous; the handle stays owned by the profile that
+    // requested it even if another profile becomes active while it opens.
+    _databases[profileId] = db;
     return db;
   }
 
@@ -62,7 +69,7 @@ class DBHelper {
   Future<Database> _initDB(String filePath) async {
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, filePath);
-    final db = await openDatabase(path, version: 18, onCreate: _createDB);
+    final db = await openDatabase(path, version: 19, onCreate: _createDB);
     try { await db.execute('CREATE INDEX IF NOT EXISTS idx_activity_subject ON activity(subject)'); } catch (_) {}
     try {
       final cutoff = DateTime.now().subtract(const Duration(days: 90)).toIso8601String().substring(0, 10);
@@ -206,13 +213,14 @@ class DBHelper {
       PRIMARY KEY (course_id, similar_course_id)
     )''');
     await db.execute('''CREATE TABLE IF NOT EXISTS zim_articles_local (
-      article_id TEXT PRIMARY KEY,
+      article_id TEXT NOT NULL,
       title TEXT NOT NULL,
-      archive_id TEXT,
+      archive_id TEXT NOT NULL,
       path TEXT DEFAULT '',
       namespace TEXT DEFAULT 'A',
       has_thumbnail INTEGER DEFAULT 0,
-      is_downloaded INTEGER DEFAULT 0
+      is_downloaded INTEGER DEFAULT 0,
+      PRIMARY KEY (archive_id, article_id)
     )''');
     await db.execute('''CREATE TABLE IF NOT EXISTS quiz_cache (
       cache_key TEXT PRIMARY KEY,
@@ -252,7 +260,9 @@ class DBHelper {
       deck_id TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
       reason TEXT DEFAULT '',
-      submitted_at INTEGER NOT NULL DEFAULT 0
+      submitted_at INTEGER NOT NULL DEFAULT 0,
+      payload_json TEXT NOT NULL,
+      server_id TEXT DEFAULT ''
     )''');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_flash_cards_deck ON flashcard_cards_local(deck_id)');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_flash_reviews_due ON flashcard_reviews_local(due_at)');
@@ -281,8 +291,8 @@ class DBHelper {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<Set<String>> _resourceIdSet(String table, {String? where, List<Object?>? whereArgs}) async {
-    final db = await database;
+  Future<Set<String>> _resourceIdSet(String table, {Database? database, String? where, List<Object?>? whereArgs}) async {
+    final db = database ?? await this.database;
     final rows = await db.query(table, columns: ['resource_id'], where: where, whereArgs: whereArgs);
     return rows.map((r) => r['resource_id'] as String).toSet();
   }
@@ -323,7 +333,8 @@ class DBHelper {
   }
 
   Future<void> removeDownload(String resourceId) => _deleteResourceRow('downloads', resourceId);
-  Future<Set<String>> getDownloadedIds() => _resourceIdSet('downloads');
+  Future<Set<String>> getDownloadedIds({Database? database}) =>
+      _resourceIdSet('downloads', database: database);
 
   Future<Set<String>> getCourseResourceIds() async {
     final db = await database;
@@ -369,13 +380,16 @@ class DBHelper {
     return await db.query('pending_downloads', orderBy: 'added_at ASC');
   }
 
-  Future<void> markZimArticleDownloaded(String articleId, {String title = '', String archiveId = ''}) async {
-    final db = await database;
+  Future<void> markZimArticleDownloaded(String articleId,
+      {String title = '',
+      required String archiveId,
+      Database? database}) async {
+    if (articleId.isEmpty || archiveId.isEmpty) return;
+    final db = database ?? await this.database;
     final updated = await db.update('zim_articles_local', {
       'is_downloaded': 1,
       if (title.isNotEmpty) 'title': title,
-      if (archiveId.isNotEmpty) 'archive_id': archiveId,
-    }, where: 'article_id = ? AND (archive_id = ? OR archive_id IS NULL OR archive_id = ?)', whereArgs: [articleId, archiveId, '']);
+    }, where: 'article_id = ? AND archive_id = ?', whereArgs: [articleId, archiveId]);
     if (updated == 0) {
       await db.insert('zim_articles_local', {
         'article_id': articleId,
@@ -397,7 +411,8 @@ class DBHelper {
     if (articleId.isEmpty || archiveId.isEmpty) return;
     final db = await database;
     final existing = await db.query('zim_articles_local',
-        columns: ['is_downloaded'], where: 'article_id = ?', whereArgs: [articleId], limit: 1);
+        columns: ['is_downloaded'], where: 'article_id = ? AND archive_id = ?',
+        whereArgs: [articleId, archiveId], limit: 1);
     if (existing.isEmpty) {
       await db.insert('zim_articles_local', {
         'article_id': articleId,
@@ -408,8 +423,7 @@ class DBHelper {
     } else {
       await db.update('zim_articles_local', {
         if (title.isNotEmpty) 'title': title,
-        'archive_id': archiveId,
-      }, where: 'article_id = ?', whereArgs: [articleId]);
+      }, where: 'article_id = ? AND archive_id = ?', whereArgs: [articleId, archiveId]);
     }
   }
 
@@ -426,20 +440,24 @@ class DBHelper {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<Set<String>> getDownloadedZimArticleIds() async {
-    final db = await database;
-    final rows = await db.query('zim_articles_local', columns: ['article_id'], where: 'is_downloaded = 1');
-    // Plain article IDs only: every UI lookup compares plain articleId.
-    // (An older revision returned 'archive::article' composites here, which
-    // silently broke every contains() check after a restart.)
-    return rows.map((r) => (r['article_id'] ?? '').toString()).where((id) => id.isNotEmpty).toSet();
+  Future<Set<String>> getDownloadedZimArticleIds({Database? database}) async {
+    final db = database ?? await this.database;
+    final rows = await db.query('zim_articles_local',
+        columns: ['article_id', 'archive_id'], where: 'is_downloaded = 1');
+    return rows.map((row) => ZimArticleKey(
+      archiveId: (row['archive_id'] ?? '').toString(),
+      articleId: (row['article_id'] ?? '').toString(),
+    ).resourceId).where((id) => id != 'zim_').toSet();
   }
 
   Future<List<Map<String, dynamic>>> getDownloadedZimArticles() async {
     final db = await database;
     final rows = await db.query('zim_articles_local', where: 'is_downloaded = 1');
     return rows.map((r) => {
-      'resource_id': 'zim_${r['archive_id'] ?? ''}_${r['article_id']}',
+      'resource_id': ZimArticleKey(
+        archiveId: (r['archive_id'] ?? '').toString(),
+        articleId: (r['article_id'] ?? '').toString(),
+      ).resourceId,
       'title': r['title'] as String? ?? '',
       'subject': 'Wikipedia',
       'type': 'kiwix',

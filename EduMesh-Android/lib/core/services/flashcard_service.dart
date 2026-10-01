@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
@@ -364,44 +365,107 @@ class FlashcardService {
 
   /// Submits a deck to the teacher for approval. Queues when offline.
   Future<void> submitDeck(String deckId) async {
+    final generation = ApiClient.sessionGeneration;
+    final db = await DBHelper().database;
+    if (generation != ApiClient.sessionGeneration) return;
     final deck = await getDeck(deckId);
-    if (deck == null || deck.cards.isEmpty) return;
-    await MutationQueue().enqueue(
+    if (generation != ApiClient.sessionGeneration ||
+        deck == null || deck.cards.isEmpty) {
+      return;
+    }
+    final title = deck.title.trim();
+    final normalizedDeckId = deckId.trim();
+    final cards = deck.cards
+        .map((card) => {
+              'front': card.front.trim(),
+              'back': card.back.trim(),
+            })
+        .toList(growable: false);
+    final content = <String, dynamic>{
+      'title': title,
+      'deck_id': normalizedDeckId,
+      'cards': cards,
+    };
+    final contentJson = jsonEncode(content);
+
+    await MutationQueue().enqueuePersistFirst(
       '/api/flashcards/submit',
       method: 'POST',
-      body: {
-        'title': deck.title,
-        'deck_id': deckId,
-        'cards': deck.cards.map((c) => {'front': c.front, 'back': c.back}).toList(),
+      database: db,
+      sessionGeneration: generation,
+      prepareBody: (txn) async {
+        final submissions = await txn.query(
+          'flashcard_submissions_local',
+          where: 'deck_id = ?',
+          whereArgs: [normalizedDeckId],
+          orderBy: 'submitted_at DESC',
+        );
+        for (final submission in submissions) {
+          final rawPayload = submission['payload_json'];
+          if (rawPayload is! String) continue;
+          try {
+            final decoded = jsonDecode(rawPayload);
+            if (decoded is! Map) continue;
+            final payload = Map<String, dynamic>.from(decoded);
+            final clientId = (submission['id'] ?? '').toString();
+            payload.remove('client_submission_id');
+            if (clientId.isEmpty || jsonEncode(payload) != contentJson) continue;
+            if ((submission['status'] ?? 'pending').toString() != 'pending') {
+              return null;
+            }
+            return Map<String, dynamic>.from(decoded);
+          } on FormatException {
+            continue;
+          } on TypeError {
+            continue;
+          }
+        }
+
+        final clientId = _newSubmissionId();
+        final body = <String, dynamic>{
+          ...content,
+          'client_submission_id': clientId,
+        };
+        await txn.insert('flashcard_submissions_local', {
+          'id': clientId,
+          'deck_id': normalizedDeckId,
+          'status': 'pending',
+          'reason': '',
+          'submitted_at': DateTime.now().millisecondsSinceEpoch,
+          'payload_json': jsonEncode(body),
+          'server_id': '',
+        });
+        return body;
       },
     );
-    final db = await DBHelper().database;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    await db.insert('flashcard_submissions_local', {
-      'id': _newId(),
-      'deck_id': deckId,
-      'status': 'pending',
-      'reason': '',
-      'submitted_at': now,
-    });
   }
 
   /// Refreshes submission statuses from the hub (best effort).
   Future<void> refreshSubmissions() async {
     if (!ConnectivityService().isOnline) return;
+    final generation = ApiClient.sessionGeneration;
     try {
-      final resp = await ApiClient.get('/api/flashcards/my-submissions').timeout(const Duration(seconds: 15));
+      final db = await DBHelper().database;
+      if (generation != ApiClient.sessionGeneration) return;
+      final resp = await ApiClient.get(
+        '/api/flashcards/my-submissions',
+        sessionGeneration: generation,
+      ).timeout(const Duration(seconds: 15));
+      if (generation != ApiClient.sessionGeneration) return;
       final data = resp.data;
       if (data is! List) return;
-      final db = await DBHelper().database;
       for (final item in data) {
+        if (generation != ApiClient.sessionGeneration) return;
         if (item is! Map) continue;
-        final deckId = (item['deck_id'] ?? '').toString();
-        if (deckId.isEmpty) continue;
+        final clientId = (item['client_submission_id'] ?? '').toString();
+        if (clientId.isEmpty) continue;
+        final status = (item['status'] ?? 'pending').toString();
+        if (!const {'pending', 'approved', 'rejected'}.contains(status)) continue;
         await db.update('flashcard_submissions_local', {
-          'status': (item['status'] ?? 'pending').toString(),
+          'status': status,
           'reason': (item['reason'] ?? '').toString(),
-        }, where: 'deck_id = ?', whereArgs: [deckId]);
+          'server_id': (item['id'] ?? '').toString(),
+        }, where: 'id = ?', whereArgs: [clientId]);
       }
     } catch (e) {
       debugPrint('FlashcardService: refresh submissions failed; $e');
@@ -418,6 +482,17 @@ class FlashcardService {
   }
 
   static int _idCounter = 0;
+
+  String _newSubmissionId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+        '${hex.substring(20)}';
+  }
 
   String _newId() {
     _idCounter += 1;

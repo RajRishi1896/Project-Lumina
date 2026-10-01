@@ -33,16 +33,22 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
   final _ctrl = MiniPlayerController();
 
   void _attach() {
-    if (_entry != null) return;
-    _entry = OverlayEntry(builder: _buildOverlay);
-    Overlay.of(context).insert(_entry!);
-    _ctrl.setOverlayEntry(_entry);
+    if (!mounted || _entry != null) return;
+    final entry = OverlayEntry(builder: _buildOverlay);
+    _entry = entry;
+    Overlay.of(context).insert(entry);
+    _ctrl.setOverlayEntry(entry);
   }
 
   @override
   void dispose() {
-    _entry?.remove();
+    final entry = _entry;
     _entry = null;
+    if (entry != null) {
+      _ctrl.detachOverlayEntry(entry);
+      entry.remove();
+      entry.dispose();
+    }
     super.dispose();
   }
 

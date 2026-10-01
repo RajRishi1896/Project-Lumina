@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:edumesh_android/core/network/api_client.dart';
 import 'package:edumesh_android/features/auth/data/auth_service.dart';
 
 /// Unit tests for the offline account-switcher logic in [AuthService]:
@@ -8,6 +12,8 @@ import 'package:edumesh_android/features/auth/data/auth_service.dart';
 /// logout that removes only the active profile.
 void main() {
   const usersKey = 'lumina_users_list_secure';
+  final originalAdapter = ApiClient.dio.httpClientAdapter;
+  late _UnavailableHubAdapter unavailableHub;
 
   void seedTwoProfiles() {
     FlutterSecureStorage.setMockInitialValues({
@@ -29,6 +35,13 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
+    unavailableHub = _UnavailableHubAdapter();
+    ApiClient.resetResolutionForTesting('http://unit-hub.invalid');
+    ApiClient.dio.httpClientAdapter = unavailableHub;
+  });
+
+  tearDown(() {
+    ApiClient.dio.httpClientAdapter = originalAdapter;
   });
 
   test('getKnownProfiles returns identity only, never tokens', () async {
@@ -43,7 +56,8 @@ void main() {
     expect(profiles[0].containsKey('persistentKey'), isFalse);
   });
 
-  test('switchToProfile restores identity, credentials, and metadata offline', () async {
+  test('switchToProfile restores identity, credentials, and metadata offline',
+      () async {
     seedTwoProfiles();
     final auth = AuthService();
 
@@ -64,12 +78,14 @@ void main() {
     expect(await AuthService().getUniqueUserId(), 'u1');
   });
 
-  test('logout removes only the active profile; others stay switchable', () async {
+  test('logout removes only the active profile; others stay switchable',
+      () async {
     seedTwoProfiles();
     final auth = AuthService();
 
     await auth.switchToProfile('u2');
     await auth.logout();
+    expect(unavailableHub.logoutRequests, 1);
 
     expect(await auth.getUniqueUserId(), isNull);
     expect(await auth.getSessionToken(), isNull);
@@ -93,6 +109,7 @@ void main() {
     });
 
     await AuthService().logout();
+    expect(unavailableHub.logoutRequests, 1);
 
     expect(await AuthService().getKnownProfiles(), isEmpty);
   });
@@ -107,4 +124,23 @@ void main() {
 
     expect(await auth.getGradeOrDefault(), '12');
   });
+}
+
+/// An unavailable HTTP transport that keeps profile unit tests off the network.
+class _UnavailableHubAdapter implements HttpClientAdapter {
+  int logoutRequests = 0;
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    if (options.path == '/logout') logoutRequests++;
+    throw DioException(
+      requestOptions: options,
+      type: DioExceptionType.connectionError,
+      error: 'Unit-test hub is unavailable.',
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

@@ -171,10 +171,10 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
       ? '/api/quiz-resource/${widget.resourceModel!.id}'
       : '/api/courses/${widget.course.id}/quiz/${widget.resource.id}';
 
-  /// Extracts the offline grading key from a quiz payload. The server nests
-  /// it inside `quiz._answer_key` (both standalone and course endpoints
-  /// return `{"quiz": {...}}`); the flat `json['_answer_key']` form is kept
-  /// for cached/legacy payloads that were stored unwrapped.
+  /// The offline grading key from a nested or flat quiz payload.
+  ///
+  /// Standalone responses nest the key in `quiz._answer_key`; course and
+  /// cached legacy responses can provide a top-level `_answer_key`.
   static Map<String, dynamic>? _extractAnswerKey(Map<String, dynamic> json) {
     final flat = json['_answer_key'];
     if (flat is Map) return Map<String, dynamic>.from(flat);
@@ -466,8 +466,8 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
 
   /// Applies the server's grading to the on-screen results.
   ///
-  /// The served quiz carries no answer key (the server strips it), so when
-  /// the submission was graded online the response is authoritative: the
+  /// Offline quizzes include a separate answer key. When a submission is
+  /// graded online, the server response is authoritative: the
   /// per-question [results] entries supply the verdicts, correct answers,
   /// and explanations, which are merged into the question list so the
   /// review screen renders exactly what the server graded.

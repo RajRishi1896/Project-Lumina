@@ -275,6 +275,8 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
   }
 
   Future<void> _markCompleted(String resourceId) async {
+    final generation = ApiClient.sessionGeneration;
+    final dbFuture = DBHelper().database;
     _completed[resourceId] = true;
     _unlocked = computeUnlockedResourceIds(
       topics: _topics,
@@ -291,27 +293,62 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
       final doneIds = _completed.entries.where((e) => e.value).map((e) => e.key).toList();
       await ProfileScopedPrefs.setStringList(courseDonePrefsKey(widget.course.id), doneIds);
     } catch (_) {}
+    if (generation != ApiClient.sessionGeneration) return;
     if (mounted) setState(() {});
     try {
-      final db = await DBHelper().database;
+      final db = await dbFuture;
+      if (generation != ApiClient.sessionGeneration) return;
       final studentId = (await AuthService().getUniqueUserId()) ?? '';
-      await db.update('course_progress', {
-        'completed_count': doneCount,
-        'total_resources': _resources.length,
-        'current_position': newPos,
-        if (allDone) 'completed': 1,
-      }, where: 'course_id = ? AND student_id = ?', whereArgs: [widget.course.id, studentId]);
+      if (generation != ApiClient.sessionGeneration) return;
+      final progress = await db.transaction((txn) async {
+        final rows = await txn.query('course_progress',
+            columns: ['completed_count', 'completed'],
+            where: 'course_id = ? AND student_id = ?',
+            whereArgs: [widget.course.id, studentId],
+            limit: 1);
+        if (rows.isEmpty) return (completedCount: doneCount, completed: allDone);
+        final priorCount = (rows.first['completed_count'] as num?)?.toInt() ?? 0;
+        final priorCompleted = (rows.first['completed'] as num?)?.toInt() == 1;
+        final completedCount = priorCount > doneCount ? priorCount : doneCount;
+        final completed = priorCompleted || allDone;
+        await txn.update('course_progress', {
+          'completed_count': completedCount,
+          'total_resources': _resources.length,
+          'current_position': newPos,
+          'completed': completed ? 1 : 0,
+        }, where: 'course_id = ? AND student_id = ?',
+            whereArgs: [widget.course.id, studentId]);
+        return (completedCount: completedCount, completed: completed);
+      });
+      if (generation != ApiClient.sessionGeneration) return;
       // Sync progress upstream (offline-safe: queued when unreachable).
-      await MutationQueue().enqueue(
+      final response = await MutationQueue().enqueue(
         '/api/courses/${widget.course.id}/progress',
         method: 'put',
         body: {
           'current_position': newPos,
-          'completed_count': doneCount,
+          'completed_count': progress.completedCount,
           'total_resources': _resources.length,
-          if (allDone) 'completed': true,
+          'completed': progress.completed,
         },
+        sessionGeneration: generation,
       );
+      if (generation == ApiClient.sessionGeneration && response is Map) {
+        final serverCount = (response['completed_count'] as num?)?.toInt();
+        final rawCompleted = response['completed'];
+        final serverCompleted = rawCompleted == true ||
+            (rawCompleted is num && rawCompleted.toInt() == 1);
+        await db.update('course_progress', {
+          if (serverCount != null)
+            'completed_count': serverCount > progress.completedCount
+                ? serverCount
+                : progress.completedCount,
+          if (serverCompleted) 'completed': 1,
+          'total_resources': (response['total_resources'] as num?)?.toInt() ??
+              _resources.length,
+        }, where: 'course_id = ? AND student_id = ?',
+            whereArgs: [widget.course.id, studentId]);
+      }
     } catch (e) {
       debugPrint('CoursePlayerPage: _markCompleted failed; $e');
     }

@@ -9,6 +9,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ProfileScopedPrefs {
   static const _userIdPrefKey = 'profile_scope_user_id';
 
+  /// Captures the current profile namespace and its SharedPreferences handle.
+  ///
+  /// Use one snapshot for a read/modify/write sequence so a profile switch
+  /// cannot make the read use one namespace and the write another.
+  static Future<ProfileScopedPrefsSnapshot> snapshot() async {
+    final prefs = await SharedPreferences.getInstance();
+    final userId = prefs.getString(_userIdPrefKey);
+    return ProfileScopedPrefsSnapshot(prefs, userId == null ? '' : '${userId}_');
+  }
+
   static Future<String> _prefix() async {
     final prefs = await SharedPreferences.getInstance();
     final userId = prefs.getString(_userIdPrefKey);
@@ -72,4 +82,32 @@ class ProfileScopedPrefs {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('${await _prefix()}$key');
   }
+}
+
+/// A preference view bound to the profile captured before an async operation.
+class ProfileScopedPrefsSnapshot {
+  final SharedPreferences _prefs;
+  final String _prefix;
+
+  const ProfileScopedPrefsSnapshot(this._prefs, this._prefix);
+
+  /// Whether the captured profile's [key] is true; false when absent.
+  bool getBool(String key) => _prefs.getBool('$_prefix$key') ?? false;
+  /// The captured profile's string for [key], or null when absent.
+  String? getString(String key) => _prefs.getString('$_prefix$key');
+  /// The captured profile's integer for [key], or zero when absent.
+  int getInt(String key) => _prefs.getInt('$_prefix$key') ?? 0;
+  /// The captured profile's string list for [key], or an empty list.
+  List<String> getStringList(String key) =>
+      _prefs.getStringList('$_prefix$key') ?? const [];
+
+  Future<bool> setBool(String key, bool value) =>
+      _prefs.setBool('$_prefix$key', value);
+  Future<bool> setString(String key, String value) =>
+      _prefs.setString('$_prefix$key', value);
+  Future<bool> setInt(String key, int value) =>
+      _prefs.setInt('$_prefix$key', value);
+  Future<bool> setStringList(String key, List<String> value) =>
+      _prefs.setStringList('$_prefix$key', value);
+  Future<bool> remove(String key) => _prefs.remove('$_prefix$key');
 }

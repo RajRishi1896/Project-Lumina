@@ -56,7 +56,7 @@ class MiniPlayerController extends ChangeNotifier {
     _videoController = null;
     _active = false;
     _expanded = false;
-    _overlayEntry?.remove();
+    // The widget owns removal; listeners hide this entry when playback stops.
     _overlayEntry = null;
     notifyListeners();
   }
@@ -80,9 +80,14 @@ class MiniPlayerController extends ChangeNotifier {
   /// Toggles between collapsed and expanded states.
   void toggleExpanded() => _expanded ? collapse() : expand();
 
-  /// Updates the overlay entry reference (called when overlay is rebuilt).
+  /// Records the overlay entry inserted by its owning widget.
   void setOverlayEntry(OverlayEntry? entry) {
     _overlayEntry = entry;
+  }
+
+  /// Clears [entry] only if it is still the controller's current overlay.
+  void detachOverlayEntry(OverlayEntry entry) {
+    if (identical(_overlayEntry, entry)) _overlayEntry = null;
   }
 
   void _onVideoEnded() {

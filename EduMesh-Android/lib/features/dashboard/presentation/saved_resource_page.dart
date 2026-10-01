@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:edumesh_android/core/navigation/lumina_transitions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:edumesh_android/core/models/resource_model.dart';
+import 'package:edumesh_android/core/models/zim_article_model.dart';
 import 'package:edumesh_android/core/models/course.dart';
 import 'package:edumesh_android/core/services/bookmark_sync.dart';
 import 'package:edumesh_android/core/services/catalog_service.dart';
@@ -292,6 +290,8 @@ class _SavedListByTypeState extends State<_SavedListByType> {
         items = all.where((r) => r.type == widget.type!).toList();
       }
       final ids = await db.getDownloadedIds();
+      final zimRows = await db.getDownloadedZimArticles();
+      ids.addAll(zimRows.map((row) => row['resource_id'] as String));
       final downloadRows = await db.getDownloadedResources();
       final removedIds = downloadRows
           .where((r) => (r['server_removed'] as num? ?? 0) == 1)
@@ -369,36 +369,21 @@ class _SavedListByTypeState extends State<_SavedListByType> {
     }
   }
 
-  Future<void> _downloadZimArticle(String articleId, {String title = ''}) async {
+  Future<void> _downloadZimArticle(ZimArticleKey key, {String title = ''}) async {
+    final generation = ApiClient.sessionGeneration;
     try {
-      // Look up archive_id from local DB (persisted by browse on view or
-      // bookmark), or resolve via server search as a fallback.
-      String archiveId = '';
-      final db = DBHelper();
-      final rows = await db.database;
-      final zimRows = await rows.query('zim_articles_local',
-          columns: ['archive_id'], where: 'article_id = ?', whereArgs: [articleId]);
-      if (zimRows.isNotEmpty) {
-        archiveId = zimRows.first['archive_id'] as String? ?? '';
-      }
-      if (archiveId.isEmpty && title.isNotEmpty) {
-        try {
-          final result = await ZimSyncService.instance
-              .searchOnServer(title, limit: 50)
-              .timeout(const Duration(seconds: 8));
-          for (final a in result.articles) {
-            if (a.articleId == articleId) {
-              archiveId = a.archiveId;
-              break;
-            }
-          }
-        } catch (_) {}
-      }
-      if (archiveId.isEmpty) return;
-
-      await ZimDownloadHelper.saveArticle(articleId: articleId, archiveId: archiveId);
+      await ZimDownloadHelper.saveArticle(
+        articleId: key.articleId,
+        archiveId: key.archiveId,
+        sessionGeneration: generation,
+      );
+      if (generation != ApiClient.sessionGeneration) return;
       await ZimSyncService.instance
-          .markDownloaded(articleId, title: title, archiveId: archiveId);
+          .markDownloaded(key.articleId,
+              title: title,
+              archiveId: key.archiveId,
+              sessionGeneration: generation);
+      if (generation != ApiClient.sessionGeneration) return;
       if (mounted) setState(() {});
     } catch (e) {
       debugPrint('SavedPage: ZIM download failed: $e');
@@ -428,12 +413,12 @@ class _SavedListByTypeState extends State<_SavedListByType> {
         builder: (_) => QuizPlayerPage.fromResource(item),
       )));
     } else if (item.type == ResourceType.kiwix) {
-      String articleId = item.id;
-      if (articleId.startsWith('zim_')) {
-        articleId = articleId.substring(4);
-      }
-      // New file-based save first, then legacy single-file, prefs, network.
-      final savedPath = await ZimDownloadHelper.findSavedArticle(articleId);
+      final key = ZimArticleKey.tryFromResourceId(item.id);
+      if (key == null) return;
+      final savedPath = await ZimDownloadHelper.findSavedArticle(
+        articleId: key.articleId,
+        archiveId: key.archiveId,
+      );
       if (savedPath != null) {
         if (!mounted) return;
         unawaited(Navigator.push(context, luminaRoute(
@@ -443,36 +428,16 @@ class _SavedListByTypeState extends State<_SavedListByType> {
       }
       String? html;
       try {
-        final dir = await getApplicationDocumentsDirectory();
-        final file = File('${dir.path}/zim_${articleId.replaceAll('/', '_')}.html');
-        if (await file.exists()) html = await file.readAsString();
+        if (!context.mounted) return;
+        final response = await fetchWithLoading(
+          context,
+          ApiClient.get('/zim/page', queryParameters: {
+            'article_id': key.articleId,
+            'archive_id': key.archiveId,
+          }).timeout(const Duration(seconds: 8)),
+        );
+        html = response.data?['html']?.toString();
       } catch (_) {}
-      if (html == null || html.isEmpty) {
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          html = prefs.getString('zim_page_$articleId');
-        } catch (_) {}
-      }
-      if (html == null || html.isEmpty) {
-        try {
-          String archiveId = '';
-          final db = DBHelper();
-          final zimRows = await (await db.database).query('zim_articles_local',
-              columns: ['archive_id'], where: 'article_id = ?', whereArgs: [articleId]);
-          if (zimRows.isNotEmpty) {
-            archiveId = zimRows.first['archive_id'] as String? ?? '';
-          }
-          if (!context.mounted) return;
-          final response = await fetchWithLoading(
-            context,
-            ApiClient.get('/zim/page', queryParameters: {
-              'article_id': articleId,
-              if (archiveId.isNotEmpty) 'archive_id': archiveId,
-            }).timeout(const Duration(seconds: 8)),
-          );
-          html = response.data?['html']?.toString();
-        } catch (_) {}
-      }
       if (!mounted) return;
       if (html != null && html.isNotEmpty) {
         unawaited(Navigator.push(context, luminaRoute(
@@ -642,6 +607,7 @@ class _SavedListByTypeState extends State<_SavedListByType> {
                       color: isSavedDownloaded ? LuminaColors.successGreen : cs.primary,
                     ),
                     onPressed: () async {
+                      final generation = ApiClient.sessionGeneration;
                       final messenger = ScaffoldMessenger.of(context);
                       final l10n = AppLocalizations.of(context)!;
                       final downloadService = DownloadService();
@@ -651,11 +617,20 @@ class _SavedListByTypeState extends State<_SavedListByType> {
                           duration: const Duration(seconds: 3),
                         ));
                       } else if (isSavedDownloaded) {
-                        await downloadService.deleteDownload(resourceId);
                         if (item.type == ResourceType.kiwix) {
-                          var zimId = item.id;
-                          if (zimId.startsWith('zim_')) zimId = zimId.substring(4);
-                          ZimSyncService.instance.unmarkDownloaded(zimId);
+                          final key = ZimArticleKey.tryFromResourceId(item.id);
+                          if (key == null) return;
+                          await ZimSyncService.instance.removeDownloaded(
+                            key.articleId,
+                            archiveId: key.archiveId,
+                            sessionGeneration: generation,
+                          );
+                        } else {
+                          await downloadService.deleteDownload(resourceId);
+                        }
+                        if (generation != ApiClient.sessionGeneration ||
+                            !messenger.mounted) {
+                          return;
                         }
                         if (mounted) {
                           setState(() => _downloadedIds.remove(resourceId));
@@ -666,9 +641,11 @@ class _SavedListByTypeState extends State<_SavedListByType> {
                         ));
                       } else {
                         if (item.type == ResourceType.kiwix) {
-                          String articleId = item.id;
-                          if (articleId.startsWith('zim_')) articleId = articleId.substring(4);
-                          await _downloadZimArticle(articleId, title: item.title);
+                          final key = ZimArticleKey.tryFromResourceId(item.id);
+                          if (key != null) {
+                            await _downloadZimArticle(key, title: item.title);
+                            if (generation != ApiClient.sessionGeneration) return;
+                          }
                         } else {
                           final url = item.pdfUrl ?? '/files/$resourceId';
                           final ext = switch (item.type) {
@@ -680,6 +657,7 @@ class _SavedListByTypeState extends State<_SavedListByType> {
                             title: item.title, subject: item.subject,
                             grade: item.grade, type: item.type.name,
                           );
+                          if (generation != ApiClient.sessionGeneration) return;
                           if (mounted) setState(() => _pendingIds.add(resourceId));
                         }
                       }

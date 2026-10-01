@@ -5,6 +5,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:edumesh_android/core/constants/app_spacing.dart';
 import 'package:edumesh_android/core/constants/lumina_colors.dart';
 import 'package:edumesh_android/core/models/resource_model.dart';
+import 'package:edumesh_android/core/models/zim_article_model.dart';
 import 'package:edumesh_android/core/network/api_client.dart';
 import 'package:edumesh_android/core/services/bookmark_sync.dart';
 import 'package:edumesh_android/core/storage/db_helper.dart';
@@ -14,6 +15,8 @@ import 'package:edumesh_android/shared/services/connectivity_service.dart';
 import 'package:edumesh_android/shared/services/download_queue.dart';
 import 'package:edumesh_android/shared/services/download_service.dart';
 import 'package:edumesh_android/shared/services/zim_sync_service.dart';
+import 'package:edumesh_android/shared/services/zim_download_helper.dart';
+import 'package:edumesh_android/core/services/recent_resources.dart';
 import 'package:edumesh_android/shared/widgets/resource_thumbnail.dart';
 import 'package:edumesh_android/shared/widgets/video_player_page.dart';
 import 'package:edumesh_android/shared/widgets/pdf_viewer_page.dart';
@@ -42,6 +45,7 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
     super.initState();
     DownloadQueue().addListener(_onQueueChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(ZimSyncService.instance.loadDownloadedIds());
       if (mounted) _loadResources();
     });
   }
@@ -59,20 +63,34 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
     if (mounted) setState(() {});
     _queueThrottle?.cancel();
     _queueThrottle = Timer(const Duration(seconds: 3), () {
-      DBHelper().getDownloadedIds().then((ids) {
-        if (mounted) setState(() => _downloadedIds = ids);
-      });
+      final generation = ApiClient.sessionGeneration;
+      _loadDownloadedIds().then((ids) {
+        if (mounted && generation == ApiClient.sessionGeneration) {
+          setState(() => _downloadedIds = ids);
+        }
+      }).catchError((Object _) {});
     });
   }
 
+  Future<Set<String>> _loadDownloadedIds() async {
+    final helper = DBHelper();
+    final db = await helper.database;
+    final ids = await helper.getDownloadedIds(database: db);
+    ids.addAll(await helper.getDownloadedZimArticleIds(database: db));
+    return ids;
+  }
+
   Future<void> _loadResources() async {
-    final ids = await DBHelper().getDownloadedIds();
+    final generation = ApiClient.sessionGeneration;
+    final ids = await _loadDownloadedIds();
     final pdIds = await DBHelper().getPendingIds();
     final bmIds = await DBHelper().getBookmarkedIds();
+    if (generation != ApiClient.sessionGeneration || !mounted) return;
     if (mounted) setState(() { _downloadedIds = ids; _pendingIds = pdIds; _bookmarkedIds = bmIds; });
 
     try {
       final resp = await ApiClient.get('/resources', queryParameters: {'subject': widget.subject});
+      if (generation != ApiClient.sessionGeneration) return;
       if (mounted && resp.statusCode == 200 && resp.data is List) {
         final all = (resp.data as List).cast<Map<String, dynamic>>();
         setState(() {
@@ -85,6 +103,7 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
 
     try {
       final cached = await CatalogService().getCatalog(subject: widget.subject);
+      if (generation != ApiClient.sessionGeneration) return;
       if (cached.isNotEmpty && mounted) {
         setState(() {
           _resources = cached;
@@ -97,6 +116,7 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
     try {
       final db = DBHelper();
       final rows = await db.getDownloadedResources();
+      if (generation != ApiClient.sessionGeneration) return;
       final filtered = rows.where((r) {
         if (widget.subject == 'General') {
           return r['subject'] == 'General' || r['grade'] == 'General';
@@ -129,18 +149,33 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
         builder: (_) => QuizPlayerPage.fromResource(item),
       )));
     } else if (item.type == ResourceType.kiwix) {
+      final key = ZimArticleKey.tryFromResourceId(item.id);
+      if (key == null) return;
+      final savedPath = await ZimDownloadHelper.findSavedArticle(
+        articleId: key.articleId,
+        archiveId: key.archiveId,
+      );
+      if (savedPath != null && mounted) {
+        unawaited(RecentResources.record(item.id, item.title, 'kiwix'));
+        unawaited(Navigator.push(context, luminaRoute(
+          builder: (_) => KiwixView(filePath: savedPath, title: item.title),
+        )));
+        return;
+      }
       String? html;
       try {
         final response = await fetchWithLoading(
           context,
           ApiClient.get('/zim/page', queryParameters: {
-            'article_id': item.id,
+            'article_id': key.articleId,
+            'archive_id': key.archiveId,
           }).timeout(const Duration(seconds: 8)),
         );
         html = response.data?['html']?.toString();
       } catch (_) {}
       if (!mounted) return;
       if (html != null && html.isNotEmpty) {
+        unawaited(RecentResources.record(item.id, item.title, 'kiwix'));
         unawaited(Navigator.push(context, luminaRoute(
           builder: (_) => KiwixView(initialHtml: html, title: item.title, baseUrl: ApiClient.baseUrl, subject: item.subject),
         )));
@@ -210,7 +245,9 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
   Widget _buildDownloadButton(ResourceModel item, ColorScheme cs) {
     final l10n = AppLocalizations.of(context)!;
     final resourceId = item.id.toString();
-    final isDownloaded = _downloadedIds.contains(resourceId);
+    final isDownloaded = item.type == ResourceType.kiwix
+        ? ZimSyncService.instance.downloadedIds.contains(resourceId)
+        : _downloadedIds.contains(resourceId);
     final isPending = _pendingIds.contains(resourceId);
     final queue = DownloadQueue();
     final isActive = queue.active == resourceId;
@@ -235,13 +272,40 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
         color: isDownloaded ? LuminaColors.successGreen : cs.primary,
       ),
       onPressed: () async {
+        final generation = ApiClient.sessionGeneration;
+        if (item.type == ResourceType.kiwix) {
+          final key = ZimArticleKey.tryFromResourceId(resourceId);
+          if (key == null) return;
+          if (isDownloaded) {
+            await ZimSyncService.instance.removeDownloaded(
+              key.articleId,
+              archiveId: key.archiveId,
+              sessionGeneration: generation,
+            );
+            if (generation != ApiClient.sessionGeneration) return;
+            if (mounted) setState(() => _downloadedIds.remove(resourceId));
+          } else {
+            if (!ConnectivityService().isOnline) return;
+            await ZimDownloadHelper.saveArticle(
+              articleId: key.articleId,
+              archiveId: key.archiveId,
+              sessionGeneration: generation,
+            );
+            if (generation != ApiClient.sessionGeneration) return;
+            await ZimSyncService.instance.markDownloaded(
+              key.articleId,
+              archiveId: key.archiveId,
+              title: item.title,
+              sessionGeneration: generation,
+            );
+            if (generation != ApiClient.sessionGeneration) return;
+            if (mounted) setState(() => _downloadedIds.add(resourceId));
+          }
+          return;
+        }
         if (isDownloaded) {
           await DownloadService().deleteDownload(resourceId);
-          if (item.type == ResourceType.kiwix) {
-            var zimId = item.id.toString();
-            if (zimId.startsWith('zim_')) zimId = zimId.substring(4);
-            ZimSyncService.instance.unmarkDownloaded(zimId);
-          }
+          if (generation != ApiClient.sessionGeneration) return;
           if (mounted) setState(() => _downloadedIds.remove(resourceId));
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -261,6 +325,7 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
             title: item.title, subject: item.subject, grade: item.grade,
             type: item.type.name, mtime: item.mtime,
           );
+          if (generation != ApiClient.sessionGeneration) return;
           if (mounted) {
             setState(() => _pendingIds.add(resourceId));
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(

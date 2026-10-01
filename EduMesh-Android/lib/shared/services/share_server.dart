@@ -58,6 +58,7 @@ class ShareServer {
   RawDatagramSocket? _udpSocket;
   HttpServer? _tcpServer;
   bool _started = false;
+  int _serverGeneration = 0;
 
   /// Whether both listeners are currently bound and serving.
   ///
@@ -78,45 +79,116 @@ class ShareServer {
   /// Idempotent: a second call while already running is a no-op. Safe to call
   /// from app startup (post-frame) and from the settings toggle.
   Future<void> start() async {
-    if (_started) return;
+    final profileGeneration = AuthService.sessionGeneration;
+    if (_started) {
+      if (await _isEnabled(sessionGeneration: profileGeneration) &&
+          profileGeneration == AuthService.sessionGeneration &&
+          _started) {
+        return;
+      }
+      if (profileGeneration == AuthService.sessionGeneration) {
+        await stop(
+            expectedServerGeneration: _serverGeneration,
+            expectedProfileGeneration: profileGeneration);
+      }
+      return;
+    }
+    final generation = ++_serverGeneration;
+    RawDatagramSocket? udpSocket;
+    HttpServer? tcpServer;
     try {
-      if (!await _isEnabled()) return;
-      _udpSocket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, kUdpPort);
-      _udpSocket!.broadcastEnabled = true;
-      _udpSocket!.listen(_onUdpEvent);
-      _tcpServer = await HttpServer.bind(InternetAddress.anyIPv4, kTcpPort);
-      _tcpServer!.listen((request) {
-        unawaited(_handleHttpRequest(request));
+      if (!await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration, requireStarted: false)) {
+        return;
+      }
+      udpSocket =
+          await RawDatagramSocket.bind(InternetAddress.anyIPv4, kUdpPort);
+      if (!_isCurrent(generation, profileGeneration, requireStarted: false) ||
+          !await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration, requireStarted: false)) {
+        udpSocket.close();
+        return;
+      }
+      udpSocket.broadcastEnabled = true;
+      udpSocket.listen((event) =>
+          _onUdpEvent(event, udpSocket!, generation, profileGeneration));
+      _udpSocket = udpSocket;
+      tcpServer = await HttpServer.bind(InternetAddress.anyIPv4, kTcpPort);
+      if (!_isCurrent(generation, profileGeneration, requireStarted: false) ||
+          !await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration, requireStarted: false)) {
+        await tcpServer.close(force: true);
+        udpSocket.close();
+        if (identical(_udpSocket, udpSocket)) _udpSocket = null;
+        return;
+      }
+      _tcpServer = tcpServer;
+      tcpServer.listen((request) {
+        unawaited(_handleHttpRequest(request,
+            generation: generation, profileGeneration: profileGeneration));
       }, onError: (Object e, StackTrace stackTrace) {
         // A socket error kills the listener; tear down so a later toggle
         // rebinds cleanly instead of serving from a half-dead socket.
         debugPrint('ShareServer TCP listener error: $e');
-        unawaited(stop());
+        unawaited(stop(
+            expectedServerGeneration: generation,
+            expectedProfileGeneration: profileGeneration));
       });
       _started = true;
       _indexDirty = true;
-      unawaited(_buildShareIndex());
+      unawaited(_buildShareIndex(
+          expectedGeneration: generation,
+          expectedProfileGeneration: profileGeneration));
       debugPrint('ShareServer: listening on UDP $kUdpPort and TCP $kTcpPort');
     } catch (e) {
       debugPrint('ShareServer start failed: $e');
-      await stop();
+      udpSocket?.close();
+      await tcpServer?.close(force: true);
+      await stop(
+          expectedServerGeneration: generation,
+          expectedProfileGeneration: profileGeneration);
+    }
+  }
+
+  /// Reconciles listeners after a profile switch because the preference and
+  /// downloaded-file database are both profile scoped.
+  Future<void> reconcileForActiveProfile() async {
+    final profileGeneration = AuthService.sessionGeneration;
+    final enabled = await _isEnabled(sessionGeneration: profileGeneration);
+    if (profileGeneration != AuthService.sessionGeneration) return;
+    if (enabled) {
+      await start();
+    } else {
+      await stop(expectedProfileGeneration: profileGeneration);
     }
   }
 
   /// Closes both listeners. Safe to call when never started.
-  Future<void> stop() async {
+  Future<void> stop(
+      {int? expectedServerGeneration, int? expectedProfileGeneration}) async {
+    if (expectedServerGeneration != null &&
+        expectedServerGeneration != _serverGeneration) {
+      return;
+    }
+    if (expectedProfileGeneration != null &&
+        expectedProfileGeneration != AuthService.sessionGeneration) {
+      return;
+    }
+    _serverGeneration++;
     _started = false;
-    try {
-      _udpSocket?.close();
-    } catch (_) {}
-    try {
-      await _tcpServer?.close(force: true);
-    } catch (_) {}
+    final udpSocket = _udpSocket;
+    final tcpServer = _tcpServer;
     _udpSocket = null;
     _tcpServer = null;
     _shareIndex = null;
     _indexDirty = true;
     _lastRequestAt.clear();
+    try {
+      udpSocket?.close();
+    } catch (_) {}
+    try {
+      await tcpServer?.close(force: true);
+    } catch (_) {}
   }
 
   /// Invalidates the cached shareable-file index.
@@ -142,13 +214,17 @@ class ShareServer {
     Function(int, int)? onProgress,
     void Function(String name)? onPeerFound,
   }) async {
+    final profileGeneration = AuthService.sessionGeneration;
     try {
-      final reply = await _discover(_newReqId(), resource.title);
+      final reply = await _discover(_newReqId(), resource.title,
+          profileGeneration: profileGeneration);
+      if (profileGeneration != AuthService.sessionGeneration) return null;
       if (reply == null) return null;
       final peerResourceId = reply['resource_id']?.toString() ?? '';
       final ip = reply['_ip']?.toString() ?? reply['ip']?.toString() ?? '';
       final port = (reply['port'] as num?)?.toInt() ?? kTcpPort;
       if (ip.isEmpty || peerResourceId.isEmpty) return null;
+      if (profileGeneration != AuthService.sessionGeneration) return null;
       onPeerFound?.call(reply['name']?.toString() ?? 'Phone');
       final mtime = (reply['mtime'] as num?)?.toDouble() ?? 0;
       return await DownloadService().downloadAndTrack(
@@ -161,6 +237,7 @@ class ShareServer {
         type: type,
         mtime: mtime,
         onProgress: onProgress,
+        sessionGeneration: profileGeneration,
       );
     } catch (e) {
       debugPrint('ShareServer discoverAndDownload failed: $e');
@@ -170,13 +247,16 @@ class ShareServer {
 
   /// Broadcasts {req_id, title} on UDP 8676 and collects `have` replies for
   /// [_discoverTimeout], deduplicated by dev+resource_id, keeping the first.
-  Future<Map<String, dynamic>?> _discover(String reqId, String title) async {
+  Future<Map<String, dynamic>?> _discover(String reqId, String title,
+      {required int profileGeneration}) async {
     RawDatagramSocket? socket;
     try {
       final bound = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
       socket = bound;
+      if (profileGeneration != AuthService.sessionGeneration) return null;
       bound.broadcastEnabled = true;
-      final payload = utf8.encode(jsonEncode({'req_id': reqId, 'title': title}));
+      final payload =
+          utf8.encode(jsonEncode({'req_id': reqId, 'title': title}));
       bound.send(payload, InternetAddress(_broadcastAddress), kUdpPort);
       final seen = <String>{};
       Map<String, dynamic>? first;
@@ -185,7 +265,8 @@ class ShareServer {
         final datagram = bound.receive();
         if (datagram == null) return;
         try {
-          final reply = jsonDecode(utf8.decode(datagram.data)) as Map<String, dynamic>;
+          final reply =
+              jsonDecode(utf8.decode(datagram.data)) as Map<String, dynamic>;
           if (reply['req_id'] != reqId) return;
           final dev = reply['dev']?.toString() ?? '';
           final rid = reply['resource_id']?.toString() ?? '';
@@ -197,6 +278,7 @@ class ShareServer {
         } catch (_) {}
       });
       await Future<void>.delayed(_discoverTimeout);
+      if (profileGeneration != AuthService.sessionGeneration) return null;
       return first;
     } catch (e) {
       debugPrint('ShareServer discover failed: $e');
@@ -206,11 +288,14 @@ class ShareServer {
     }
   }
 
-  void _onUdpEvent(RawSocketEvent event) {
+  void _onUdpEvent(RawSocketEvent event, RawDatagramSocket socket,
+      int generation, int profileGeneration) {
     if (event != RawSocketEvent.read) return;
-    final datagram = _udpSocket?.receive();
+    if (!_isCurrent(generation, profileGeneration)) return;
+    final datagram = socket.receive();
     if (datagram == null) return;
-    unawaited(_handleUdpRequest(datagram));
+    unawaited(_handleUdpRequest(datagram,
+        generation: generation, profileGeneration: profileGeneration));
   }
 
   /// Handles a discovery request: unicasts a `have` reply for every downloaded
@@ -218,25 +303,42 @@ class ShareServer {
   ///
   /// Requests are rate-limited per source IP and titles shorter than
   /// [_minTitleLength] chars get no reply, to blunt UDP-flood enumeration.
-  Future<void> _handleUdpRequest(Datagram datagram) async {
+  Future<void> _handleUdpRequest(Datagram datagram,
+      {required int generation, required int profileGeneration}) async {
     try {
-      if (!await _isEnabled()) return;
+      if (!_isCurrent(generation, profileGeneration) ||
+          !await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration)) {
+        return;
+      }
       if (!_rateAllow(datagram.address.address)) return;
-      final data = jsonDecode(utf8.decode(datagram.data)) as Map<String, dynamic>;
+      final data =
+          jsonDecode(utf8.decode(datagram.data)) as Map<String, dynamic>;
       final reqId = data['req_id']?.toString() ?? '';
       final title = (data['title']?.toString() ?? '').trim().toLowerCase();
       if (reqId.isEmpty || title.length < _minTitleLength) return;
-      final downloads = await _shareableRecords();
+      final downloads = await _shareableRecords(
+          generation: generation, profileGeneration: profileGeneration);
+      if (!_isCurrent(generation, profileGeneration)) return;
       if (downloads.isEmpty) return;
       final deviceId = await _deviceId();
+      if (!_isCurrent(generation, profileGeneration)) return;
       final name = await _deviceName();
+      if (!_isCurrent(generation, profileGeneration)) return;
       final ip = await _localIp();
+      if (!_isCurrent(generation, profileGeneration) ||
+          !await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration)) {
+        return;
+      }
       var replies = 0;
       for (final record in downloads) {
         if (replies >= _maxRepliesPerRequest) break;
         final recordTitle = record['title'] as String? ?? '';
         if (recordTitle.isEmpty) continue;
-        if (!recordTitle.contains(title) && !title.contains(recordTitle)) continue;
+        if (!recordTitle.contains(title) && !title.contains(recordTitle)) {
+          continue;
+        }
         replies++;
         final reply = jsonEncode({
           'req_id': reqId,
@@ -249,6 +351,7 @@ class ShareServer {
           'ip': ip,
           'port': kTcpPort,
         });
+        if (!_isCurrent(generation, profileGeneration)) return;
         _udpSocket?.send(utf8.encode(reply), datagram.address, datagram.port);
       }
     } catch (e) {
@@ -270,22 +373,39 @@ class ShareServer {
   }
 
   /// The cached shareable-file index, rebuilt when dirty, empty, or stale.
-  Future<List<Map<String, dynamic>>> _shareableRecords() {
+  Future<List<Map<String, dynamic>>> _shareableRecords(
+      {required int generation, required int profileGeneration}) {
+    if (!_isCurrent(generation, profileGeneration)) {
+      return Future.value(const []);
+    }
     if (!_indexDirty &&
         _shareIndex != null &&
         DateTime.now().difference(_indexBuiltAt) <= _indexMaxAge) {
       return Future.value(_shareIndex);
     }
-    return _buildShareIndex();
+    return _buildShareIndex(
+        expectedGeneration: generation,
+        expectedProfileGeneration: profileGeneration);
   }
 
   /// Rebuilds the shareable-file index in one pass: DB scan + file stat per
   /// downloaded record, cached until the next download completes.
   // ponytail: two concurrent UDP requests may both rebuild; the scan is
   // idempotent and rare, so no in-flight dedup needed.
-  Future<List<Map<String, dynamic>>> _buildShareIndex() async {
+  Future<List<Map<String, dynamic>>> _buildShareIndex(
+      {int? expectedGeneration, int? expectedProfileGeneration}) async {
     try {
+      if (expectedGeneration != null &&
+          expectedProfileGeneration != null &&
+          !_isCurrent(expectedGeneration, expectedProfileGeneration)) {
+        return const [];
+      }
       final downloads = await DBHelper().getDownloadedResources();
+      if (expectedGeneration != null &&
+          expectedProfileGeneration != null &&
+          !_isCurrent(expectedGeneration, expectedProfileGeneration)) {
+        return _shareIndex ?? [];
+      }
       final records = <Map<String, dynamic>>[];
       for (final record in downloads) {
         final title = (record['title']?.toString() ?? '').trim().toLowerCase();
@@ -296,9 +416,25 @@ class ShareServer {
         try {
           final file = File(localPath);
           if (!await file.exists()) continue;
+          if (expectedGeneration != null &&
+              expectedProfileGeneration != null &&
+              !_isCurrent(expectedGeneration, expectedProfileGeneration)) {
+            return _shareIndex ?? [];
+          }
           size = await file.length();
+          if (expectedGeneration != null &&
+              expectedProfileGeneration != null &&
+              !_isCurrent(expectedGeneration, expectedProfileGeneration)) {
+            return _shareIndex ?? [];
+          }
           if (mtime <= 0) {
-            mtime = (await file.stat()).modified.millisecondsSinceEpoch.toDouble();
+            mtime =
+                (await file.stat()).modified.millisecondsSinceEpoch.toDouble();
+            if (expectedGeneration != null &&
+                expectedProfileGeneration != null &&
+                !_isCurrent(expectedGeneration, expectedProfileGeneration)) {
+              return _shareIndex ?? [];
+            }
           }
         } catch (_) {
           continue;
@@ -311,13 +447,22 @@ class ShareServer {
           'mtime': mtime,
         });
       }
+      if (expectedGeneration != null &&
+          expectedProfileGeneration != null &&
+          !_isCurrent(expectedGeneration, expectedProfileGeneration)) {
+        return _shareIndex ?? [];
+      }
       _shareIndex = records;
       _indexBuiltAt = DateTime.now();
       _indexDirty = false;
       return records;
     } catch (e) {
       debugPrint('ShareServer index build failed: $e');
-      _indexDirty = true;
+      if (expectedGeneration == null ||
+          expectedProfileGeneration == null ||
+          _isCurrent(expectedGeneration, expectedProfileGeneration)) {
+        _indexDirty = true;
+      }
       return _shareIndex ?? [];
     }
   }
@@ -326,9 +471,17 @@ class ShareServer {
   ///
   /// The served path comes ONLY from the downloads table row for that resource
   /// id (never from the request), which makes path traversal impossible.
-  Future<void> _handleHttpRequest(HttpRequest request) async {
+  Future<void> _handleHttpRequest(HttpRequest request,
+      {required int generation, required int profileGeneration}) async {
     final response = request.response;
     try {
+      if (!_isCurrent(generation, profileGeneration) ||
+          !await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration)) {
+        response.statusCode = HttpStatus.forbidden;
+        await response.close();
+        return;
+      }
       final path = request.uri.path;
       if (!path.startsWith('/file/')) {
         response.statusCode = HttpStatus.notFound;
@@ -342,6 +495,12 @@ class ShareServer {
         return;
       }
       final downloads = await DBHelper().getDownloadedResources();
+      if (!_isCurrent(generation, profileGeneration) ||
+          !await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration)) {
+        await response.close();
+        return;
+      }
       Map<String, dynamic>? record;
       for (final r in downloads) {
         if (r['resource_id'] == resourceId) {
@@ -350,13 +509,23 @@ class ShareServer {
         }
       }
       final dbPath = record?['local_path'] as String?;
-      if (dbPath == null || dbPath.isEmpty || !await File(dbPath).exists()) {
+      if (dbPath == null || dbPath.isEmpty) {
         response.statusCode = HttpStatus.notFound;
         await response.close();
         return;
       }
       final file = File(dbPath);
+      if (!await file.exists() || !_isCurrent(generation, profileGeneration)) {
+        await response.close();
+        return;
+      }
       final length = await file.length();
+      if (!_isCurrent(generation, profileGeneration) ||
+          !await _isEnabled(sessionGeneration: profileGeneration) ||
+          !_isCurrent(generation, profileGeneration)) {
+        await response.close();
+        return;
+      }
       var start = 0;
       var end = length - 1;
       var partial = false;
@@ -385,6 +554,10 @@ class ShareServer {
       response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
       response.headers.contentType = ContentType('application', 'octet-stream');
       response.contentLength = end - start + 1;
+      if (!_isCurrent(generation, profileGeneration)) {
+        await response.close();
+        return;
+      }
       await response.addStream(file.openRead(start, end + 1));
       await response.close();
     } catch (e) {
@@ -403,7 +576,8 @@ class ShareServer {
   /// `satisfiable: false` for out-of-bounds or inverted ranges, which must
   /// be answered with 416 and `Content-Range: bytes */length`. Valid ranges
   /// are clamped to the file size and returned for a 206 response.
-  ({int start, int end, bool satisfiable})? _parseRange(String header, int length) {
+  ({int start, int end, bool satisfiable})? _parseRange(
+      String header, int length) {
     final match = RegExp(r'^bytes=(\d*)-(\d*)\s*$').firstMatch(header);
     if (match == null) return null;
     final startGroup = match.group(1)!;
@@ -414,7 +588,11 @@ class ShareServer {
       if (n <= 0 || length <= 0) {
         return (start: 0, end: 0, satisfiable: false);
       }
-      return (start: length >= n ? length - n : 0, end: length - 1, satisfiable: true);
+      return (
+        start: length >= n ? length - n : 0,
+        end: length - 1,
+        satisfiable: true
+      );
     }
     final start = int.tryParse(startGroup) ?? -1;
     if (start < 0 || start >= length) {
@@ -431,12 +609,23 @@ class ShareServer {
     return (start: start, end: end, satisfiable: true);
   }
 
-  Future<bool> _isEnabled() async {
+  Future<bool> _isEnabled({int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? AuthService.sessionGeneration;
+    if (generation != AuthService.sessionGeneration) return false;
     try {
-      return await ProfileScopedPrefs.getBool(enabledPrefKey);
+      final scope = await ProfileScopedPrefs.snapshot();
+      if (generation != AuthService.sessionGeneration) return false;
+      return scope.getBool(enabledPrefKey);
     } catch (_) {
       return false;
     }
+  }
+
+  bool _isCurrent(int generation, int profileGeneration,
+      {bool requireStarted = true}) {
+    return generation == _serverGeneration &&
+        profileGeneration == AuthService.sessionGeneration &&
+        (!requireStarted || _started);
   }
 
   /// The last 4 characters of the user id, used as the peer device id.
@@ -444,7 +633,9 @@ class ShareServer {
     try {
       final userId = await AuthService().getUniqueUserId();
       if (userId != null && userId.isNotEmpty) {
-        return userId.length >= 4 ? userId.substring(userId.length - 4) : userId;
+        return userId.length >= 4
+            ? userId.substring(userId.length - 4)
+            : userId;
       }
     } catch (_) {}
     return '0000';
@@ -486,7 +677,8 @@ class ShareServer {
   /// within a single discovery round.
   String _newReqId() {
     final r = Random.secure();
-    String h(int len) => List.generate(len, (_) => r.nextInt(16).toRadixString(16)).join();
+    String h(int len) =>
+        List.generate(len, (_) => r.nextInt(16).toRadixString(16)).join();
     return '${h(8)}-${h(4)}-4${h(3)}-${h(4)}-${h(12)}';
   }
 }

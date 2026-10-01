@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../network/api_client.dart';
+import '../utils/profile_scoped_prefs.dart';
 import '../../shared/services/connectivity_service.dart';
 
 /// Tracks study sessions and user actions, persists them locally, and
@@ -19,12 +19,6 @@ class ActivityTracker {
 
   DateTime? _studyStartTime;
   Timer? _autoSyncTimer;
-  // ponytail: getInstance() is a singleton lookup; cache the future's result
-  // so hot paths (logAction) skip an async hop per call.
-  SharedPreferences? _prefs;
-
-  Future<SharedPreferences> _getPrefs() async =>
-      _prefs ??= await SharedPreferences.getInstance();
 
   /// Start the periodic auto-sync timer. Syncs every 60 seconds.
   void startAutoSync() {
@@ -44,7 +38,8 @@ class ActivityTracker {
   /// background or is inactive, so time spent in PiP or with screen off
   /// is accounted for.
   void onLifecycleChange(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
       if (_studyStartTime != null) {
         unawaited(endStudySession());
       }
@@ -56,35 +51,48 @@ class ActivityTracker {
   /// Flushes any active session first: overlapping viewers (PDF open under
   /// a mini-player video) must both earn their time, not lose the first.
   Future<void> startStudySession({String? subject}) async {
+    final generation = ApiClient.sessionGeneration;
     await endStudySession();
+    if (generation != ApiClient.sessionGeneration) return;
     final subj = subject?.trim();
-    _studyStartTime = DateTime.now();
-    final prefs = await _getPrefs();
-    await prefs.setString(_activeStudySessionKey, jsonEncode({
-      'start_time': _studyStartTime!.toIso8601String(),
-      'subject': (subj != null && subj.isNotEmpty) ? subj : null,
-    }));
+    final start = DateTime.now();
+    final scope = await ProfileScopedPrefs.snapshot();
+    if (generation != ApiClient.sessionGeneration) return;
+    _studyStartTime = start;
+    await scope.setString(
+        _activeStudySessionKey,
+        jsonEncode({
+          'start_time': start.toIso8601String(),
+          'subject': (subj != null && subj.isNotEmpty) ? subj : null,
+        }));
   }
 
   /// Record the end of a focused study session and log the duration.
   Future<void> endStudySession() async {
-    if (_studyStartTime == null) return;
-    final duration = DateTime.now().difference(_studyStartTime!);
-    final prefs = await _getPrefs();
-    final activeRaw = prefs.getString(_activeStudySessionKey);
+    final start = _studyStartTime;
+    if (start == null) return;
+    final duration = DateTime.now().difference(start);
+    final generation = ApiClient.sessionGeneration;
+    final scope = await ProfileScopedPrefs.snapshot();
+    final activeRaw = scope.getString(_activeStudySessionKey);
     String? subject;
     if (activeRaw != null) {
       try {
         final activeData = jsonDecode(activeRaw);
         subject = activeData['subject'] as String?;
-      } catch (_) { } }
+      } catch (_) {}
+    }
+    if (generation != ApiClient.sessionGeneration || _studyStartTime != start) {
+      return;
+    }
     _studyStartTime = null;
-    await prefs.remove(_activeStudySessionKey);
+    await scope.remove(_activeStudySessionKey);
     final meta = <String, dynamic>{'duration_seconds': duration.inSeconds};
     if (subject != null && subject.isNotEmpty) {
       meta['subject'] = subject;
     }
-    await _storeLocal(prefs, {
+    if (generation != ApiClient.sessionGeneration) return;
+    await _storeLocal(scope, generation, {
       'action': 'study_session',
       'resource_id': null,
       'metadata': jsonEncode(meta),
@@ -94,9 +102,13 @@ class ActivityTracker {
   }
 
   /// Logs a general user action to local storage for later sync.
-  Future<void> logAction(String action, {String? resourceId, String? metadata}) async {
-    final prefs = await _getPrefs();
-    await _storeLocal(prefs, {
+  Future<void> logAction(String action,
+      {String? resourceId, String? metadata, int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? ApiClient.sessionGeneration;
+    if (generation != ApiClient.sessionGeneration) return;
+    final scope = await ProfileScopedPrefs.snapshot();
+    if (generation != ApiClient.sessionGeneration) return;
+    await _storeLocal(scope, generation, {
       'action': action,
       'resource_id': resourceId,
       'metadata': metadata,
@@ -104,11 +116,15 @@ class ActivityTracker {
     });
   }
 
-  Future<void> _storeLocal(SharedPreferences prefs, Map<String, dynamic> event) async {
-    final list = _decodeLocalEvents(prefs.getString(_localEventsKey));
+  Future<void> _storeLocal(ProfileScopedPrefsSnapshot scope, int generation,
+      Map<String, dynamic> event) async {
+    final list = _decodeLocalEvents(scope.getString(_localEventsKey));
     list.add(event);
-    while (list.length > _maxLocalEvents) { list.removeAt(0); }
-    await prefs.setString(_localEventsKey, jsonEncode(list));
+    while (list.length > _maxLocalEvents) {
+      list.removeAt(0);
+    }
+    if (generation != ApiClient.sessionGeneration) return;
+    await scope.setString(_localEventsKey, jsonEncode(list));
   }
 
   List<Map<String, dynamic>> _decodeLocalEvents(String? raw) {
@@ -122,8 +138,10 @@ class ActivityTracker {
 
   /// All buffered local events, oldest first.
   Future<List<Map<String, dynamic>>> getLocalEvents() async {
-    final prefs = await _getPrefs();
-    return _decodeLocalEvents(prefs.getString(_localEventsKey));
+    final generation = ApiClient.sessionGeneration;
+    final scope = await ProfileScopedPrefs.snapshot();
+    if (generation != ApiClient.sessionGeneration) return [];
+    return _decodeLocalEvents(scope.getString(_localEventsKey));
   }
 
   /// Study seconds logged locally today (device midnight boundary).
@@ -149,12 +167,16 @@ class ActivityTracker {
   }
 
   /// Get the recorded activity history for the current session.
-  Future<List<Map<String, dynamic>>> getActivityHistory({int limit = 25}) async {
-    final prefs = await _getPrefs();
-    final list = _decodeLocalEvents(prefs.getString(_localEventsKey));
+  Future<List<Map<String, dynamic>>> getActivityHistory(
+      {int limit = 25}) async {
+    final generation = ApiClient.sessionGeneration;
+    final scope = await ProfileScopedPrefs.snapshot();
+    if (generation != ApiClient.sessionGeneration) return [];
+    final list = _decodeLocalEvents(scope.getString(_localEventsKey));
     if (list.isEmpty) return [];
     final all = list;
-    all.sort((a, b) => (b['timestamp'] as String? ?? '').compareTo(a['timestamp'] as String? ?? ''));
+    all.sort((a, b) => (b['timestamp'] as String? ?? '')
+        .compareTo(a['timestamp'] as String? ?? ''));
     final end = limit > all.length ? all.length : limit;
     return all.sublist(0, end);
   }
@@ -164,32 +186,47 @@ class ActivityTracker {
   /// Fetches fresh analytics from the hub when online and caches the result
   /// on success; the cached copy is only used as an offline/failure fallback.
   Future<Map<String, dynamic>> getAnalytics() async {
-    final prefs = await _getPrefs();
+    final generation = ApiClient.sessionGeneration;
+    final scope = await ProfileScopedPrefs.snapshot();
+    if (generation != ApiClient.sessionGeneration) return _emptyAnalytics();
     if (ConnectivityService().isOnline) {
       try {
-        final response = await ApiClient.get('/student/analytics');
-        if (response.statusCode == 200 && response.data is Map<String, dynamic>) {
-          await prefs.setString(_cachedAnalyticsKey, jsonEncode(response.data));
-          return response.data;
+        final response = await ApiClient.get('/student/analytics',
+            sessionGeneration: generation);
+        if (response.statusCode == 200 &&
+            response.data is Map<String, dynamic>) {
+          if (generation != ApiClient.sessionGeneration) {
+            return _emptyAnalytics();
+          }
+          await scope.setString(_cachedAnalyticsKey, jsonEncode(response.data));
+          return generation == ApiClient.sessionGeneration
+              ? response.data
+              : _emptyAnalytics();
         }
-      } catch (_) { }
+      } catch (_) {}
     }
+    if (generation != ApiClient.sessionGeneration) return _emptyAnalytics();
 
     // Offline (or fetch failed): fall back to the cached copy.
-    final cached = prefs.getString(_cachedAnalyticsKey);
+    final cached = scope.getString(_cachedAnalyticsKey);
     if (cached != null) {
       try {
         final decoded = jsonDecode(cached);
-        if (decoded is Map<String, dynamic>) return decoded;
-      } catch (_) { }
+        if (decoded is Map<String, dynamic> &&
+            generation == ApiClient.sessionGeneration) {
+          return decoded;
+        }
+      } catch (_) {}
     }
 
-    return {
-      'study_minutes_this_week': 0,
-      'streak_days': 0,
-      'resources_saved': 0,
-    };
+    return _emptyAnalytics();
   }
+
+  Map<String, dynamic> _emptyAnalytics() => {
+        'study_minutes_this_week': 0,
+        'streak_days': 0,
+        'resources_saved': 0,
+      };
 
   bool _inFlight = false;
 
@@ -212,8 +249,9 @@ class ActivityTracker {
     // Snapshot before reading events: if the profile switches mid-sync,
     // everything we read/post/write belongs to the previous student.
     final gen = ApiClient.sessionGeneration;
-    final prefs = await _getPrefs();
-    final original = _decodeLocalEvents(prefs.getString(_localEventsKey));
+    final scope = await ProfileScopedPrefs.snapshot();
+    if (gen != ApiClient.sessionGeneration) return;
+    final original = _decodeLocalEvents(scope.getString(_localEventsKey));
     if (original.isEmpty) return;
     final list = [...original];
 
@@ -237,7 +275,8 @@ class ActivityTracker {
           try {
             final decoded = jsonDecode(meta);
             totalSeconds += (decoded['duration_seconds'] as num?)?.toInt() ?? 0;
-          } catch (_) { } }
+          } catch (_) {}
+        }
       }
     }
 
@@ -267,10 +306,12 @@ class ActivityTracker {
     }
 
     try {
-      await ApiClient.post('/student/sync-study-time', data: {
-        'total_seconds': totalSeconds,
-        'streak_days': streak,
-      });
+      await ApiClient.post('/student/sync-study-time',
+          data: {
+            'total_seconds': totalSeconds,
+            'streak_days': streak,
+          },
+          sessionGeneration: gen);
     } catch (_) {
       return;
     }
@@ -291,35 +332,48 @@ class ActivityTracker {
             if (subj != null && subj.isNotEmpty && secs > 0) {
               subjectMinutes[subj] = (subjectMinutes[subj] ?? 0) + secs;
             }
-          } catch (_) { } }
+          } catch (_) {}
+        }
       }
     }
     if (subjectMinutes.isNotEmpty) {
-      final subjects = subjectMinutes.entries.map((e) => {
-        'name': e.key,
-        'minutes': (e.value / 60).round().clamp(0, 10080),
-        'seconds': e.value.clamp(0, 604800),
-      }).toList();
+      final subjects = subjectMinutes.entries
+          .map((e) => {
+                'name': e.key,
+                'minutes': (e.value / 60).round().clamp(0, 10080),
+                'seconds': e.value.clamp(0, 604800),
+              })
+          .toList();
       try {
-        await ApiClient.post('/student/sync-subject-time', data: {'subjects': subjects});
-      } catch (_) { } }
+        await ApiClient.post('/student/sync-subject-time',
+            data: {'subjects': subjects}, sessionGeneration: gen);
+      } catch (_) {}
+    }
 
     /// Save pruned list, merging any events appended while this sync was in
     /// flight so concurrent logAction calls are not silently lost.
     if (ApiClient.sessionGeneration != gen) return;
-    final current = _decodeLocalEvents(prefs.getString(_localEventsKey));
+    final current = _decodeLocalEvents(scope.getString(_localEventsKey));
     final known = original.map(_eventKey).toSet();
     for (final event in current) {
       if (!known.contains(_eventKey(event))) {
         list.add(event);
       }
     }
-    while (list.length > _maxLocalEvents) { list.removeAt(0); }
-    await prefs.setString(_localEventsKey, jsonEncode(list));
+    while (list.length > _maxLocalEvents) {
+      list.removeAt(0);
+    }
+    if (ApiClient.sessionGeneration != gen) return;
+    await scope.setString(_localEventsKey, jsonEncode(list));
+    if (ApiClient.sessionGeneration != gen) return;
     try {
-      final response = await ApiClient.get('/student/analytics');
+      final response =
+          await ApiClient.get('/student/analytics', sessionGeneration: gen);
       if (response.statusCode == 200) {
-        await prefs.setString(_cachedAnalyticsKey, jsonEncode(response.data));
+        if (ApiClient.sessionGeneration == gen) {
+          await scope.setString(_cachedAnalyticsKey, jsonEncode(response.data));
+        }
       }
-    } catch (_) { } }
+    } catch (_) {}
+  }
 }

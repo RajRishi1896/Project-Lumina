@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:edumesh_android/core/models/resource_model.dart';
+import 'package:edumesh_android/core/models/zim_article_model.dart';
 import 'package:edumesh_android/core/constants/lumina_colors.dart';
 import 'package:edumesh_android/core/constants/app_spacing.dart';
 import 'package:edumesh_android/core/network/api_client.dart';
@@ -13,6 +14,7 @@ import 'package:edumesh_android/shared/services/download_queue.dart';
 
 import 'package:edumesh_android/shared/services/connectivity_service.dart';
 import 'package:edumesh_android/shared/services/zim_sync_service.dart';
+import 'package:edumesh_android/shared/services/zim_download_helper.dart';
 import 'package:edumesh_android/shared/widgets/pdf_viewer_page.dart';
 import 'package:edumesh_android/shared/widgets/resource_thumbnail.dart';
 import 'package:edumesh_android/shared/widgets/video_player_page.dart';
@@ -86,6 +88,7 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
     DownloadQueue().addListener(_onQueueChanged);
     ConnectivityService().addListener(_onConnectivityChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(ZimSyncService.instance.loadDownloadedIds());
       if (mounted) _loadResources();
       if (mounted) _loadStatus();
     });
@@ -110,9 +113,12 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
     // ponytail: throttle DB query to max once per 3s during active downloads.
     _queueThrottle?.cancel();
     _queueThrottle = Timer(const Duration(seconds: 3), () {
-      DBHelper().getDownloadedIds().then((ids) {
-        if (mounted) setState(() => _downloadedIds = ids);
-      });
+      final generation = ApiClient.sessionGeneration;
+      _loadDownloadedAndZimIds().then((ids) {
+        if (mounted && generation == ApiClient.sessionGeneration) {
+          setState(() => _downloadedIds = ids);
+        }
+      }).catchError((Object _) {});
     });
   }
 
@@ -223,12 +229,13 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
   }
 
   Future<void> _loadStatus() async {
+    final generation = ApiClient.sessionGeneration;
     try {
-      final dlIds = await DBHelper().getDownloadedIds();
+      final dlIds = await _loadDownloadedAndZimIds();
       final pdIds = await DBHelper().getPendingIds();
       final bmIds = await DBHelper().getBookmarkedIds();
       final rmIds = await DBHelper().getRemovedDownloadIds();
-      if (mounted) {
+      if (mounted && generation == ApiClient.sessionGeneration) {
         setState(() {
           _downloadedIds = dlIds;
           _pendingIds = pdIds;
@@ -291,6 +298,14 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
     }
   }
 
+  Future<Set<String>> _loadDownloadedAndZimIds() async {
+    final helper = DBHelper();
+    final db = await helper.database;
+    final ids = await helper.getDownloadedIds(database: db);
+    ids.addAll(await helper.getDownloadedZimArticleIds(database: db));
+    return ids;
+  }
+
   /// Copies a view-time cached PDF (from [PdfViewerPage]'s temp cache) into
   /// the downloads folder and records it as a download. Used when a ghost
   /// resource was previously viewed online: the cache becomes a real offline
@@ -302,10 +317,17 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
     final cacheFile = File('${(await getTemporaryDirectory()).path}/pdf_cache_$key');
     if (!await cacheFile.exists()) return false;
     final ext = rawUrl.contains('.') ? '.${rawUrl.split('.').last.split('?').first}' : '.pdf';
-    final dest = File('${(await getApplicationDocumentsDirectory()).path}/$resourceId$ext');
-    await cacheFile.copy(dest.path);
-    await DBHelper().insertDownload(resourceId, dest.path, item.title, item.subject, item.grade, item.type.name, mtime: item.mtime);
-    return true;
+    final path = await DownloadService().promoteCachedFile(
+      resourceId,
+      cacheFile.path,
+      '$resourceId$ext',
+      title: item.title,
+      subject: item.subject,
+      grade: item.grade,
+      type: item.type.name,
+      mtime: item.mtime,
+    );
+    return path != null;
   }
 
   Widget _buildDownloadButton(ResourceModel item, ColorScheme cs) {
@@ -314,7 +336,9 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
     if (item.type == ResourceType.quiz) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context)!;
     final resourceId = item.id.toString();
-    final isDownloaded = _downloadedIds.contains(resourceId);
+    final isDownloaded = item.type == ResourceType.kiwix
+        ? ZimSyncService.instance.downloadedIds.contains(resourceId)
+        : _downloadedIds.contains(resourceId);
     final isPending = _pendingIds.contains(resourceId);
     final queue = DownloadQueue();
     final isActive = queue.active == resourceId;
@@ -342,16 +366,69 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
         color: isDownloaded ? LuminaColors.successGreen : cs.primary,
       ),
       onPressed: () async {
+        final generation = ApiClient.sessionGeneration;
         try {
           final messenger = ScaffoldMessenger.of(context);
           final l10n = AppLocalizations.of(context)!;
+          if (item.type == ResourceType.kiwix) {
+            final key = ZimArticleKey.tryFromResourceId(resourceId);
+            if (key == null) return;
+            if (isDownloaded) {
+              await ZimSyncService.instance.removeDownloaded(
+                key.articleId,
+                archiveId: key.archiveId,
+                sessionGeneration: generation,
+              );
+            if (generation != ApiClient.sessionGeneration) return;
+              if (mounted) setState(() {});
+            } else {
+              if (!ConnectivityService().isOnline) return;
+              final confirmed = await showLuminaDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(l10n.dialogDownloadTitle),
+                  content: Text(l10n.dialogDownloadContentNoSize(item.title)),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.buttonCancel)),
+                    TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.dialogDownloadButton)),
+                  ],
+                ),
+              );
+              if (!mounted ||
+                  generation != ApiClient.sessionGeneration ||
+                  confirmed != true) {
+                return;
+              }
+              await ZimDownloadHelper.saveArticle(
+                articleId: key.articleId,
+                archiveId: key.archiveId,
+                sessionGeneration: generation,
+              );
+              if (generation != ApiClient.sessionGeneration) return;
+              await ZimSyncService.instance.markDownloaded(
+                key.articleId,
+                archiveId: key.archiveId,
+                title: item.title,
+                sessionGeneration: generation,
+              );
+              if (generation != ApiClient.sessionGeneration) return;
+              if (mounted) setState(() {});
+            }
+            if (generation != ApiClient.sessionGeneration ||
+                !messenger.mounted) {
+              return;
+            }
+            messenger.showSnackBar(SnackBar(
+              content: Text(isDownloaded
+                  ? l10n.snackbarDownloadRemoved
+                  : l10n.snackbarDownloadComplete),
+              duration: const Duration(milliseconds: 600),
+            ));
+            return;
+          }
           if (isDownloaded) {
             await DownloadService().deleteDownload(resourceId);
-            if (item.type == ResourceType.kiwix) {
-              var zimId = item.id.toString();
-              if (zimId.startsWith('zim_')) zimId = zimId.substring(4);
-              ZimSyncService.instance.unmarkDownloaded(zimId);
-            }
+            if (generation != ApiClient.sessionGeneration) return;
             if (mounted) {
               setState(() => _downloadedIds.remove(resourceId));
             }
@@ -363,6 +440,7 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
             final onlineNow = ConnectivityService().isOnline;
             if (!onlineNow) {
               final promoted = await _promoteCachedPdf(item, resourceId);
+              if (generation != ApiClient.sessionGeneration) return;
               if (promoted) {
                 if (mounted) {
                   setState(() {
@@ -378,11 +456,12 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
               }
             }
 
+            if (!mounted) return;
             final url = _fileUrlFor(item);
             final fileName = '${item.title}${_extFor(url)}';
 
             if (onlineNow) {
-              final confirmed = await showDialog<bool>(
+              final confirmed = await showLuminaDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: Text(l10n.dialogDownloadTitle),
@@ -393,7 +472,10 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                   ],
                 ),
               );
-              if (confirmed != true) return;
+              if (generation != ApiClient.sessionGeneration ||
+                  confirmed != true) {
+                return;
+              }
 
               unawaited(DownloadQueue().enqueue(resourceId, url, fileName,
                 title: item.title,
@@ -416,6 +498,7 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                 type: item.type.name, mtime: item.mtime,
               );
             } catch (_) {}
+            if (generation != ApiClient.sessionGeneration) return;
             if (mounted) {
               setState(() => _pendingIds.add(resourceId));
               messenger.showSnackBar(SnackBar(
@@ -426,6 +509,7 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
             return;
           }
         } catch (e, st) {
+          if (generation != ApiClient.sessionGeneration) return;
           debugPrint('Download button crash: $e\n$st');
           if (mounted) {
             final l10n = AppLocalizations.of(context)!;
@@ -523,10 +607,12 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                       children: [
                             InkWell(
                               onTap: () async {
+                                final navigator = Navigator.of(context);
+                                final messenger = ScaffoldMessenger.of(context);
                                 if (isGhost) {
                                   if (!mounted) return;
                                   final ghostUrl = _fileUrlFor(item);
-                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                  messenger.showSnackBar(SnackBar(
                                     content: Text(l10n.snackbarNotDownloaded(item.title)),
                                     action: SnackBarAction(label: l10n.snackbarQueueAction, onPressed: () {
                                       DownloadQueue().enqueue(item.id, ghostUrl, '${item.title}${_extFor(ghostUrl)}',
@@ -541,34 +627,39 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                                 if (item.type == ResourceType.quiz) {
                                   unawaited(RecentResources.record(item.id.toString(), item.title, item.type.name));
                                   unawaited(ActivityTracker().logAction('view', resourceId: item.id.toString(), metadata: item.title));
-                                  unawaited(Navigator.of(this.context).push(luminaRoute(
+                                  unawaited(navigator.push(luminaRoute(
                                     builder: (_) => QuizPlayerPage.fromResource(item),
                                   )));
                                   return;
                                 }
                                 if (item.type == ResourceType.kiwix) {
-                                  // Cache-first, same order as search_page:
-                                  // local download -> legacy prefs -> network.
+                                  final key = ZimArticleKey.tryFromResourceId(item.id);
+                                  if (key == null) return;
+                                  final savedPath = await ZimDownloadHelper.findSavedArticle(
+                                    articleId: key.articleId,
+                                    archiveId: key.archiveId,
+                                  );
+                                  if (savedPath != null && navigator.mounted) {
+                                    unawaited(RecentResources.record(item.id.toString(), item.title, item.type.name));
+                                    unawaited(ActivityTracker().logAction('view', resourceId: item.id.toString(), metadata: item.title));
+                                    unawaited(navigator.push(luminaRoute(
+                                      builder: (_) => KiwixView(filePath: savedPath, title: item.title),
+                                    )));
+                                    return;
+                                  }
                                   String? html;
                                   try {
-                                    final dir = await getApplicationDocumentsDirectory();
-                                    final file =
-                                        File('${dir.path}/zim_${item.id.replaceAll('/', '_')}.html');
-                                    if (await file.exists()) html = await file.readAsString();
+                                    final prefs = await SharedPreferences.getInstance();
+                                    html = prefs.getString(key.cacheKey);
                                   } catch (_) {}
-                                  if (html == null) {
-                                    try {
-                                      final prefs = await SharedPreferences.getInstance();
-                                      html = prefs.getString('zim_page_${item.id}');
-                                    } catch (_) {}
-                                  }
                                   if (html == null) {
                                     try {
                                       if (!context.mounted) return;
                                       final response = await fetchWithLoading(
                                         context,
                                         ApiClient.get('/zim/page', queryParameters: {
-                                          'article_id': item.id,
+                                          'article_id': key.articleId,
+                                          'archive_id': key.archiveId,
                                         }).timeout(const Duration(seconds: 8)),
                                       );
                                       html = response.data?['html']?.toString();
@@ -578,13 +669,15 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                                   if (html != null && html.isNotEmpty) {
                                     unawaited(RecentResources.record(item.id.toString(), item.title, item.type.name));
                                     unawaited(ActivityTracker().logAction('view', resourceId: item.id.toString(), metadata: item.title));
-                                    unawaited(Navigator.of(this.context).push(luminaRoute(
+                                    unawaited(navigator.push(luminaRoute(
                                       builder: (_) => KiwixView(initialHtml: html, title: item.title, baseUrl: ApiClient.baseUrl),
                                     )));
                                   } else {
-                                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                                      content: Text(l10n.zimArticleNotFound),
-                                    ));
+                                    if (messenger.mounted) {
+                                      messenger.showSnackBar(SnackBar(
+                                        content: Text(l10n.zimArticleNotFound),
+                                      ));
+                                    }
                                   }
                                   return;
                                 }
@@ -593,7 +686,7 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                                   if (!mounted) return;
                                   unawaited(RecentResources.record(item.id.toString(), item.title, item.type.name));
                                   unawaited(ActivityTracker().logAction('view', resourceId: item.id.toString(), metadata: item.title));
-                                  unawaited(Navigator.of(this.context).push(luminaRoute(
+                                  unawaited(navigator.push(luminaRoute(
                                     builder: (_) => VideoPlayerPage(
                                       title: item.title,
                                       videoUrl: url,

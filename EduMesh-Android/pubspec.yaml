@@ -12,6 +12,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
 
+  crypto: ^3.0.7
   flutter_screenutil: ^5.9.0
   dio: ^5.4.0
   path_provider: ^2.1.2

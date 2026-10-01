@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/lumina_colors.dart';
 import '../../../core/constants/app_spacing.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/models/zim_article_model.dart';
 import '../../../shared/services/connectivity_service.dart';
 import '../../../shared/services/download_queue.dart';
 import '../../../core/storage/db_helper.dart';
@@ -26,6 +27,7 @@ import 'resource_detail_page.dart';
 import 'subject_topics_page.dart';
 import 'kiwix_view.dart';
 import '../../../core/services/recent_resources.dart';
+import '../../../shared/services/zim_download_helper.dart';
 import 'flashcard_deck_list_page.dart';
 
 /// The main dashboard page displayed after login.
@@ -625,12 +627,29 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _openRecentKiwix(Map<String, String> r) async {
-    final id = r['id'] ?? '';
-    if (id.isEmpty) return;
+    final key = ZimArticleKey.tryFromResourceId(r['id'] ?? '');
+    if (key == null) return;
     try {
+      final savedPath = await ZimDownloadHelper.findSavedArticle(
+        articleId: key.articleId,
+        archiveId: key.archiveId,
+      );
+      if (savedPath != null && mounted) {
+        unawaited(Navigator.push(context, luminaRoute(
+          builder: (_) => KiwixView(
+            filePath: savedPath,
+            title: r['title'] ?? '',
+          ),
+        )).then((_) => _loadRecentResources()));
+        return;
+      }
+      if (!mounted) return;
       final resp = await fetchWithLoading(
         context,
-        ApiClient.get('/zim/page', queryParameters: {'article_id': id})
+        ApiClient.get('/zim/page', queryParameters: {
+          'article_id': key.articleId,
+          'archive_id': key.archiveId,
+        })
             .timeout(const Duration(seconds: 8)),
       );
       final html = resp.data?['html']?.toString();

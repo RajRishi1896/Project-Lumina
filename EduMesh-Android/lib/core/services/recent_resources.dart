@@ -1,4 +1,5 @@
-import 'package:shared_preferences/shared_preferences.dart';
+import '../network/api_client.dart';
+import '../utils/profile_scoped_prefs.dart';
 
 /// Tracks the last 5 resources the user actually opened (PDF, video, quiz, etc.).
 class RecentResources {
@@ -9,23 +10,36 @@ class RecentResources {
   /// (PDF viewer, video player, quiz player, kiwix view).
   static Future<void> record(String id, String title, String type) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getStringList(_key) ?? [];
+      final generation = ApiClient.sessionGeneration;
+      final scope = await ProfileScopedPrefs.snapshot();
+      if (generation != ApiClient.sessionGeneration) return;
+      final raw = List<String>.from(scope.getStringList(_key));
       final entry = '$id|||$title|||$type';
       raw.removeWhere((e) => e.startsWith('$id|||'));
       raw.insert(0, entry);
       if (raw.length > _max) raw.removeRange(_max, raw.length);
-      await prefs.setStringList(_key, raw);
+      if (generation != ApiClient.sessionGeneration) return;
+      await scope.setStringList(_key, raw);
     } catch (_) {}
   }
 
   /// Load the last 5 recently accessed resources.
   static Future<List<Map<String, String>>> load() async {
     // Invariant: only resource entries are served; anything else recorded is dropped.
-    const knownTypes = {'textbook', 'videos', 'pyq', 'pastPaper', 'kiwix', 'quiz', 'notes'};
+    const knownTypes = {
+      'textbook',
+      'videos',
+      'pyq',
+      'pastPaper',
+      'kiwix',
+      'quiz',
+      'notes'
+    };
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getStringList(_key) ?? [];
+      final generation = ApiClient.sessionGeneration;
+      final scope = await ProfileScopedPrefs.snapshot();
+      if (generation != ApiClient.sessionGeneration) return [];
+      final raw = scope.getStringList(_key);
       return raw
           .map((e) {
             final parts = e.split('|||');

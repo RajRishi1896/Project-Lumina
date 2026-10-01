@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:edumesh_android/core/navigation/lumina_transitions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:edumesh_android/core/models/course.dart';
 import 'package:edumesh_android/core/services/bookmark_sync.dart';
 import 'package:edumesh_android/core/services/course_service.dart';
@@ -22,7 +20,6 @@ import 'package:edumesh_android/shared/services/zim_sync_service.dart';
 import 'package:edumesh_android/shared/services/zim_download_helper.dart';
 import 'package:edumesh_android/core/models/zim_article_model.dart';
 import 'package:edumesh_android/core/services/recent_resources.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// Unified browse page with three sub-tabs: Courses, Resources, Wiki.
 class BrowsePage extends StatefulWidget {
@@ -701,16 +698,16 @@ class _WikiTabState extends State<_WikiTab> {
   Future<void> _toggleBookmark(ZimArticle article) async {
     try {
       final db = DBHelper();
-      if (_bookmarkedIds.contains(article.articleId)) {
-        await db.removeBookmark(article.articleId);
-        if (mounted) setState(() => _bookmarkedIds.remove(article.articleId));
+      final resourceId = article.key.resourceId;
+      if (_bookmarkedIds.contains(resourceId)) {
+        await db.removeBookmark(resourceId);
+        if (mounted) setState(() => _bookmarkedIds.remove(resourceId));
       } else {
-        await db.upsertBookmark(
-            article.articleId, article.title, '', '', 'kiwix');
+        await db.upsertBookmark(resourceId, article.title, '', '', 'kiwix');
         // Remember where this article lives so the Saved tab can download
         // it offline later without guessing the archive.
         await db.upsertZimArticleMeta(article.articleId, article.archiveId, article.title);
-        if (mounted) setState(() => _bookmarkedIds.add(article.articleId));
+        if (mounted) setState(() => _bookmarkedIds.add(resourceId));
       }
       // Sync the Saved tab highlight: its lists only reload on this signal.
       SavedResourcesPage.refreshNotifier.value++;
@@ -794,41 +791,30 @@ class _WikiTabState extends State<_WikiTab> {
       // Remember where this article lives so the Saved tab can download
       // it offline later without guessing the archive.
       unawaited(DBHelper().upsertZimArticleMeta(article.articleId, article.archiveId, article.title));
-      // Try new file-based save first, then legacy single-file, then prefs, then network.
-      final savedPath = await ZimDownloadHelper.findSavedArticle(article.articleId);
+      // Try the archive-scoped file before requesting the article online.
+      final savedPath = await ZimDownloadHelper.findSavedArticle(
+        articleId: article.articleId,
+        archiveId: article.archiveId,
+      );
       if (savedPath != null) {
         if (!mounted) return;
-        unawaited(RecentResources.record(article.articleId, article.title, 'kiwix'));
+        unawaited(RecentResources.record(article.key.resourceId, article.title, 'kiwix'));
         unawaited(Navigator.push(context, luminaRoute(builder: (_) =>
             KiwixView(filePath: savedPath, title: article.title))));
         return;
       }
-      String? html;
-      try {
-        final dir = await getApplicationDocumentsDirectory();
-        final file = File('${dir.path}/zim_${article.articleId.replaceAll('/', '_')}.html');
-        if (await file.exists()) html = await file.readAsString();
-      } catch (_) {}
-      if (html == null) {
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          html = prefs.getString('zim_page_${article.articleId}');
-        } catch (_) {}
-      }
-      if (html == null) {
-        if (!mounted) return;
-        final resp = await fetchWithLoading(
-          context,
-          ApiClient.get('/zim/page', queryParameters: {
-            'article_id': article.articleId,
-            'archive_id': article.archiveId,
-          }).timeout(const Duration(seconds: 8)),
-        );
-        html = resp.data?['html']?.toString() ?? '';
-      }
+      if (!mounted) return;
+      final resp = await fetchWithLoading(
+        context,
+        ApiClient.get('/zim/page', queryParameters: {
+          'article_id': article.articleId,
+          'archive_id': article.archiveId,
+        }).timeout(const Duration(seconds: 8)),
+      );
+      final html = resp.data?['html']?.toString() ?? '';
       if (!mounted) return;
       if (html.isNotEmpty) {
-        unawaited(RecentResources.record(article.articleId, article.title, 'kiwix'));
+        unawaited(RecentResources.record(article.key.resourceId, article.title, 'kiwix'));
         unawaited(Navigator.push(context, luminaRoute(builder: (_) =>
             KiwixView(initialHtml: html, title: article.title, baseUrl: ApiClient.baseUrl))));
       } else {
@@ -841,14 +827,19 @@ class _WikiTabState extends State<_WikiTab> {
 
   Future<void> _downloadArticle(ZimArticle article) async {
     if (_downloadingId != null) return;
-    if (mounted) setState(() => _downloadingId = article.articleId);
+    final generation = ApiClient.sessionGeneration;
+    final resourceId = article.key.resourceId;
+    if (mounted) setState(() => _downloadingId = resourceId);
     try {
       await ZimDownloadHelper.saveArticle(
         articleId: article.articleId,
         archiveId: article.archiveId,
+        sessionGeneration: generation,
       );
       await ZimSyncService.instance.markDownloaded(article.articleId,
-          title: article.title, archiveId: article.archiveId);
+          title: article.title,
+          archiveId: article.archiveId,
+          sessionGeneration: generation);
       if (mounted) setState(() => _downloadingId = null);
     } catch (e) {
       if (mounted) {
@@ -939,7 +930,8 @@ class _WikiTabState extends State<_WikiTab> {
                           );
                         }
                         final article = _articles[i];
-                        final isDownloaded = ZimSyncService.instance.downloadedIds.contains(article.articleId);
+                        final resourceId = article.key.resourceId;
+                        final isDownloaded = ZimSyncService.instance.downloadedIds.contains(resourceId);
                         final offlineUnavailable = isOffline && !isDownloaded;
                         // ponytail: available rows skip the ghost-dim Opacity layer.
                         final card = Card(
@@ -949,7 +941,7 @@ class _WikiTabState extends State<_WikiTab> {
                                 ? ClipRRect(
                                     borderRadius: BorderRadius.circular(6.r),
                                     child: Image.network(
-                                      '${ApiClient.baseUrl}/zim/thumbnail?article_id=${article.articleId}',
+                                      '${ApiClient.baseUrl}/zim/thumbnail?article_id=${Uri.encodeQueryComponent(article.articleId)}&archive_id=${Uri.encodeQueryComponent(article.archiveId)}',
                                       width: 48, height: 48, fit: BoxFit.cover,
                                       errorBuilder: (_, __, ___) => CircleAvatar(
                                         backgroundColor: cs.primaryContainer,
@@ -971,10 +963,10 @@ class _WikiTabState extends State<_WikiTab> {
                               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                                 IconButton(
                                   icon: Icon(
-                                    _bookmarkedIds.contains(article.articleId)
+                                    _bookmarkedIds.contains(resourceId)
                                         ? Icons.bookmark
                                         : Icons.bookmark_border,
-                                    color: _bookmarkedIds.contains(article.articleId)
+                                    color: _bookmarkedIds.contains(resourceId)
                                         ? cs.primary
                                         : cs.onSurfaceVariant,
                                   ),
@@ -988,8 +980,8 @@ class _WikiTabState extends State<_WikiTab> {
                                   builder: (ctx, _) {
                                     final dl = ZimSyncService
                                         .instance.downloadedIds
-                                        .contains(article.articleId);
-                                    if (_downloadingId == article.articleId) {
+                                        .contains(resourceId);
+                                    if (_downloadingId == resourceId) {
                                       return SizedBox(
                                           width: 24,
                                           height: 24,

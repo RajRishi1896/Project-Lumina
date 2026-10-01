@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/auth/data/auth_service.dart';
 
 /// A singleton HTTP client wrapper around [Dio] that handles server discovery,
-/// token-based authentication, and automatic retry on 401/403 responses.
+/// token-based authentication, and automatic retry on 401 responses.
 class ApiClient {
   static const String _defaultDomain = 'http://127.0.0.1:8000';
 
@@ -20,17 +20,24 @@ class ApiClient {
   static String _baseUrl = _defaultDomain;
   static bool _initialized = false;
   static Completer<void>? _initCompleter;
-  static Completer<void>? _refreshCompleter;
+  static final Map<int, Completer<void>> _refreshCompleters = {};
+  static Completer<void>? _resolveCompleter;
+  static DateTime _lastResolveAttempt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _resolveRetryWindow = Duration(seconds: 30);
 
   /// Callback invoked when a token refresh fails and the user must be logged out.
   static void Function()? onForceLogout;
 
-  /// Local-only teardown on an unrecoverable 401: clears credentials and
-  /// per-profile state without a network call, so it cannot re-enter this
-  /// interceptor and deadlock.
-  static Future<void> _forceLogoutLocal() async {
-    try { await AuthService().logoutLocal(); } catch (_) {}
-    onForceLogout?.call();
+  /// Clears local credentials after an unrecoverable 401.
+  ///
+  /// Local cleanup avoids another network request and retains profile data.
+  static Future<void> _forceLogoutLocal(int expectedGeneration) async {
+    if (AuthService.sessionGeneration != expectedGeneration) return;
+    try {
+      final loggedOut = await AuthService()
+          .logoutLocal(expectedGeneration: expectedGeneration);
+      if (loggedOut) onForceLogout?.call();
+    } catch (_) {}
   }
 
   /// Monotonic session-generation counter from [AuthService]: bumped on
@@ -50,31 +57,61 @@ class ApiClient {
     if (kDebugMode) dio.interceptors.add(LogInterceptor());
     dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
-        options.extra['lumina_gen'] = AuthService.sessionGeneration;
+        final currentGeneration = AuthService.sessionGeneration;
+        final requestGeneration = options.extra['lumina_gen'] as int?;
+        if (requestGeneration != null &&
+            requestGeneration != currentGeneration) {
+          handler.reject(DioException(
+            requestOptions: options,
+            type: DioExceptionType.cancel,
+            error: 'stale session generation',
+          ));
+          return;
+        }
+        options.extra['lumina_gen'] = requestGeneration ?? currentGeneration;
         handler.next(options);
       },
       onError: (error, handler) async {
+        final requestGeneration =
+            error.requestOptions.extra['lumina_gen'] as int?;
+        final refreshGeneration =
+            requestGeneration ?? AuthService.sessionGeneration;
+        if (requestGeneration != null &&
+            requestGeneration != AuthService.sessionGeneration) {
+          handler.next(error);
+          return;
+        }
         if (error.response?.statusCode == 401) {
           final path = error.requestOptions.path;
           // Auth/logout endpoints must bypass the refresh queue: a 401 on
           // /logout re-entering this interceptor would await the completer
           // held by the very logout that triggered it (circular await).
-          if (path.endsWith('/student/token') || path.endsWith('/token') || path.endsWith('/register') || path.endsWith('/student/refresh-token') || path.endsWith('/student/renew-session') || path.endsWith('/logout')) {
+          if (path.endsWith('/student/token') ||
+              path.endsWith('/token') ||
+              path.endsWith('/register') ||
+              path.endsWith('/student/refresh-token') ||
+              path.endsWith('/student/renew-session') ||
+              path.endsWith('/logout')) {
             handler.next(error);
             return;
           }
           if (error.requestOptions.extra['lumina_retried'] == true) {
-            await _forceLogoutLocal();
+            await _forceLogoutLocal(refreshGeneration);
             handler.next(error);
             return;
           }
-          if (_refreshCompleter != null) {
+          final activeRefresh = _refreshCompleters[refreshGeneration];
+          if (activeRefresh != null) {
             try {
               // ponytail: 8s cap so a deadlocked refresh degrades to
               // force-logout instead of freezing the caller forever.
-              await _refreshCompleter!.future.timeout(const Duration(seconds: 8));
+              await activeRefresh.future.timeout(const Duration(seconds: 8));
             } catch (_) {
-              await _forceLogoutLocal();
+              if (refreshGeneration != AuthService.sessionGeneration) {
+                handler.next(error);
+                return;
+              }
+              await _forceLogoutLocal(refreshGeneration);
               handler.next(error);
               return;
             }
@@ -82,11 +119,15 @@ class ApiClient {
             // refresh completer. Whatever token is current belongs to
             // another student: retrying would send this request under it.
             // Surface the original 401 without triggering force-logout.
-            if (AuthService.sessionGeneration != error.requestOptions.extra['lumina_gen']) {
+            if (AuthService.sessionGeneration != refreshGeneration) {
               handler.next(error);
               return;
             }
             final newToken = await AuthService().getSessionToken();
+            if (AuthService.sessionGeneration != refreshGeneration) {
+              handler.next(error);
+              return;
+            }
             error.requestOptions.headers['Authorization'] = 'Bearer $newToken';
             error.requestOptions.extra['lumina_retried'] = true;
             try {
@@ -97,7 +138,8 @@ class ApiClient {
             }
             return;
           }
-          _refreshCompleter = Completer<void>();
+          final refreshCompleter = Completer<void>();
+          _refreshCompleters[refreshGeneration] = refreshCompleter;
           try {
             try {
               // refreshSession already falls back to renewSession internally;
@@ -106,12 +148,17 @@ class ApiClient {
                 // Profile switched while this request was in flight or the
                 // refresh was running: the fresh token belongs to another
                 // student, so retrying would send it under their identity.
-                if (AuthService.sessionGeneration != error.requestOptions.extra['lumina_gen']) {
+                if (AuthService.sessionGeneration != refreshGeneration) {
                   handler.next(error);
                   return;
                 }
                 final newToken = await AuthService().getSessionToken();
-                error.requestOptions.headers['Authorization'] = 'Bearer $newToken';
+                if (AuthService.sessionGeneration != refreshGeneration) {
+                  handler.next(error);
+                  return;
+                }
+                error.requestOptions.headers['Authorization'] =
+                    'Bearer $newToken';
                 error.requestOptions.extra['lumina_retried'] = true;
                 try {
                   final retryResponse = await dio.fetch(error.requestOptions);
@@ -125,12 +172,15 @@ class ApiClient {
             // Only tear down the session when it is still the one this
             // request belonged to. A refresh that bailed because another
             // profile switched in must not log THAT profile out.
-            if (AuthService.sessionGeneration == error.requestOptions.extra['lumina_gen']) {
-              await _forceLogoutLocal();
+            if (AuthService.sessionGeneration == refreshGeneration) {
+              await _forceLogoutLocal(refreshGeneration);
             }
           } finally {
-            _refreshCompleter!.complete();
-            _refreshCompleter = null;
+            if (!refreshCompleter.isCompleted) refreshCompleter.complete();
+            if (identical(
+                _refreshCompleters[refreshGeneration], refreshCompleter)) {
+              _refreshCompleters.remove(refreshGeneration);
+            }
           }
         }
         handler.next(error);
@@ -143,7 +193,9 @@ class ApiClient {
 
   static void _configureKeepAlive() {
     if (_keepAliveConfigured) return;
-    (_dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
+    final adapter = _dio.httpClientAdapter;
+    if (adapter is! IOHttpClientAdapter) return;
+    adapter.createHttpClient = () {
       final client = HttpClient();
       client.idleTimeout = const Duration(seconds: 30);
       client.connectionTimeout = const Duration(seconds: 10);
@@ -200,7 +252,8 @@ class ApiClient {
           final req = await client
               .getUrl(Uri.parse('$base/ping'))
               .timeout(const Duration(milliseconds: 400));
-          final res = await req.close().timeout(const Duration(milliseconds: 400));
+          final res =
+              await req.close().timeout(const Duration(milliseconds: 400));
           final ok = res.statusCode == 200;
           await res.drain<void>();
           if (ok) return base;
@@ -219,7 +272,8 @@ class ApiClient {
   /// The hub advertises `EduMeshHub._http._tcp.local.` on port 8000. Returns
   /// `http://{ip}:8000`, or null if no hub is advertised, the lookup times
   /// out (4s), or multicast is unavailable.
-  static Future<String?> _mdnsDiscover() async {    final client = MDnsClient();
+  static Future<String?> _mdnsDiscover() async {
+    final client = MDnsClient();
     try {
       await client.start();
       final ptr = await client
@@ -231,7 +285,8 @@ class ApiClient {
             orElse: () => throw StateError('hub not advertised'),
           );
       final srv = await client
-          .lookup<SrvResourceRecord>(ResourceRecordQuery.service(ptr.domainName))
+          .lookup<SrvResourceRecord>(
+              ResourceRecordQuery.service(ptr.domainName))
           .timeout(const Duration(seconds: 4))
           .firstWhere(
             (r) => r.target.isNotEmpty,
@@ -259,35 +314,35 @@ class ApiClient {
     try {
       final prefs = await SharedPreferences.getInstance();
       final fallbackIp = prefs.getString('server_fallback_ip');
-        if (fallbackIp != null && fallbackIp.isNotEmpty) {
-          _baseUrl = 'http://$fallbackIp:8000';
-          debugPrint('ApiClient: Using fallback IP $fallbackIp');
+      if (fallbackIp != null && fallbackIp.isNotEmpty) {
+        _baseUrl = 'http://$fallbackIp:8000';
+        debugPrint('ApiClient: Using fallback IP $fallbackIp');
+      } else {
+        final mdnsUrl = await _mdnsDiscover();
+        if (mdnsUrl != null) {
+          _baseUrl = mdnsUrl;
+          debugPrint('ApiClient: mDNS discovered hub at $mdnsUrl');
+          final host = Uri.tryParse(mdnsUrl)?.host;
+          if (host != null && host.isNotEmpty) {
+            await prefs.setString('server_fallback_ip', host);
+          }
         } else {
-          final mdnsUrl = await _mdnsDiscover();
-          if (mdnsUrl != null) {
-            _baseUrl = mdnsUrl;
-            debugPrint('ApiClient: mDNS discovered hub at $mdnsUrl');
-            final host = Uri.tryParse(mdnsUrl)?.host;
+          final loopback = await _loopbackDiscover();
+          if (loopback != null) {
+            _baseUrl = loopback;
+            debugPrint('ApiClient: loopback discovered hub at $loopback');
+            final host = Uri.tryParse(loopback)?.host;
             if (host != null && host.isNotEmpty) {
               await prefs.setString('server_fallback_ip', host);
             }
           } else {
-            final loopback = await _loopbackDiscover();
-            if (loopback != null) {
-              _baseUrl = loopback;
-              debugPrint('ApiClient: loopback discovered hub at $loopback');
-              final host = Uri.tryParse(loopback)?.host;
-              if (host != null && host.isNotEmpty) {
-                await prefs.setString('server_fallback_ip', host);
-              }
-            } else {
-              // Ponytail: gateway fallback. On hotspot WiFi the hub is at
-              // 10.42.0.1; neither mDNS nor 127.0.0.x scan finds it.
-              _baseUrl = _gatewayFallback;
-              debugPrint('ApiClient: using gateway fallback $_gatewayFallback');
-            }
+            // Ponytail: gateway fallback. On hotspot WiFi the hub is at
+            // 10.42.0.1; neither mDNS nor 127.0.0.x scan finds it.
+            _baseUrl = _gatewayFallback;
+            debugPrint('ApiClient: using gateway fallback $_gatewayFallback');
           }
         }
+      }
       _dio.options.baseUrl = _baseUrl;
       _initialized = true;
     } catch (e) {
@@ -299,27 +354,87 @@ class ApiClient {
 
   /// Sends a GET request to the given [path] with optional [queryParameters].
   /// Resolves the server base URL first via [_ensureInitialized].
-  static Future<Response<T>> get<T>(String path, {Map<String, dynamic>? queryParameters, CancelToken? cancelToken}) async {
+  static Future<Response<T>> get<T>(String path,
+      {Map<String, dynamic>? queryParameters,
+      CancelToken? cancelToken,
+      int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? AuthService.sessionGeneration;
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before GET $path');
+    }
     await _ensureInitialized();
-    return _dio.get<T>(path, queryParameters: queryParameters, cancelToken: cancelToken);
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before GET $path');
+    }
+    return _dio.get<T>(path,
+        queryParameters: queryParameters,
+        cancelToken: cancelToken,
+        options: Options(extra: {'lumina_gen': generation}));
   }
 
   /// Sends a GET request returning raw bytes (for images, PDFs, etc.).
   /// The response [data] is [Uint8List] regardless of Content-Type.
-  static Future<Response<Uint8List>> getBinary(String path, {Map<String, dynamic>? queryParameters, CancelToken? cancelToken}) async {
+  static Future<Response<Uint8List>> getBinary(String path,
+      {Map<String, dynamic>? queryParameters,
+      CancelToken? cancelToken,
+      int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? AuthService.sessionGeneration;
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before GET $path');
+    }
     await _ensureInitialized();
-    return _dio.get<Uint8List>(path,
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before GET $path');
+    }
+    return _dio.get<Uint8List>(
+      path,
       queryParameters: queryParameters,
       cancelToken: cancelToken,
-      options: Options(responseType: ResponseType.bytes),
+      options: Options(
+        responseType: ResponseType.bytes,
+        extra: {'lumina_gen': generation},
+      ),
     );
   }
 
   /// Sends a POST request to the given [path] with optional [data] and [queryParameters].
   /// Resolves the server base URL first via [_ensureInitialized].
-  static Future<Response<T>> post<T>(String path, {dynamic data, Map<String, dynamic>? queryParameters}) async {
+  static Future<Response<T>> post<T>(String path,
+      {dynamic data,
+      Map<String, dynamic>? queryParameters,
+      int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? AuthService.sessionGeneration;
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before POST $path');
+    }
     await _ensureInitialized();
-    return _dio.post<T>(path, data: data, queryParameters: queryParameters);
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before POST $path');
+    }
+    return _dio.post<T>(path,
+        data: data,
+        queryParameters: queryParameters,
+        options: Options(extra: {'lumina_gen': generation}));
+  }
+
+  /// Sends a PUT request while preserving the caller's session generation
+  /// across initialization and Dio interceptor dispatch.
+  static Future<Response<T>> put<T>(String path,
+      {dynamic data,
+      Map<String, dynamic>? queryParameters,
+      int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? AuthService.sessionGeneration;
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before PUT $path');
+    }
+    await _ensureInitialized();
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before PUT $path');
+    }
+    return _dio.put<T>(path,
+        data: data,
+        queryParameters: queryParameters,
+        options: Options(extra: {'lumina_gen': generation}));
   }
 
   /// The underlying [Dio] instance used for all HTTP requests.
@@ -338,18 +453,40 @@ class ApiClient {
   /// Safe to call multiple times; only performs initialization once.
   static Future<void> ensureInitialized() => _ensureInitialized();
 
-  /// If the current base URL is a raw fallback IP, re-runs mDNS discovery and
-  /// switches back to an advertised hub address once one is found.
-  /// Call on every connectivity restore.
-  static Future<void> maybeReResolve() async {
+  /// Re-resolves a failed cached endpoint at most once per retry window.
+  /// mDNS is preferred; the hotspot gateway remains a bounded fallback when a
+  /// stale cached address is no longer advertised.
+  static Future<void> maybeReResolve({bool force = false}) async {
     final uri = Uri.tryParse(_baseUrl);
     if (uri == null) return;
     if (InternetAddress.tryParse(uri.host) == null) return;
-    final mdnsUrl = await _mdnsDiscover();
-    if (mdnsUrl != null) {
-      _baseUrl = mdnsUrl;
-      _dio.options.baseUrl = _baseUrl;
-      debugPrint('ApiClient: mDNS recovered, using advertised hub');
+    final now = DateTime.now();
+    if (_resolveCompleter != null) {
+      await _resolveCompleter!.future;
+      return;
+    }
+    if (now.difference(_lastResolveAttempt) < _resolveRetryWindow) return;
+    _lastResolveAttempt = now;
+    final completer = Completer<void>();
+    _resolveCompleter = completer;
+    try {
+      final mdnsUrl = await _mdnsDiscover();
+      final replacement = mdnsUrl ?? (force ? _gatewayFallback : null);
+      if (replacement != null && replacement != _baseUrl) {
+        _baseUrl = replacement;
+        _dio.options.baseUrl = _baseUrl;
+        final prefs = await SharedPreferences.getInstance();
+        final host = Uri.tryParse(replacement)?.host;
+        if (host != null && host.isNotEmpty) {
+          await prefs.setString('server_fallback_ip', host);
+        }
+        debugPrint('ApiClient: re-resolved hub at $replacement');
+      }
+    } catch (e) {
+      debugPrint('ApiClient: hub re-resolution failed; $e');
+    } finally {
+      completer.complete();
+      _resolveCompleter = null;
     }
   }
 

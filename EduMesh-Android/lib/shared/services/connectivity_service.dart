@@ -35,6 +35,9 @@ class ConnectivityService extends ChangeNotifier {
   /// Whether the server is currently reachable (both platform and HTTP).
   bool get isOnline => _online;
 
+  /// Whether connectivity monitoring has been started by the app lifecycle.
+  bool get isStarted => _heartbeat != null || _platformSub != null;
+
   /// Starts connectivity monitoring with platform listeners.
   void start() {
     _platformSub?.cancel();
@@ -50,7 +53,8 @@ class ConnectivityService extends ChangeNotifier {
     });
 
     _checkNow();
-    _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) => _checkNow());
+    _heartbeat =
+        Timer.periodic(const Duration(seconds: 30), (_) => _checkNow());
   }
 
   void _setOffline() {
@@ -76,26 +80,30 @@ class ConnectivityService extends ChangeNotifier {
         // queued mutations and pending downloads once, right after the
         // first confirmed ping.
         _startupFlushed = true;
-        unawaited(ApiClient.maybeReResolve());
         unawaited(_flushPending());
       }
     } catch (_) {
       if (mySeq != _checkSeq) return;
       _online = false;
+      // A cached hub address may have gone stale after the hub moved. Trigger
+      // one bounded re-resolution on failure; successful pings do not need to
+      // rediscover the same endpoint.
+      unawaited(ApiClient.maybeReResolve(force: true));
     }
     if (_online != wasOnline) {
       notifyListeners();
       if (_online) {
-        unawaited(ApiClient.maybeReResolve());
         unawaited(_flushPending());
       }
     }
   }
 
   Future<void> _flushPending() async {
+    final generation = ApiClient.sessionGeneration;
     final items = await DBHelper().getAllPendingDownloads();
     if (items.isNotEmpty) {
       for (final item in items) {
+        if (ApiClient.sessionGeneration != generation) return;
         try {
           await DownloadQueue().enqueue(
             item['resource_id'] as String,
@@ -112,6 +120,7 @@ class ConnectivityService extends ChangeNotifier {
         } catch (_) {}
       }
     }
+    if (ApiClient.sessionGeneration != generation) return;
     // A hub outage pauses the loop with the head task still in memory;
     // enqueue dedupes it, so restart explicitly to resume from .part.
     DownloadQueue().resumeIfPaused();
@@ -126,13 +135,23 @@ class ConnectivityService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Reloads profile-owned pending work after an identity switch while the
+  /// hub is already reachable. Connectivity callbacks may not fire because
+  /// the network itself did not change.
+  Future<void> refreshProfile() async {
+    if (isStarted && _online) await _flushPending();
+  }
+
   /// Pings the server's `/ping` endpoint and returns whether it responded with 2xx.
   Future<bool> ping({Duration timeout = const Duration(seconds: 10)}) async {
     final cancelToken = CancelToken();
     try {
       await ApiClient.ensureInitialized();
-      final resp = await ApiClient.get(_pingPath, cancelToken: cancelToken).timeout(timeout);
-      return resp.statusCode != null && resp.statusCode! >= 200 && resp.statusCode! < 300;
+      final resp = await ApiClient.get(_pingPath, cancelToken: cancelToken)
+          .timeout(timeout);
+      return resp.statusCode != null &&
+          resp.statusCode! >= 200 &&
+          resp.statusCode! < 300;
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) return false;
       return false;
