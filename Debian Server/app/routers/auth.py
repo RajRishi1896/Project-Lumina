@@ -56,29 +56,19 @@ def _secure_cookie(request) -> bool:
 
 
 async def _consume_one_time(table: str, field: str, value):
-    """Atomically validate and mark used a one-time token row.
+    """Consume an unexpired token once, returning (username, role).
 
-    Uses a single UPDATE...WHERE used=0 so only one concurrent consumer
-    can win; the loser sees zero affected rows and gets a 401.
-
-    Args:
-        table: Token table name (``refresh_tokens`` or ``persistent_keys``).
-        field: Column holding the token value.
-        value: The presented token.
-
-    Returns:
-        Tuple of (username, role).
-
-    Raises:
-        HTTPException 401: If the token is invalid, already used, or expired.
+    The atomic update rejects invalid, expired, or replayed tokens with 401.
+    Table and column names come only from the trusted callers below.
     """
     label = table[:-1].replace("_", " ")
 
     def _consume(conn):
         """Validate and one-time-use the token; returns (username, role)."""
-        # Single atomic check-and-mark: only one concurrent consumer wins.
         cur = conn.execute(
-            f"UPDATE {table} SET used = 1 WHERE {field} = ? AND used = 0",
+            f"UPDATE {table} SET used = 1 "
+            f"WHERE {field} = ? AND used = 0 "
+            f"AND julianday(expires_at) > julianday('now')",
             (value,),
         )
         if cur.rowcount == 0:
@@ -91,8 +81,15 @@ async def _consume_one_time(table: str, field: str, value):
                 raise HTTPException(status_code=401, detail=f"Invalid {label}")  # i18n: user-facing error message
             if row[2]:
                 raise HTTPException(status_code=401, detail=f"{label.capitalize()} already used")  # i18n: user-facing error message
-            if row[3] and datetime.fromisoformat(row[3]).replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
-                raise HTTPException(status_code=401, detail=f"{label.capitalize()} expired")  # i18n: user-facing error message
+            if row[3]:
+                try:
+                    expiry = datetime.fromisoformat(row[3].replace("Z", "+00:00"))
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                    if expiry <= datetime.now(timezone.utc):
+                        raise HTTPException(status_code=401, detail=f"{label.capitalize()} expired")  # i18n: user-facing error message
+                except ValueError:
+                    raise HTTPException(status_code=401, detail=f"Invalid {label}")  # i18n: user-facing error message
             # Edge case: used=0 but rowcount=0 shouldn't happen, but guard anyway
             raise HTTPException(status_code=401, detail=f"Invalid {label}")  # i18n: user-facing error message
         conn.commit()
@@ -271,24 +268,31 @@ async def login(response: Response, request: Request, username: str = Form(...),
 
 
 @router.api_route("/logout", methods=["GET", "POST"], summary="Log out current user", description="Deletes the session, refresh token, and persistent key from the database and clears the lumina_session cookie. Redirects to the welcome page.", tags=["Auth"])
-async def logout(request: Request, response: Response):
+async def logout(request: Request):
     """Log out the current user and clear session data.
 
     Args:
-        request: The incoming HTTP request containing the session cookie.
-        response: The outgoing response used to delete the cookie.
-
+        request: The incoming HTTP request containing a session cookie or
+            Bearer session token.
     Returns:
         RedirectResponse to the welcome page.
     """
-    token = request.cookies.get("lumina_session")
+    auth = request.headers.get("Authorization")
+    token = request.cookies.get("lumina_session") or (
+        auth.removeprefix("Bearer ") if auth and auth.startswith("Bearer ") else None
+    )
     if token:
         # Extract username from the session to properly invalidate all tokens
-        row = await db_fetch_one("SELECT username FROM sessions WHERE token = ?", (token,))
+        row = await db_fetch_one(
+            "SELECT username FROM sessions WHERE token = ? AND used = 0 "
+            "AND julianday(expiry) > julianday('now')",
+            (token,),
+        )
         if row:
             await invalidate_tokens_for_user(row["username"])
-    response.delete_cookie(key="lumina_session", path="/", httponly=True, samesite="lax")
-    return RedirectResponse(url="/welcome")
+    redirect = RedirectResponse(url="/welcome", status_code=303)
+    redirect.delete_cookie(key="lumina_session", path="/", httponly=True, samesite="lax")
+    return redirect
 
 
 @router.post("/student/refresh-token", response_model=TokenResponse, summary="Refresh an expired session", description="Exchanges a valid one-time-use refresh token for a new set of session, refresh, and persistent tokens. The old refresh token is marked as used to prevent replay.", tags=["Auth"], responses={401: {"description": "Invalid, used, or expired refresh token"}, 500: {"description": "Token refresh failed due to server error"}})
@@ -297,7 +301,7 @@ async def refresh_session(data: dict, request: Request):
 
     Args:
         data: The refresh token to exchange.
-        request: The incoming HTTP request (unused but required for FastAPI dependency injection).
+        request: The incoming HTTP request.
 
     Returns:
         Dict with new session token, refresh token, and persistent key.
@@ -321,7 +325,7 @@ async def renew_session(data: dict, request: Request):
 
     Args:
         data: The persistent key to exchange.
-        request: The incoming HTTP request (unused but required for FastAPI dependency injection).
+        request: The incoming HTTP request.
 
     Returns:
         Dict with new session token, refresh token, and persistent key.

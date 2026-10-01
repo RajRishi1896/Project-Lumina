@@ -122,6 +122,34 @@ async def test_reset_password_invalidates_old_sessions(client, admin_client):
     assert resp.status_code == 401
 
 
+async def test_expired_zulu_session_and_one_time_tokens_are_rejected(client):
+    """SQLite expiry checks reject ISO timestamps ending in Z for every token."""
+    _, session_token = await _make_student("stud_expired_z")
+    expired = "2000-01-01T23:59:59Z"
+    refresh_token = f"refresh-{uuid.uuid4().hex}"
+    persistent_key = f"persistent-{uuid.uuid4().hex}"
+
+    await db_exec("UPDATE sessions SET expiry = ? WHERE token = ?", (expired, session_token))
+    await db_exec(
+        "INSERT INTO refresh_tokens (token, username, role, used, expires_at) "
+        "VALUES (?, ?, 'student', 0, ?)",
+        (refresh_token, "stud_expired_z", expired),
+    )
+    await db_exec(
+        "INSERT INTO persistent_keys (token, username, role, used, expires_at) "
+        "VALUES (?, ?, 'student', 0, ?)",
+        (persistent_key, "stud_expired_z", expired),
+    )
+
+    assert (await client.get("/whoami", headers=_auth(session_token))).status_code == 401
+    assert (await client.post(
+        "/student/refresh-token", json={"refresh_token": refresh_token},
+    )).status_code == 401
+    assert (await client.post(
+        "/student/renew-session", json={"persistent_key": persistent_key},
+    )).status_code == 401
+
+
 async def _fetch_rows(sql, params=()):
     """Fetch rows outside a request context (SQLite thread wrapper)."""
     from app.async_db import db_fetch

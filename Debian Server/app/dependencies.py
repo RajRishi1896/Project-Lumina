@@ -125,7 +125,9 @@ async def _extract_user(request: Request) -> dict:
         return cached
 
     row = await db_fetch_one(
-        "SELECT username, role, last_accessed FROM sessions WHERE token = ? AND role IN ('admin', 'teacher', 'student') AND used = 0 AND expiry > datetime('now')",
+        "SELECT username, role, last_accessed FROM sessions WHERE token = ? "
+        "AND role IN ('admin', 'teacher', 'student') AND used = 0 "
+        "AND julianday(expiry) > julianday('now')",
         (token,)
     )
     if row:
