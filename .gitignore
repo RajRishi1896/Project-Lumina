@@ -101,6 +101,7 @@ Debian Server/wipe_zim.py
 .zcode_*
 # Local agent-config backups (MCP/skill kit edits)
 opencode.json*.bak
+opencode.json.v1-backup-*
 
 # === Root runtime dirs (empty today, but unignored; mirrors of Debian Server/ dirs) ===
 /data/
