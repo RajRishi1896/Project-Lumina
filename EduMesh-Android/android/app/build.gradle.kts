@@ -1,8 +1,31 @@
+import java.util.Properties
+import org.gradle.api.GradleException
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android plugin.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val releaseSigningPropertiesFile = rootProject.file("key.properties")
+val releaseSigningProperties = Properties().apply {
+    if (releaseSigningPropertiesFile.isFile) {
+        releaseSigningPropertiesFile.inputStream().use { load(it) }
+    }
+}
+fun releaseSigningProperty(name: String): String? =
+    releaseSigningProperties.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
+
+val releaseStorePath = releaseSigningProperty("storeFile")
+val releaseStoreFile = releaseStorePath?.let { file(it) }
+val releaseStorePassword = releaseSigningProperty("storePassword")
+val releaseKeyAlias = releaseSigningProperty("keyAlias")
+val releaseKeyPassword = releaseSigningProperty("keyPassword")
+val hasProductionReleaseSigning =
+    releaseStoreFile?.isFile == true &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
 
 android {
     namespace = "com.edumesh.android"
@@ -30,6 +53,17 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasProductionReleaseSigning) {
+            create("productionRelease") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -38,8 +72,26 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasProductionReleaseSigning) {
+                signingConfigs.getByName("productionRelease")
+            } else {
+                null
+            }
         }
+    }
+}
+
+// Keep debug/profile builds usable on developer machines, but never emit a
+// release variant signed by the Android debug key or left unsigned.
+gradle.taskGraph.whenReady {
+    val releaseVariantRequested = allTasks.any { task ->
+        task.project == project && task.name.contains("Release", ignoreCase = true)
+    }
+    if (releaseVariantRequested && !hasProductionReleaseSigning) {
+        throw GradleException(
+            "Production release signing is required. Configure android/key.properties " +
+                "using android/key.properties.example."
+        )
     }
 }
 

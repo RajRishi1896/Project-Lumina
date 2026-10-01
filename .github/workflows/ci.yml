@@ -75,3 +75,5 @@ jobs:
       - run: flutter pub get
       - run: dart analyze lib/
       - run: flutter test
+      # Debug packaging uses the generated debug key and needs no release secrets.
+      - run: flutter build apk --debug --target-platform android-arm,android-arm64
