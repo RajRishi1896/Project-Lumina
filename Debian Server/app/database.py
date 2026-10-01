@@ -373,6 +373,8 @@ def init_db():
         id TEXT PRIMARY KEY,
         student_id TEXT NOT NULL,
         deck_id TEXT,
+        client_submission_id TEXT,
+        request_fingerprint TEXT,
         title TEXT NOT NULL,
         cards_json TEXT NOT NULL,
         status TEXT DEFAULT 'pending',
@@ -383,6 +385,7 @@ def init_db():
     )''')
     c.execute('CREATE INDEX IF NOT EXISTS idx_flashcards_deck ON flashcards(deck_id)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_flashcard_submissions_status ON flashcard_submissions(status)')
+    c.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_flashcard_submissions_client_id ON flashcard_submissions(client_submission_id)')
     conn.commit()
     conn.close()
 

@@ -161,6 +161,7 @@ app = FastAPI(
     license_info={"name": "MIT", "identifier": "MIT"},
     openapi_tags=[
         {"name": "Auth", "description": "Authentication and session management for students, teachers, and admins."},
+        {"name": "Flashcards", "description": "Deck management, student submissions, and teacher review."},
         {"name": "Student", "description": "Student sync, analytics, profile management, and icon upload."},
         {"name": "Scholars", "description": "Scholar listing, password reset, and account management."},
         {"name": "Teacher Students", "description": "Teacher-facing student listing, analytics, and teacher profile management."},
@@ -268,6 +269,7 @@ from app.routers.teacher_quizzes import router as teacher_quizzes_router
 from app.routers.teacher_topics import router as teacher_topics_router
 from app.routers.teacher_similar import router as teacher_similar_router
 from app.routers.teacher_flashcards import router as teacher_flashcards_router
+from app.routers.flashcard_submissions import router as flashcard_submissions_router
 from app.routers.teacher_quiz_resources import router as teacher_quiz_resources_router
 from app.routers.resource_topics import router as resource_topics_router
 from app.routers.student_courses import router as student_courses_router
@@ -293,6 +295,7 @@ app.include_router(teacher_quizzes_router)
 app.include_router(teacher_topics_router)
 app.include_router(teacher_similar_router)
 app.include_router(teacher_flashcards_router)
+app.include_router(flashcard_submissions_router)
 app.include_router(student_courses_router)
 app.include_router(teacher_quiz_resources_router)
 app.include_router(resource_topics_router)
