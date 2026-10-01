@@ -646,7 +646,7 @@
                 const src = course.cover_image.indexOf('data:') === 0 ? course.cover_image : '/files/' + course.cover_image;
                 const cp = document.getElementById('coverPreview');
                 cp.innerHTML = '<img src="' + esc(src) + '" style="width:100%;height:100%;object-fit:cover;" alt="">';
-                document.getElementById('btn-removeCover').style.display = '';
+                document.getElementById('btn-removeCover').classList.remove('hidden');
             }
             coverRemoved = false;
         }
@@ -667,7 +667,7 @@
             if (document.getElementById('chapterList')) document.getElementById('chapterList').innerHTML = '<p style="font-size:0.8rem;color:var(--text-muted);text-align:center;padding:0.75rem;" data-i18n="courses.chapters_empty">No chapters yet. Add chapters to organize resources.</p>';
             if (document.getElementById('chapterForm')) document.getElementById('chapterForm').classList.add('hidden');
             document.getElementById('coverPreview').innerHTML = '<span style="font-size:0.75rem;color:var(--text-muted);">' + __('courses.cover_empty') + '</span>';
-            document.getElementById('btn-removeCover').style.display = 'none';
+            document.getElementById('btn-removeCover').classList.add('hidden');
             document.getElementById('coverInput').value = '';
             coverRemoved = false;
             updatePublishGate();
@@ -1335,7 +1335,6 @@
                 if (options.length < 2) { showAlert(__('courses.notif.options_required'), true); return; }
                 const checkedInputs = document.querySelectorAll('.q-correct-opt:checked');
                 if (!checkedInputs.length) { showAlert(__('courses.notif.correct_required'), true); return; }
-                const allOptInputs = Array.from(document.querySelectorAll('.q-opt-text'));
                 if (type === 'multi') {
                     correct_answer = Array.from(checkedInputs).map(function(cb) {
                         const input = cb.closest('div').querySelector('.q-opt-text');
@@ -1437,8 +1436,8 @@
             const missingDetail = missingQuizDetail(quizQuestions, 'courses.quiz_missing_answers');
             if (missingDetail) { showAlert(missingDetail, true); return; }
             if (!currentCourseId) {
-                await saveCourseAsync('draft');
-                if (!currentCourseId) { showAlert(__('courses.notif.save_course_first'), true); return; }
+                const saved = await saveCourseAsync('draft');
+                if (!saved) return;
             }
 
             const payload = {
@@ -1669,7 +1668,7 @@
                 preview.src = canvas.toDataURL('image/jpeg', 0.8);
                 preview.alt = '';
                 cp.appendChild(preview);
-                document.getElementById('btn-removeCover').style.display = '';
+                document.getElementById('btn-removeCover').classList.remove('hidden');
                 coverRemoved = false;
             };
             img.src = objUrl;
@@ -1680,7 +1679,7 @@
             document.getElementById('coverInput').value = '';
             coverRemoved = true;
             document.getElementById('coverPreview').innerHTML = '<span style="font-size:0.75rem;color:var(--text-muted);">' + __('courses.cover_empty') + '</span>';
-            document.getElementById('btn-removeCover').style.display = 'none';
+            document.getElementById('btn-removeCover').classList.add('hidden');
         }
 
         // ── Save Draft / Publish ──
@@ -1688,153 +1687,189 @@
          * Upload staged (_file) rows to the course via upload-resource, one
          * at a time so position order is stable. Rows already on the server
          * (quizzes, previously uploaded files) are skipped. Refreshes the
-         * table from the course detail afterwards so staged rows carry real
-         * ids. Resolves always; failures surface via showAlert only.
+         * table after all uploads succeed. A failed upload leaves that row and
+         * later staged rows available for retry and rejects the operation.
+         * @param {string} courseId - Course receiving the staged files.
+         * @returns {Promise<void>} Completion of all staged uploads.
          */
-        function uploadStagedFiles(courseId) {
+        async function uploadStagedFiles(courseId) {
             const staged = courseResources.filter(function(r) { return r._file; });
-            if (!staged.length) return Promise.resolve();
-            let chain = Promise.resolve();
-            staged.forEach(function(r) {
-                chain = chain.then(function() {
-                    const fd = new FormData();
-                    fd.append('file', r._file);
-                    const url = '/api/teacher/courses/' + courseId + '/upload-resource?resource_type=' +
-                        encodeURIComponent(r.type || r.resource_type || 'textbook') +
-                        '&title=' + encodeURIComponent(r.title || r._file.name) +
-                        '&topic_id=' + encodeURIComponent(r.topic_id || '');
-                    return fetch(url, { method: 'POST', body: fd, credentials: 'include' }).then(function(res) {
-                        if (res.ok) {
-                            delete r._file;
-                            return res.json().then(function(row) { if (row && row.id) r.id = row.id; }).catch(function() {});
-                        }
-                        showAlert(__('courses.notif.save_failed'), true);
-                    }).catch(function() { showAlert(__('courses.notif.connection_error'), true); });
-                });
-            });
-            return chain.then(function() {
-                return fetch('/api/teacher/courses/' + courseId, { credentials: 'include' }).then(function(res) {
-                    if (res.ok) return res.json().then(function(detail) {
-                        if (detail && detail.resources) { courseResources = detail.resources; renderCourseResources(); }
-                    }).catch(function() {});
-                }).catch(function() {});
-            });
+            if (!staged.length) return;
+
+            for (const resource of staged) {
+                const file = resource._file;
+                const formData = new FormData();
+                formData.append('file', file);
+                const url = '/api/teacher/courses/' + courseId + '/upload-resource?resource_type=' +
+                    encodeURIComponent(resource.type || resource.resource_type || 'textbook') +
+                    '&title=' + encodeURIComponent(resource.title || file.name) +
+                    '&topic_id=' + encodeURIComponent(resource.topic_id || '');
+                let response;
+                try {
+                    response = await fetch(url, { method: 'POST', body: formData, credentials: 'include' });
+                } catch (error) {
+                    renderCourseResources();
+                    showAlert(__('courses.notif.connection_error'), true);
+                    throw error;
+                }
+                if (!response || !response.ok) {
+                    renderCourseResources();
+                    showAlert(__('courses.notif.save_failed'), true);
+                    throw new Error('Course resource upload failed.');
+                }
+
+                // Clear accepted files before parsing so retries cannot re-upload them.
+                // The detail refresh below recovers missing IDs.
+                delete resource._file;
+                try {
+                    const row = await response.json();
+                    if (row && row.id) resource.id = row.id;
+                } catch (error) {
+                }
+            }
+
+            try {
+                const response = await fetch('/api/teacher/courses/' + courseId, { credentials: 'include' });
+                if (response.ok) {
+                    const detail = await response.json();
+                    if (detail && detail.resources) courseResources = detail.resources;
+                }
+            } catch (error) {
+                // The uploads succeeded; keep the local rows if this display-only
+                // refresh is temporarily unavailable.
+            }
+            renderCourseResources();
+        }
+
+        /**
+         * Builds the course payload shared by draft saves and publishing.
+         * @param {string} [status] - Optional draft or published status.
+         * @returns {Object} Course fields and staged resource metadata.
+         */
+        function buildCoursePayload(status) {
+            const payload = {
+                title: document.getElementById('courseTitle').value.trim(),
+                description: document.getElementById('courseDescription').value.trim(),
+                subject: document.getElementById('courseSubject').value || 'General',
+                grade: document.getElementById('courseGrade').value ? parseInt(document.getElementById('courseGrade').value) : 0,
+                language: document.getElementById('courseLanguage').value,
+                similar_course_ids: linkedCourseIds,
+                resources: courseResources.map(function(r) { return { title: r.title, type: r.type, file_name: r.file_name, file_size: r.file_size, topic_id: r.topic_id || '' }; })
+            };
+            if (status) payload.status = status;
+            const coverImg = document.getElementById('coverPreview').querySelector('img');
+            if (coverImg && coverImg.src.startsWith('data:')) payload.cover_image = coverImg.src;
+            else if (coverRemoved) payload.cover_image = '';
+            return payload;
         }
 
         /**
          * Validate the title and POST/PUT the course with its resources and
          * optional base64 cover image, then return to the course list.
-         * @param {string} [status] - 'draft' or 'published'; defaults to 'draft'
+         * @param {string} [status] - 'draft' or 'published'; defaults to 'draft'.
+         * @returns {Promise<boolean>} Whether saving and uploads succeeded.
          */
-        function saveCourse(status) {
-            const title = document.getElementById('courseTitle').value.trim();
-            if (!title) { showAlert(__('courses.notif.title_required'), true); return; }
-            const payload = {
-                title: title,
-                description: document.getElementById('courseDescription').value.trim(),
-                subject: document.getElementById('courseSubject').value || 'General',
-                grade: document.getElementById('courseGrade').value ? parseInt(document.getElementById('courseGrade').value) : 0,
-                language: document.getElementById('courseLanguage').value,
-                status: status || 'draft',
-                similar_course_ids: linkedCourseIds,
-                resources: courseResources.map(function(r) { return { title: r.title, type: r.type, file_name: r.file_name, file_size: r.file_size, topic_id: r.topic_id || '' }; })
-            };
-            const coverImg = document.getElementById('coverPreview').querySelector('img');
-            if (coverImg && coverImg.src.startsWith('data:')) payload.cover_image = coverImg.src;
-
+        async function saveCourse(status) {
+            const payload = buildCoursePayload(status || 'draft');
+            const title = payload.title;
+            if (!title) { showAlert(__('courses.notif.title_required'), true); return false; }
             const method = currentCourseId ? 'PUT' : 'POST';
             const url = currentCourseId ? '/api/teacher/courses/' + currentCourseId : '/api/teacher/courses';
-
-            fetch(url, {
-                method: method,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-                credentials: 'include'
-            }).then(function(r) {
-                if (r.ok) {
-                    showAlert(__('courses.notif.saved'), false);
-                    return r.json().then(function(data) {
-                        currentCourseId = data.id;
-                        return uploadStagedFiles(currentCourseId).then(function() { backToCourses(); });
-                    });
-                } else {
-                    return r.json().then(function(e) { showAlert(e.detail || __('courses.notif.save_failed'), true); });
-                }
-            }).catch(function() {
-                showAlert(__('courses.notif.connection_error'), true);
-            });
-        }
-
-        /**
-         * Like saveCourse but promise-based for callers that must wait for
-         * the course id (quiz save). Resolves always; errors only surface
-         * via showAlert, and currentCourseId is set only on success.
-         * @param {string} status - 'draft' or 'published'
-         * @returns {Promise<void>}
-         */
-        function saveCourseAsync(status) {
-            return new Promise(function(resolve) {
-                const title = document.getElementById('courseTitle').value.trim();
-                if (!title) { showAlert(__('courses.notif.title_required'), true); resolve(); return; }
-                const payload = {
-                    title: title,
-                    description: document.getElementById('courseDescription').value.trim(),
-                    subject: document.getElementById('courseSubject').value || 'General',
-                    grade: document.getElementById('courseGrade').value ? parseInt(document.getElementById('courseGrade').value) : 0,
-                    language: document.getElementById('courseLanguage').value,
-                    status: status || 'draft',
-                    similar_course_ids: linkedCourseIds,
-                    resources: courseResources.map(function(r) { return { title: r.title, type: r.type, file_name: r.file_name, file_size: r.file_size, topic_id: r.topic_id || '' }; })
-                };
-                const coverImg = document.getElementById('coverPreview').querySelector('img');
-                if (coverImg && coverImg.src.startsWith('data:')) payload.cover_image = coverImg.src;
-                else if (coverRemoved) payload.cover_image = '';
-                const method = currentCourseId ? 'PUT' : 'POST';
-                const url = currentCourseId ? '/api/teacher/courses/' + currentCourseId : '/api/teacher/courses';
-                fetch(url, {
+            let response;
+            try {
+                response = await fetch(url, {
                     method: method,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload),
                     credentials: 'include'
-                }).then(function(r) {
-                    if (r.ok) {
-                        return r.json().then(function(data) {
-                            currentCourseId = data.id;
-                            return uploadStagedFiles(currentCourseId).then(function() { resolve(); });
-                        });
-                    } else { resolve(); }
-                }).catch(function() { resolve(); });
-            });
+                });
+            } catch (error) {
+                showAlert(__('courses.notif.connection_error'), true);
+                return false;
+            }
+            if (!response.ok) {
+                const error = await response.json().catch(function() { return {}; });
+                showAlert(error.detail || __('courses.notif.save_failed'), true);
+                return false;
+            }
+            const data = await response.json().catch(function() { return {}; });
+            currentCourseId = data.id || currentCourseId;
+            if (!currentCourseId) {
+                showAlert(__('courses.notif.save_failed'), true);
+                return false;
+            }
+            try {
+                await uploadStagedFiles(currentCourseId);
+            } catch (error) {
+                return false;
+            }
+            showAlert(__('courses.notif.saved'), false);
+            backToCourses();
+            return true;
         }
 
-        /** Save then toggle publish */
+        /**
+         * Save the course and its staged files for callers that must wait for
+         * completion, such as quiz creation and course export.
+         * @param {string} status - 'draft' or 'published'
+         * @returns {Promise<boolean>} Whether the course and staged files saved.
+         */
+        async function saveCourseAsync(status) {
+            const payload = buildCoursePayload(status || 'draft');
+            if (!payload.title) { showAlert(__('courses.notif.title_required'), true); return false; }
+            const method = currentCourseId ? 'PUT' : 'POST';
+            const url = currentCourseId ? '/api/teacher/courses/' + currentCourseId : '/api/teacher/courses';
+            let response;
+            try {
+                response = await fetch(url, {
+                    method: method,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                    credentials: 'include'
+                });
+            } catch (error) {
+                showAlert(__('courses.notif.connection_error'), true);
+                return false;
+            }
+            if (!response.ok) {
+                const error = await response.json().catch(function() { return {}; });
+                showAlert(error.detail || __('courses.notif.save_failed'), true);
+                return false;
+            }
+            const data = await response.json().catch(function() { return {}; });
+            currentCourseId = data.id || currentCourseId;
+            if (!currentCourseId) {
+                showAlert(__('courses.notif.save_failed'), true);
+                return false;
+            }
+            try {
+                await uploadStagedFiles(currentCourseId);
+                return true;
+            } catch (error) {
+                return false;
+            }
+        }
+
+        /** Saves resources before toggling publication. @returns {Promise<void>} */
         async function publishCourse() {
             if (!currentCourseId) {
-                await saveCourseAsync('draft');
-                if (!currentCourseId) return;
+                if (!await saveCourseAsync('draft')) return;
             } else {
-                const title = document.getElementById('courseTitle').value.trim();
+                const payload = buildCoursePayload();
+                const title = payload.title;
                 if (!title) { showAlert(__('courses.notif.title_required'), true); return; }
-                const payload = {
-                    title: title,
-                    description: document.getElementById('courseDescription').value.trim(),
-                    subject: document.getElementById('courseSubject').value || 'General',
-                    grade: document.getElementById('courseGrade').value ? parseInt(document.getElementById('courseGrade').value) : 0,
-                    language: document.getElementById('courseLanguage').value,
-                    similar_course_ids: linkedCourseIds,
-                    resources: courseResources.map(function(r) { return { title: r.title, type: r.type, file_name: r.file_name, file_size: r.file_size, topic_id: r.topic_id || '' }; })
-                };
-                const coverImg = document.getElementById('coverPreview').querySelector('img');
-                if (coverImg && coverImg.src.startsWith('data:')) payload.cover_image = coverImg.src;
-                else if (coverRemoved) payload.cover_image = '';
-                let r = await fetch('/api/teacher/courses/' + currentCourseId, {
+                let response = await fetch('/api/teacher/courses/' + currentCourseId, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload),
                     credentials: 'include'
                 }).catch(function() { return null; });
-                if (!r || !r.ok) { showAlert(__('courses.notif.save_failed'), true); return; }
-                await uploadStagedFiles(currentCourseId);
+                if (!response || !response.ok) { showAlert(__('courses.notif.save_failed'), true); return; }
+                try {
+                    await uploadStagedFiles(currentCourseId);
+                } catch (error) {
+                    return;
+                }
             }
             const pubRes = await fetch('/api/teacher/courses/' + currentCourseId + '/publish', {
                 method: 'POST',
@@ -1947,7 +1982,7 @@
             document.addEventListener('languageChanged', function() { renderCourseResources(); });
             document.getElementById('btn-addQuiz')?.addEventListener('click', openQuizBuilder);
             document.getElementById('btn-exportCourseZip')?.addEventListener('click', async function() {
-                if (!currentCourseId) { await saveCourseAsync('draft'); }
+                if (!currentCourseId && !await saveCourseAsync('draft')) return;
                 if (currentCourseId) exportCourse(currentCourseId);
             });
 
