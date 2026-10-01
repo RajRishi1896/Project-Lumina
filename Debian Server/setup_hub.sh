@@ -3,20 +3,33 @@
 #          system dependencies, creates directory structure, configures the
 #          firewall, captive portal DNS, systemd services, cron jobs, and
 #          kernel-level concurrency limits.
-# Usage:   sudo ./setup_hub.sh
+# Usage:   sudo bash ./setup_hub.sh
 # Args:    None
 # Idempotent: Yes, safe to re-run as a repair install. Existing configs
 #             are overwritten with the latest defaults.
 set -e
-cd "$(dirname "$0")" || exit 1
+HUB_SCRIPT="$(readlink -f -- "${BASH_SOURCE[0]}")"
+HUB_DIR="$(dirname -- "$HUB_SCRIPT")"
+cd "$HUB_DIR" || exit 1
 
 echo "[INFO] Initializing Hardened Hub Setup..."
 echo "-----------------------------------"
 
 # 1. Update and Install Core Dependencies
 echo "[INFO] Installing System dependencies..."
-apt update
-apt install -y python3 python3-pip python3-venv dnsmasq network-manager ufw libzim-dev
+PACKAGES=(python3 python3-pip python3-venv dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3)
+MISSING_PACKAGES=()
+for package in "${PACKAGES[@]}"; do
+    if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+        MISSING_PACKAGES+=("$package")
+    fi
+done
+if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
+    apt update || echo "[WARNING] apt update failed; trying available package lists/cache."
+    apt install -y "${MISSING_PACKAGES[@]}"
+else
+    echo "[INFO] System dependencies already installed; skipping apt update."
+fi
 
 # 2. Create Directory Structure
 echo "[INFO] Creating Hub structure..."
@@ -61,7 +74,8 @@ LAN_IP=$(ip -o -4 addr show "$LAN_IFACE" | awk '{print $4}' | cut -d/ -f1)
 echo "[INFO] Configuring Captive Portal DNS..."
 mkdir -p /etc/NetworkManager/dnsmasq-shared.d
 bash -c "cat > /etc/NetworkManager/dnsmasq-shared.d/lumina.conf <<EOF
-address=/#/$LAN_IP
+address=/#/10.42.0.1
+local=/#/
 EOF"
 
 # 6a. Configure LAN DNS forwarder (dnsmasq)
@@ -84,23 +98,9 @@ sed -i '/lumina.hub/d' /etc/hosts 2>/dev/null || true
 systemctl enable dnsmasq 2>/dev/null || true
 systemctl restart dnsmasq 2>/dev/null || true
 
-# 7. Install & Enable the Systemd Service
-echo "[INFO] Installing systemd service..."
-HUB_DIR="$(pwd)"
-bash -c "cat > /etc/systemd/system/lumina-hub.service <<EOF
-[Unit]
-Description=Lumina Hub FastAPI Service
-After=network.target
-
-[Service]
-User=root
-WorkingDirectory=$HUB_DIR
-ExecStart=$HUB_DIR/venv/bin/python main.py --no-banner
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-EOF"
+# 7. Install & Enable the Systemd Service and scheduled jobs
+echo "[INFO] Installing systemd services and cron jobs..."
+python3 "$HUB_DIR/provisioning_config.py" --install-root "$HUB_DIR"
 
 systemctl daemon-reload
 systemctl stop lumina-hub 2>/dev/null || true
@@ -110,16 +110,22 @@ echo "[INFO] Lumina Hub service started"
 
 # 7b. Install console QR banner via /etc/issue (shows before login prompt)
 chmod +x show_banner.sh 2>/dev/null || true
-HUB_DIR="$(pwd)"
-"$HUB_DIR/venv/bin/python" -c "
-import qrcode, subprocess, socket
+if ! LAN_IP="$LAN_IP" "$HUB_DIR/venv/bin/python" - <<'PY'
+import os
+import qrcode
+import socket
+
+lan_ip = os.environ["LAN_IP"]
+ip = lan_ip
 try:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.connect((LAN_IP, 80))
-    ip = s.getsockname()[0]
-    s.close()
-except:
-    ip = LAN_IP
+    try:
+        s.connect((lan_ip, 80))
+        ip = s.getsockname()[0]
+    finally:
+        s.close()
+except OSError:
+    ip = lan_ip
 qr = qrcode.QRCode(box_size=1, border=1)
 qr.add_data('WIFI:T:WPA;S:Lumina Hub;P:lumina2026;;')
 qr.make(fit=True)
@@ -148,24 +154,13 @@ banner = f'''
 with open('/etc/issue', 'w') as f:
     f.write(banner)
 print('[INFO] /etc/issue updated with QR banner')
-" 2>&1 || echo "[WARNING] Could not generate QR banner"
+PY
+then
+    echo "[WARNING] Could not generate QR banner"
+fi
 
 # 8. Install & Enable the Hotspot Systemd Service
 echo "[INFO] Creating hotspot systemd service..."
-HUB_DIR="$(pwd)"
-bash -c "cat > /etc/systemd/system/lumina-hotspot.service <<EOF
-[Unit]
-Description=Lumina Hotspot Service
-After=network.target
-
-[Service]
-Type=oneshot
-ExecStart=$HUB_DIR/start_hotspot.sh
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-EOF"
 systemctl daemon-reload
 systemctl enable lumina-hotspot 2>/dev/null || true
 echo "[INFO] Hotspot enabled. It will start on next boot (or run: systemctl start lumina-hotspot)"
@@ -181,15 +176,6 @@ HandleLidSwitchDocked=ignore
 EOF"
 systemctl restart systemd-logind
 
-# 10. Nightly Reboot + Daily Backup: persisted in /etc/cron.d/ (survives reboots)
-tee /etc/cron.d/lumina-hub > /dev/null << 'CRON'
-SHELL=/bin/bash
-# Nightly reboot at 3:00 AM to clear RAM leaks
-0 3 * * * root /sbin/shutdown -r now
-# Daily backup at 2:00 AM
-0 2 * * * root cd /home/project-lumina/Project-Lumina && ./backup_hub.sh >> data/backup.log 2>&1
-CRON
-chmod 644 /etc/cron.d/lumina-hub
 echo "[INFO] Cron jobs written to /etc/cron.d/lumina-hub (persists across reboots)"
 
 # 10c. Enable NTP for accurate timekeeping

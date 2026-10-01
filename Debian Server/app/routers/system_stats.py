@@ -2,6 +2,7 @@
 import os
 import asyncio
 import logging
+from pathlib import Path
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from app.async_db import db_fetch_one
@@ -11,7 +12,7 @@ from app.audit import audit, Action
 
 router = APIRouter()
 
-BAND_PREF_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "band_pref.txt")
+BAND_PREF_FILE = str(Path(__file__).resolve().parents[2] / "data" / "band_pref.txt")
 _wifi_caps: list[str] = []
 
 

@@ -3,11 +3,13 @@
 #          Takes control of the Wi-Fi card, kills conflicting processes,
 #          configures NetworkManager with a WPA2-PSK profile, then forces
 #          the widest channel width the adapter supports (80 MHz if possible).
-# Usage:   sudo ./start_hotspot.sh
+# Usage:   sudo bash ./start_hotspot.sh
 # Args:    None
 # Idempotent: Yes, deletes any existing LuminaHub connection profile before
 #             recreating it.
 set -e
+SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname -- "$SCRIPT_PATH")"
 
 echo "[INFO] Initializing Wi-Fi Hotspot (Lumina Hub)..."
 
@@ -38,12 +40,12 @@ PHY_DEV=$(iw dev "$WIFI_IF" info 2>/dev/null | awk '/wiphy/{print $2}')
 if [ -z "$PHY_DEV" ]; then
     PHY_DEV="phy0"
 fi
-IW="/usr/sbin/iw"
+IW="${IW:-/usr/sbin/iw}"
 
 # Wait for NIC firmware to initialize (5GHz channels appear late)
 echo "[INFO] Waiting for WiFi firmware to initialize..."
 for i in 1 2 3 4 5; do
-    if timeout 5 $IW list 2>/dev/null | grep -q "5180"; then
+    if timeout 5 "$IW" list 2>/dev/null | grep -q "5180"; then
         break
     fi
     sleep 2
@@ -52,9 +54,9 @@ echo "[INFO] Found Wi-Fi interface: $WIFI_IF (phy: $PHY_DEV)"
 
 # 5. Detect max supported channel width: 80 > 40 > 20
 MAX_WIDTH="20"
-if timeout 5 $IW list 2>/dev/null | grep -q "Supported Channel Width.*80"; then
+if timeout 5 "$IW" list 2>/dev/null | grep -q "Supported Channel Width.*80"; then
     MAX_WIDTH="80"
-elif timeout 5 $IW list 2>/dev/null | grep -q "HT40"; then
+elif timeout 5 "$IW" list 2>/dev/null | grep -q "HT40"; then
     MAX_WIDTH="40"
 fi
 
@@ -62,10 +64,12 @@ fi
 echo "[INFO] Creating Hotspot Profile..."
 sudo nmcli connection delete LuminaHub 2>/dev/null || true
 sudo nmcli connection add type wifi ifname "$WIFI_IF" con-name LuminaHub autoconnect yes ssid "Lumina Hub"
+sudo nmcli connection modify LuminaHub ipv4.addresses 10.42.0.1/24
 sudo nmcli connection modify LuminaHub wifi-sec.key-mgmt wpa-psk wifi-sec.psk "lumina2026"
 
-# 7. Read saved band preference (admin UI saves to data/band_pref.txt)
-BAND_PREF="/home/project-lumina/Project-Lumina/data/band_pref.txt"
+# 7. Read saved band preference from this installation's data directory.
+BAND_PREF="$SCRIPT_DIR/data/band_pref.txt"
+SAVED_BAND=""
 if [ -f "$BAND_PREF" ]; then
     SAVED_BAND=$(cat "$BAND_PREF" 2>/dev/null | tr -d '[:space:]')
 fi
@@ -73,7 +77,7 @@ fi
 # Prefer 2.4GHz by default (wider range, better wall penetration).
 # Admin UI saves preference to data/band_pref.txt; override with "a" for 5GHz.
 CENTER_FREQ="5745"
-if [ "$SAVED_BAND" = "a" ] && timeout 5 $IW list 2>/dev/null | grep -q "5180.*MHz"; then
+if [ "$SAVED_BAND" = "a" ] && timeout 5 "$IW" list 2>/dev/null | grep -q "5180.*MHz"; then
     sudo nmcli connection modify LuminaHub 802-11-wireless.mode ap 802-11-wireless.band a 802-11-wireless.channel 149 ipv4.method shared
     echo "[INFO] Using 5GHz (channel 149, saved preference); max width: ${MAX_WIDTH} MHz"
 else
@@ -117,15 +121,21 @@ for i in $(seq 1 15); do
 done
 sleep 1
 
+if [ "$STATE" != "connected" ]; then
+    echo "[ERROR] Hotspot did not activate; HTTP redirect was not installed."
+    exit 1
+fi
+python3 "$SCRIPT_DIR/hotspot_http.py" apply --interface "$WIFI_IF"
+
 # 8. Force max channel width (NetworkManager defaults to 20 MHz in AP mode)
 # For 80 MHz on channel 149, center freq = 5775. For 2.4GHz, skip.
 if [ "$MAX_WIDTH" = "80" ]; then
-    sudo $IW dev "$WIFI_IF" set freq "$CENTER_FREQ" 80 5775 2>/dev/null && \
+    sudo "$IW" dev "$WIFI_IF" set freq "$CENTER_FREQ" 80 5775 2>/dev/null && \
         echo "[INFO] Channel width forced to 80 MHz" || \
         echo "[WARN] Could not force 80 MHz, falling back to NM default"
 elif [ "$MAX_WIDTH" = "40" ]; then
     echo "[INFO] 40 MHz channel width (NM default)"
 fi
 
-ACTUAL=$($IW dev "$WIFI_IF" info 2>/dev/null | awk '/width/{print $2}')
+ACTUAL=$("$IW" dev "$WIFI_IF" info 2>/dev/null | awk '/width/{print $2}')
 echo "[SUCCESS] Hotspot 'Lumina Hub' active: ${ACTUAL:-unknown} channel width"

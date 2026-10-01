@@ -1,7 +1,7 @@
 #!/bin/bash
 # Purpose: Emergency admin password reset. Resets to default password,
 #          hashes it with bcrypt, and updates the database.
-# Usage:   sudo ./reset_admin.sh
+# Usage:   sudo bash ./reset_admin.sh
 # Args:    None
 # Idempotent: Yes, always resets to the default password regardless of the
 #             current state.

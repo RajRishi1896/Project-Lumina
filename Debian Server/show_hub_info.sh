@@ -1,6 +1,7 @@
 #!/bin/bash
 # Purpose: Display the hub's IP address and a scannable QR code for student access.
-# Usage:   sudo ./show_hub_info.sh
+# Usage:   sudo bash ./show_hub_info.sh
+# Args:    None.
 # Idempotent: Yes, read-only.
 
 ACTIVE=$(ip -4 addr show wlp0s20f3 scope global 2>/dev/null | grep -oP '(?<=inet )\d+\.\d+\.\d+\.\d+')
