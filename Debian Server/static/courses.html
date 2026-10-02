@@ -634,7 +634,7 @@
             if (document.getElementById('courseLanguage').querySelector('option[value="' + esc(course.language) + '"]')) {
                 document.getElementById('courseLanguage').value = course.language;
             }
-            linkedCourseIds = (course.similar_courses || []).map(function(s) { return s.course_id || s.similar_course_id || s; });
+            linkedCourseIds = (course.similar_courses || []).map(function(s) { return s.similar_course_id || s.course_id || s; });
             renderLinkedCourses();
             courseResources = course.resources || [];
             courseTopics = course.topics || [];
@@ -1684,17 +1684,16 @@
 
         // ── Save Draft / Publish ──
         /**
-         * Upload staged (_file) rows to the course via upload-resource, one
-         * at a time so position order is stable. Rows already on the server
-         * (quizzes, previously uploaded files) are skipped. Refreshes the
-         * table after all uploads succeed. A failed upload leaves that row and
-         * later staged rows available for retry and rejects the operation.
+         * Upload staged files and save similar-course links after metadata.
          * @param {string} courseId - Course receiving the staged files.
-         * @returns {Promise<void>} Completion of all staged uploads.
+         * @returns {Promise<void>} Completion of course content saves.
          */
         async function uploadStagedFiles(courseId) {
             const staged = courseResources.filter(function(r) { return r._file; });
-            if (!staged.length) return;
+            if (!staged.length) {
+                await saveSimilarCourseLinks(courseId);
+                return;
+            }
 
             for (const resource of staged) {
                 const file = resource._file;
@@ -1739,12 +1738,50 @@
                 // refresh is temporarily unavailable.
             }
             renderCourseResources();
+
+            await saveSimilarCourseLinks(courseId);
+        }
+
+        /** Reconcile saved links with the editor selection. */
+        async function saveSimilarCourseLinks(courseId) {
+            const url = '/api/teacher/courses/' + courseId + '/similar';
+            try {
+                const response = await fetch(url, { credentials: 'include' });
+                if (!response.ok) throw new Error('Could not load similar course links.');
+                const links = await response.json();
+                const savedIds = new Set(links.map(function(link) {
+                    return link.course_id === courseId ? link.similar_course_id : link.course_id;
+                }));
+                const selectedIds = new Set(linkedCourseIds);
+
+                for (const id of selectedIds) {
+                    if (savedIds.has(id)) continue;
+                    const added = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ similar_course_id: id }),
+                        credentials: 'include'
+                    });
+                    if (!added.ok) throw new Error('Could not save a similar course link.');
+                }
+                for (const id of savedIds) {
+                    if (selectedIds.has(id)) continue;
+                    const removed = await fetch(url + '/' + encodeURIComponent(id), {
+                        method: 'DELETE',
+                        credentials: 'include'
+                    });
+                    if (!removed.ok) throw new Error('Could not remove a similar course link.');
+                }
+            } catch (error) {
+                showAlert(__('courses.notif.save_failed'), true);
+                throw error;
+            }
         }
 
         /**
-         * Builds the course payload shared by draft saves and publishing.
+         * Builds the metadata payload for course saves.
          * @param {string} [status] - Optional draft or published status.
-         * @returns {Object} Course fields and staged resource metadata.
+         * @returns {Object} Course metadata with optional status and cover image.
          */
         function buildCoursePayload(status) {
             const payload = {
@@ -1752,9 +1789,7 @@
                 description: document.getElementById('courseDescription').value.trim(),
                 subject: document.getElementById('courseSubject').value || 'General',
                 grade: document.getElementById('courseGrade').value ? parseInt(document.getElementById('courseGrade').value) : 0,
-                language: document.getElementById('courseLanguage').value,
-                similar_course_ids: linkedCourseIds,
-                resources: courseResources.map(function(r) { return { title: r.title, type: r.type, file_name: r.file_name, file_size: r.file_size, topic_id: r.topic_id || '' }; })
+                language: document.getElementById('courseLanguage').value
             };
             if (status) payload.status = status;
             const coverImg = document.getElementById('coverPreview').querySelector('img');
@@ -1764,8 +1799,7 @@
         }
 
         /**
-         * Validate the title and POST/PUT the course with its resources and
-         * optional base64 cover image, then return to the course list.
+         * Save course metadata and staged resources, then return to the list.
          * @param {string} [status] - 'draft' or 'published'; defaults to 'draft'.
          * @returns {Promise<boolean>} Whether saving and uploads succeeded.
          */
@@ -1850,7 +1884,7 @@
             }
         }
 
-        /** Saves resources before toggling publication. @returns {Promise<void>} */
+        /** Saves edits and uploads before setting the published status. @returns {Promise<void>} */
         async function publishCourse() {
             if (!currentCourseId) {
                 if (!await saveCourseAsync('draft')) return;
@@ -1871,8 +1905,11 @@
                     return;
                 }
             }
-            const pubRes = await fetch('/api/teacher/courses/' + currentCourseId + '/publish', {
-                method: 'POST',
+            const publishPayload = buildCoursePayload('published');
+            const pubRes = await fetch('/api/teacher/courses/' + currentCourseId, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(publishPayload),
                 credentials: 'include'
             }).catch(function() { return null; });
             if (pubRes && pubRes.ok) {
