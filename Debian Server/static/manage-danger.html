@@ -929,25 +929,74 @@
             updatePagination('admin', _adminPage, totalPages, data.length);
         }
 
+        const PWD_EYE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+
         /**
-         * Resets a student's password after confirmation.
+         * Prompts for a temporary password and POSTs it to a force-reset endpoint.
+         * showConfirm leaves the modal mounted after it resolves, so the typed value
+         * is read back from the DOM. The password never round-trips through the
+         * server response: only the typed value is sent, and only "success" returns.
+         * @param {string} url - The reset endpoint.
+         * @param {string} notifId - Notification element id for the result.
+         * @param {string} message - Localized confirmation question shown above the field.
+         * @param {string} successMsg - Localized message for a successful reset.
+         * @param {string} failMsg - Localized fallback when the server sends no detail.
+         * @returns {Promise<void>}
+         */
+        async function resetPasswordWithPrompt(url, notifId, message, successMsg, failMsg) {
+            // The field is looked up by id, never by scoping under #confirmModalText:
+            // showConfirm injects this markup into a <p>, so DOM nesting is not a
+            // reliable way to find it. Every visible string goes through __().
+            const bodyHtml =
+                '<span style="display:block;text-align:left;">' +
+                    '<span style="display:block;margin-bottom:0.5rem;line-height:1.5;">' + esc(message) + '</span>' +
+                    '<span style="display:block;margin-bottom:0.75rem;line-height:1.5;">' + esc(__('danger.reset.instruction')) + '</span>' +
+                    '<label for="resetPwdInput" style="display:block;font-size:0.75rem;font-weight:700;opacity:0.7;margin-bottom:0.375rem;">' + esc(__('danger.modal_password')) + '</label>' +
+                    '<span class="password-container" style="display:block;">' +
+                        '<input type="password" id="resetPwdInput" autocomplete="new-password" placeholder="' + esc(__('danger.modal_password_placeholder')) + '" style="width:100%;padding:0.6rem;border:1px solid var(--outline);border-radius:var(--radius-sm);background:var(--surface);color:var(--on-surface);font-size:0.875rem;">' +
+                        '<button type="button" class="pwd-toggle" data-target="resetPwdInput" aria-label="' + esc(__('security.aria.show_password')) + '">' + PWD_EYE_SVG + '</button>' +
+                    '</span>' +
+                    '<span style="display:block;font-size:0.75rem;color:var(--text-muted);margin-top:0.375rem;">' + esc(__('danger.password_hint')) + '</span>' +
+                '</span>';
+            const confirmed = await showConfirm(__('danger.confirm.force_reset_title'), message, false, __('danger.reset.confirm_btn'), bodyHtml);
+            if (!confirmed) return;
+            const input = document.getElementById('resetPwdInput');
+            const newPassword = input ? input.value : '';
+            if (!newPassword) {
+                showNotification(notifId, __('danger.error.required_fields'), true);
+                return;
+            }
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ new_password: newPassword })
+                });
+                if (res.ok) {
+                    showNotification(notifId, successMsg, false);
+                    loadDangerZone();
+                } else {
+                    const err = await res.json().catch(function() { return {}; });
+                    showNotification(notifId, err.detail || failMsg, true);
+                }
+            } catch (e) {
+                showNotification(notifId, __('danger.notif.network_error'), true);
+            }
+        }
+
+        /**
+         * Resets a student's password to a teacher-typed temporary password.
          * @param {string} id - The student's scholar ID.
          * @param {string} name - The student's display name for the confirmation dialog.
          */
         async function resetStudentPassword(id, name) {
-            const confirmed = await showConfirm(__('danger.confirm.force_reset_title'), __('danger.confirm.force_reset_student', {name: name}), false, __('danger.confirm.ok_btn'));
-            if (!confirmed) return;
-            try {
-                let res = await fetch('/teacher/scholars/reset-password/' + id, { method: 'POST' });
-                if (res.ok) {
-                    showNotification('studentDangerNotif', __('danger.notif.student_pwd_reset', {name: name}), false);
-                    loadDangerZone();
-                } else {
-                    showNotification('studentDangerNotif', __('danger.notif.student_pwd_reset_failed'), true);
-                }
-            } catch (e) {
-                showNotification('studentDangerNotif', __('danger.notif.network_error'), true);
-            }
+            await resetPasswordWithPrompt(
+                '/teacher/scholars/reset-password/' + id,
+                'studentDangerNotif',
+                __('danger.confirm.force_reset_student', {name: name}),
+                __('danger.notif.student_pwd_reset', {name: name}),
+                __('danger.notif.student_pwd_reset_failed')
+            );
         }
 
         /**
@@ -972,24 +1021,17 @@
         }
 
         /**
-         * Force-reset a teacher's password after confirmation.
+         * Force-reset a teacher's password to an admin-typed temporary password.
          * @param {string} username - The teacher's username
          */
         async function resetTeacherPassword(username) {
-            const confirmed = await showConfirm(__('danger.confirm.force_reset_title'), __('danger.confirm.force_reset_teacher', {username: username}), false, __('danger.confirm.ok_btn'));
-            if (!confirmed) return;
-            try {
-                let res = await fetch('/teacher/reset-password/' + username, { method: 'POST' });
-                if (res.ok) {
-                    showNotification('teacherDangerNotif', __('danger.notif.teacher_pwd_reset', {username: username}), false);
-                    loadDangerZone();
-                } else {
-                    let err = await res.json();
-                    showNotification('teacherDangerNotif', err.detail || __('danger.notif.teacher_pwd_reset_failed'), true);
-                }
-            } catch (e) {
-                showNotification('teacherDangerNotif', __('danger.notif.network_error'), true);
-            }
+            await resetPasswordWithPrompt(
+                '/teacher/reset-password/' + username,
+                'teacherDangerNotif',
+                __('danger.confirm.force_reset_teacher', {username: username}),
+                __('danger.notif.teacher_pwd_reset', {username: username}),
+                __('danger.notif.teacher_pwd_reset_failed')
+            );
         }
 
         /**
@@ -1012,24 +1054,17 @@
         }
 
         /**
-         * Force-reset an admin's password after confirmation.
+         * Force-reset an admin's password to an admin-typed temporary password.
          * @param {string} username - The admin's username
          */
         async function resetAdminPassword(username) {
-            const confirmed = await showConfirm(__('danger.confirm.force_reset_title'), __('danger.confirm.force_reset_admin', {username: username}), false, __('danger.confirm.ok_btn'));
-            if (!confirmed) return;
-            try {
-                let res = await fetch('/teacher/reset-password/' + username, { method: 'POST' });
-                if (res.ok) {
-                    showNotification('adminDangerNotif', __('danger.notif.admin_pwd_reset', {username: username}), false);
-                    loadDangerZone();
-                } else {
-                    let err = await res.json();
-                    showNotification('adminDangerNotif', err.detail || __('danger.notif.admin_pwd_reset_failed'), true);
-                }
-            } catch (e) {
-                showNotification('adminDangerNotif', __('danger.notif.network_error'), true);
-            }
+            await resetPasswordWithPrompt(
+                '/teacher/reset-password/' + username,
+                'adminDangerNotif',
+                __('danger.confirm.force_reset_admin', {username: username}),
+                __('danger.notif.admin_pwd_reset', {username: username}),
+                __('danger.notif.admin_pwd_reset_failed')
+            );
         }
 
         /**

@@ -15,7 +15,7 @@ class ScholarReg(BaseModel):
 class AdminStudentCreate(BaseModel):
     """Admin-initiated student account creation payload."""
     username: str = Field(..., min_length=1, max_length=100, description="Unique username for the student.", json_schema_extra={"example": "student_new"})
-    password: Optional[str] = Field(default=None, min_length=8, max_length=128, description="Account password. Generated if omitted.", json_schema_extra={"example": "changeme123"})
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128, description="Account password. A random password nobody can read is set when omitted, and it is never returned.", json_schema_extra={"example": "changeme123"})
     name: Optional[str] = Field(default=None, max_length=100, description="Display name for the student.", json_schema_extra={"example": "Bob"})
     grade: Optional[str] = Field(default=None, max_length=50, description="Grade or class assignment.", json_schema_extra={"example": "Grade 10"})
 class StudentLoginRequest(BaseModel):
@@ -27,6 +27,9 @@ class StudentChangePasswordRequest(BaseModel):
     scholar_id: Optional[str] = Field(default="", max_length=100, description="Scholar identifier. Leave empty for self-service.", json_schema_extra={"example": "42"})
     old_password: Optional[str] = Field(default=None, max_length=128, description="Current password for verification. Not required when resetting after a forced reset.", json_schema_extra={"example": "oldpass"})
     new_password: str = Field(..., min_length=8, max_length=128, description="Desired new password.", json_schema_extra={"example": "newpass123"})
+class PasswordResetRequest(BaseModel):
+    """Optional body for a force-reset endpoint: the password an admin types."""
+    new_password: Optional[str] = Field(default=None, max_length=128, description="Password the admin types for the account. Leave empty to set a random password that nobody can read.", json_schema_extra={"example": "Chalk2026x"})
 class SubjectCreate(BaseModel):
     """Subject creation request payload."""
     name: str = Field(..., min_length=1, max_length=100, description="Subject name.", json_schema_extra={"example": "Mathematics"})
@@ -59,9 +62,8 @@ class SubjectTimeSync(BaseModel):
 # ── Response Models ──────────────────────────────────────────────────────────
 
 class StatusResponse(BaseModel):
-    """Generic status response, optionally carrying a generated temporary password."""
+    """Generic status response."""
     status: str = Field(..., description="Status indicator, typically 'ok' or 'pong'.", json_schema_extra={"example": "ok"})
-    temporary_password: Optional[str] = Field(default=None, description="Generated temporary password (only present when a password was auto-generated).", json_schema_extra={"example": "aB3xK9mP2qR5"})
 class TokenResponse(BaseModel):
     """Session token response with associated credentials."""
     token: str = Field(..., description="Session token.", json_schema_extra={"example": "abc123"})

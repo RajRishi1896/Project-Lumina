@@ -7,7 +7,7 @@ and session invalidation on student password reset.
 import uuid
 
 from app.async_db import db_exec
-from app.dependencies import hash_password
+from app.dependencies import hash_password, verify_password
 
 
 def _auth(token):
@@ -104,15 +104,22 @@ async def test_subject_delete_requires_admin(client, admin_client):
     assert resp.status_code == 200
 
 
-async def test_reset_password_invalidates_old_sessions(client, admin_client):
-    """Resetting a student password kills all existing sessions."""
+async def test_reset_password_uses_typed_value_and_kills_old_sessions(client):
+    """A typed reset password is the one that gets stored, and is never returned."""
     sid, student_token = await _make_student("stud_reset")
     _, teacher_token = await _make_teacher("reset_teacher")
 
-    resp = await client.post(f"/teacher/scholars/reset-password/{sid}", headers=_auth(teacher_token))
+    resp = await client.post(f"/teacher/scholars/reset-password/{sid}",
+                             headers=_auth(teacher_token),
+                             json={"new_password": "FreshPass456"})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["temporary_password"]
-    assert resp.json()["status"] == "success"
+    # Nothing about the new password comes back over the wire.
+    assert resp.json() == {"status": "success"}
+
+    rows = await _fetch_rows("SELECT hashed_password, reset_required FROM scholars WHERE id = ?", (sid,))
+    assert len(rows) == 1
+    assert verify_password("FreshPass456", rows[0][0])
+    assert rows[0][1] == 1
 
     rows = await _fetch_rows("SELECT token FROM sessions WHERE username = ?", (sid,))
     assert rows == []

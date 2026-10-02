@@ -4,7 +4,7 @@ import logging
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.async_db import db_exec, db_fetch_one
-from app.models import StatusResponse
+from app.models import StatusResponse, PasswordResetRequest
 from app.dependencies import hash_password, verify_password, validate_password_strength, verify_teacher, verify_admin, invalidate_tokens_for_user
 from app.audit import audit, Action
 
@@ -76,24 +76,34 @@ async def force_change_password(data: dict, teacher_user: str = Depends(verify_t
 
 @router.post("/teacher/reset-password/{username}", response_model=StatusResponse,
              summary="Admin reset teacher password",
-             description="Resets a teacher's password to the default and marks reset_required. Admin-only.",
+             description="Sets a teacher or admin password to the value the admin types and marks reset_required. The password is never returned. Without a new_password the account gets a random password nobody knows. Admin-only.",
              tags=["Admin"],
-             responses={400: {"description": "Cannot reset default admin or reset failed"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
-async def force_reset_teacher_password(username: str, admin_user: str = Depends(verify_admin)):
-    """Admin-only: reset a teacher's password to the default.
+             responses={400: {"description": "Cannot reset default admin, weak password, or reset failed"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+async def force_reset_teacher_password(username: str, data: PasswordResetRequest | None = None, admin_user: str = Depends(verify_admin)):
+    """Admin-only: reset a teacher or admin password to an admin-supplied value.
 
     Args:
-        username: The teacher's username.
+        username: The user's username.
+        data: Optional body carrying the new_password the admin types.
 
     Returns:
-        Status dict indicating success.
+        Status dict indicating success. Never carries a password.
     Raises:
-        HTTPException 400: If username is 'admin' or the reset fails.
+        HTTPException 400: If username is 'admin', new_password is weak, or the reset fails.
+        HTTPException 404: If the user does not exist.
     """
     if username == "admin":
         raise HTTPException(status_code=400, detail="Cannot reset the default admin password. Use the Settings page to re-enable the default admin account.")  # i18n: user-facing error message
-    generated_pwd = secrets.token_urlsafe(12)
-    hashed = await asyncio.to_thread(hash_password, generated_pwd)
+    new_password = data.new_password if data else None
+    if new_password:
+        valid, msg = validate_password_strength(new_password)
+        if not valid:
+            raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
+    else:
+        # No password typed: lock the account with a random secret the server
+        # never returns. The admin must reset again with a real password.
+        new_password = secrets.token_urlsafe(12)
+    hashed = await asyncio.to_thread(hash_password, new_password)
     try:
         row = await db_fetch_one("SELECT username FROM users WHERE username = ?", (username,))
         if not row:
@@ -102,7 +112,7 @@ async def force_reset_teacher_password(username: str, admin_user: str = Depends(
         await invalidate_tokens_for_user(username)
         await audit(action=Action.RESET_PASSWORD, username=admin_user, resource_type="account",
                     resource_id=username, target_user=username)
-        return {"status": "success", "temporary_password": generated_pwd}
+        return {"status": "success"}
     except Exception as e:
         logging.error(f"force_reset_teacher_password: {e}")
         raise HTTPException(status_code=400, detail="Failed to reset password")  # i18n: user-facing error message

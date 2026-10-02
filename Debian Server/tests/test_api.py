@@ -151,7 +151,8 @@ async def test_audit_force_reset_password_emits_event(admin_client):
     )
     assert created.status_code == 200, created.text
     _clear_audit_log()
-    resp = await admin_client.post("/teacher/reset-password/audit_test_teacher")
+    resp = await admin_client.post("/teacher/reset-password/audit_test_teacher",
+                                   json={"new_password": "FreshPass456"})
     assert resp.status_code == 200
     events = _read_audit_log()
     reset_events = [e for e in events if e.get("action") == "reset_password"

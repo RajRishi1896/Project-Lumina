@@ -1,23 +1,14 @@
 """Scholar management routes: list, reset password, delete."""
 import asyncio
 import logging
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request
 from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
-from app.dependencies import hash_password, verify_teacher, verify_admin, invalidate_tokens_for_user
-from app.models import StatusResponse, ScholarListItem
+from app.dependencies import hash_password, validate_password_strength, verify_teacher, verify_admin, invalidate_tokens_for_user
+from app.models import StatusResponse, ScholarListItem, PasswordResetRequest
 from app.audit import audit, Action
 
 router = APIRouter()
-
-# Fixed default a force-reset scholar logs in with. The account is marked
-# reset_required, so the student must choose their own password immediately
-# on next login: the window where a known password works is one login.
-# Matches the documented "resets to the default" contract and the hub's
-# default admin/hotspot credential. SECURITY NOTE: anyone who knows a reset
-# just happened can log in as that student until they complete the forced
-# change; acceptable on a single-classroom offline hub, never expose this
-# endpoint beyond the teacher role (verify_teacher enforced below).
-DEFAULT_RESET_PASSWORD = "lumina2026"
 
 
 @router.get("/teacher/scholars", response_model=list[ScholarListItem],
@@ -37,22 +28,35 @@ async def get_scholars(teacher_user: str = Depends(verify_teacher)):
 
 @router.post("/teacher/scholars/reset-password/{scholar_id}", response_model=StatusResponse,
              summary="Reset student password",
-             description="Resets a scholar's password to the default and marks reset_required.",
+             description="Sets a student's password to the value the teacher types and marks reset_required. The password is never returned. Without a new_password the account gets a random password nobody knows, so it stays locked until a teacher sets one.",
              tags=["Teacher"],
-             responses={400: {"description": "Failed to reset password"}, 401: {"description": "Unauthorized"}})
-async def teacher_reset_student_password(scholar_id: str, request: Request = None, teacher_user: str = Depends(verify_teacher)):
-    """Reset a scholar's password to the default value.
+             responses={400: {"description": "Weak password or failed to reset"}, 401: {"description": "Unauthorized"}, 404: {"description": "Scholar not found"}})
+async def teacher_reset_student_password(scholar_id: str, data: PasswordResetRequest | None = None, request: Request = None, teacher_user: str = Depends(verify_teacher)):
+    """Reset a scholar's password to a teacher-supplied value.
 
     Args:
         scholar_id: The scholar's unique identifier.
+        data: Optional body carrying the new_password the teacher types.
 
     Returns:
-        Status dict indicating success.
+        Status dict indicating success. Never carries a password.
+    Raises:
+        HTTPException 400: If new_password is weak or the update fails.
+        HTTPException 404: If the scholar does not exist.
     """
     row = await db_fetch_one("SELECT id, username FROM scholars WHERE id = ?", (scholar_id,))
     if not row:
         raise HTTPException(status_code=404, detail="Scholar not found.")  # i18n: user-facing error message
-    hashed = await asyncio.to_thread(hash_password, DEFAULT_RESET_PASSWORD)
+    new_password = data.new_password if data else None
+    if new_password:
+        valid, msg = validate_password_strength(new_password)
+        if not valid:
+            raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
+    else:
+        # No password typed: lock the account with a random secret the server
+        # never returns. The teacher must reset again with a real password.
+        new_password = secrets.token_urlsafe(12)
+    hashed = await asyncio.to_thread(hash_password, new_password)
     try:
         await db_exec(
             "UPDATE scholars SET hashed_password = ?, reset_required = 1 WHERE id = ?",
@@ -62,7 +66,7 @@ async def teacher_reset_student_password(scholar_id: str, request: Request = Non
         await invalidate_tokens_for_user(row["id"])
         await audit(action=Action.RESET_PASSWORD, username=teacher_user, resource_type="account",
                     resource_id=scholar_id, target_user=scholar_id)
-        return {"status": "success", "temporary_password": DEFAULT_RESET_PASSWORD}
+        return {"status": "success"}
     except Exception as e:
         logging.error(f"teacher_reset_student_password: {e}")
         raise HTTPException(status_code=400, detail="Failed to reset password")  # i18n: user-facing error message

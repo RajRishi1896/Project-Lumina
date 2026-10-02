@@ -40,21 +40,32 @@ async def disable_default_admin(admin_user: str = Depends(verify_admin)):
 
 @router.post("/teacher/enable-default-admin", response_model=StatusResponse,
              summary="Enable default admin",
-             description="Re-enables the default admin account by resetting its password to the default.",
+             description="Re-enables the default admin account by setting its password to the value the admin types. The password is never returned. Without a new_password the account gets a random password nobody knows.",
              tags=["Admin"],
-             responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
-async def enable_default_admin(admin_user: str = Depends(verify_admin)):
+             responses={400: {"description": "Weak password"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+async def enable_default_admin(data: PasswordResetRequest | None = None, admin_user: str = Depends(verify_admin)):
     """Re-enable the default admin account.
 
+    Args:
+        data: Optional body carrying the new_password the admin types.
+
     Returns:
-        Status dict indicating success.
+        Status dict indicating success. Never carries a password.
     """
-    generated_pwd = secrets.token_urlsafe(12)
-    hashed = await asyncio.to_thread(hash_password, generated_pwd)
+    new_password = data.new_password if data else None
+    if new_password:
+        valid, msg = validate_password_strength(new_password)
+        if not valid:
+            raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
+    else:
+        # No password typed: the admin has to run reset_admin.sh or reset again
+        # with a real password. The random secret is never returned.
+        new_password = secrets.token_urlsafe(12)
+    hashed = await asyncio.to_thread(hash_password, new_password)
     await db_exec("UPDATE users SET hashed_password = ? WHERE username = 'admin'", (hashed,))
     await audit(action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="account",
                 resource_id="admin", resource_name="default admin", context={"enabled": True})
-    return {"status": "success", "temporary_password": generated_pwd}
+    return {"status": "success"}
 
 
 @router.get("/teacher/default-admin-status", response_model=dict,
@@ -193,7 +204,7 @@ async def create_student(data: AdminStudentCreate, admin_user: str = Depends(ver
     await audit(action=Action.CREATE_ACCOUNT, username=admin_user, resource_type="account",
                 resource_id=data.username, resource_name=display_name,
                 target_user=data.username, context={"role": "student"})
-    resp = {"status": "success", "username": data.username, "name": display_name, "scholar_id": scholar_id}
-    if not data.password:
-        resp["temporary_password"] = pwd
-    return resp
+    # ponytail: the auto-generated password is deliberately not returned. An admin
+    # who wants a known password supplies one; otherwise the account is created
+    # with a random secret nobody can read and must be reset with a typed value.
+    return {"status": "success", "username": data.username, "name": display_name, "scholar_id": scholar_id}
