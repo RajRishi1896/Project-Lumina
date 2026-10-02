@@ -9,9 +9,9 @@ import 'package:edumesh_android/core/widgets/responsive_init.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dio/dio.dart' show DioException;
 
-// Ensure these imports match your project structure exactly
 import 'package:edumesh_android/core/theme/lumina_lite_theme.dart';
 import 'package:edumesh_android/core/theme/theme_provider.dart';
+import 'package:edumesh_android/core/storage/db_helper.dart';
 import 'package:edumesh_android/shared/services/app_icon_service.dart' show setAppIcon;
 import 'package:edumesh_android/features/auth/presentation/welcome_page.dart';
 import 'package:edumesh_android/features/auth/presentation/profile_picker_page.dart';
@@ -36,10 +36,8 @@ final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 /// The application entry point.
 ///
-/// Initialises [NotificationService], reads the persisted theme preference,
-/// resolves the user's authentication status, starts [ConnectivityService]
-/// and [ActivityTracker], and finally runs the [LuminaApp] widget inside a
-/// [ProviderScope].
+/// Restores the saved local profile before starting [ConnectivityService] and
+/// [ActivityTracker], then runs [LuminaApp] inside a [ProviderScope].
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LuminaSystemUi.initBaseline();
@@ -57,10 +55,7 @@ void main() async {
       final prefs = await SharedPreferences.getInstance();
       await setAppIcon(prefs.getBool('dark_app_icon') ?? false);
     } catch (_) {}
-    // Clean orphaned .part files older than 24h
-    try {
-      await DownloadService.cleanStaleParts(const Duration(hours: 24));
-    } catch (_) {}
+    await DownloadService.cleanStaleParts(const Duration(hours: 24));
   });
 
   final authService = AuthService();
@@ -68,9 +63,9 @@ void main() async {
   try {
     userId = await authService.getUniqueUserId();
   } catch (_) {
-    // ponytail: secure-storage read throws on keystore corruption (e.g. lock
-    // screen removed): treat as logged out instead of crashing before runApp.
+    // Corrupt keystore state must not prevent the login screen.
   }
+  await DBHelper().switchProfile(userId);
   _trace('T2 userId=$userId ${DateTime.now().microsecondsSinceEpoch}');
   bool isLoggedIn = userId != null;
 
@@ -107,7 +102,6 @@ void main() async {
 
   unawaited(_initBackgroundService().onError((_, __) {}));
   _trace('T4 bgservice ${DateTime.now().microsecondsSinceEpoch}');
-  unawaited(DownloadService.cleanStaleParts(const Duration(days: 7)));
 
   runApp(
     ProviderScope(
