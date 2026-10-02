@@ -53,6 +53,7 @@ if command -v ufw &>/dev/null; then
     ufw default allow outgoing 2>/dev/null || true
     ufw allow 22/tcp 2>/dev/null || true
     ufw allow 8000/tcp 2>/dev/null || true
+    ufw allow 8080/tcp 2>/dev/null || true
     ufw allow 67/udp 2>/dev/null || true
     ufw allow 53/udp 2>/dev/null || true
     ufw allow 53/tcp 2>/dev/null || true
@@ -102,6 +103,20 @@ systemctl restart dnsmasq 2>/dev/null || true
 echo "[INFO] Installing systemd services and cron jobs..."
 python3 "$HUB_DIR/provisioning_config.py" --install-root "$HUB_DIR"
 
+# 7a. Generate the HTTPS material before the service starts (idempotent).
+# Without it main.py serves plaintext, which the student app will not accept.
+echo "[INFO] Generating TLS material..."
+if "$HUB_DIR/venv/bin/python" "$HUB_DIR/scripts/make_hub_cert.py"; then
+    # Trust the hub's own CA so this machine's browser reaches the dashboard
+    # without a warning. Non-fatal: teachers on other devices import the
+    # certificate themselves.
+    cp data/tls/hub-ca.crt /usr/local/share/ca-certificates/lumina-hub-ca.crt \
+        && update-ca-certificates \
+        || echo "[WARNING] Could not install the hub CA into the OS trust store; browsers here will warn."
+else
+    echo "[WARNING] TLS material not generated; the hub will serve plaintext HTTP."
+fi
+
 systemctl daemon-reload
 systemctl stop lumina-hub 2>/dev/null || true
 systemctl enable lumina-hub 2>/dev/null || true
@@ -138,7 +153,7 @@ banner = f'''
    LUMINA HUB
 ============================================================
 
-   Server:    http://{ip}:8000
+   Server:    https://{ip}:8000
    Hotspot:   Lumina Hub
    Password:  lumina2026
 
@@ -147,7 +162,7 @@ banner = f'''
 {qr_block}
 
    Then open in browser:
-   http://{ip}:8000
+   https://{ip}:8000
 
 ============================================================
 '''
@@ -214,7 +229,7 @@ echo "[INFO] RTC wake alarm armed. Auto-boots on power restore."
 
 echo "-----------------------------------"
 echo "[SUCCESS] HARDENED SETUP COMPLETE!"
-echo "[INFO] Hub Address: http://$LAN_IP:8000"
+echo "[INFO] Hub Address: https://$LAN_IP:8000"
 echo "[INFO] Logs: data/hub.log"
 echo "[INFO] Firewall: Active (SSH & API ports open only)"
 echo "[INFO] Run 'sudo systemctl start lumina-hotspot' to activate WiFi hotspot"

@@ -1,4 +1,9 @@
-"""Manage the hotspot's IPv4 HTTP redirect without changing LAN firewall rules."""
+"""Manage the hotspot's IPv4 HTTP redirect without changing LAN firewall rules.
+
+Port 80 traffic is redirected to the plaintext probe port, never to the hub
+port: the operating systems probe the captive portal with plain HTTP, and the
+hub port speaks HTTPS once ``data/tls/`` holds a certificate (see ADR-008).
+"""
 
 import argparse
 import re
@@ -11,6 +16,13 @@ import sys
 GATEWAY = "10.42.0.1/32"
 COMMENT = "lumina-hotspot-http-v1"
 MAX_MANAGED_RULES = 16
+
+# The plaintext captive-portal probe listener opened by main.py.
+REDIRECT_PORT = 8080
+# Releases before the split listener redirected to the plaintext hub port.
+# Still recognised so an upgrade can replace those rules instead of refusing
+# to touch a rule it wrote itself.
+LEGACY_REDIRECT_PORTS = ("8000",)
 
 
 def _interface(value: str) -> str:
@@ -37,13 +49,17 @@ def _managed_rules(iptables: str) -> list[tuple[str, list[str]]]:
             raise ValueError("Unexpected managed HTTP rule; inspect it before changing it")
         pairs = list(zip(rule[2::2], rule[3::2]))
         interfaces = [value for key, value in pairs if key == "-i"]
+        ports = [value for key, value in pairs if key == "--to-ports"]
         expected = {
             ("-d", GATEWAY), ("-p", "tcp"), ("-m", "tcp"),
             ("--dport", "80"), ("-m", "comment"), ("--comment", COMMENT),
-            ("-j", "REDIRECT"), ("--to-ports", "8000"),
+            ("-j", "REDIRECT"),
         }
-        if (len(interfaces) != 1 or len(pairs) != len(expected) + 1
-                or set(pairs) != expected | {("-i", interfaces[0])}):
+        if (len(interfaces) != 1 or len(ports) != 1
+                or ports[0] not in (str(REDIRECT_PORT), *LEGACY_REDIRECT_PORTS)
+                or len(pairs) != len(expected) + 2
+                or set(pairs) != expected | {("-i", interfaces[0]),
+                                             ("--to-ports", ports[0])}):
             raise ValueError("Unexpected managed HTTP rule; inspect it before changing it")
         managed.append((_interface(interfaces[0]), rule[2:]))
     if len(managed) > MAX_MANAGED_RULES:
@@ -55,19 +71,18 @@ def apply(iptables: str, interface: str) -> None:
     """Install one constrained rule, retaining existing rules if insertion fails."""
     interface = _interface(interface)
     existing = _managed_rules(iptables)
-    matching = [rule for owner, rule in existing if owner == interface]
-    if not matching:
+    target = str(REDIRECT_PORT)
+    mine = [rule for owner, rule in existing if owner == interface]
+    if not any(target in rule for rule in mine):
         _run(iptables, [
             "-A", "PREROUTING", "-i", interface, "-d", GATEWAY, "-p", "tcp",
             "-m", "tcp", "--dport", "80", "-m", "comment", "--comment", COMMENT,
-            "-j", "REDIRECT", "--to-ports", "8000",
+            "-j", "REDIRECT", "--to-ports", target,
         ])
-    retained = False
-    for owner, rule in existing:
-        if owner == interface and not retained:
-            retained = True
-            continue
-        _run(iptables, ["-D", "PREROUTING", *rule])
+    # Drop the leftovers, including a rule left on the old port by an upgrade.
+    for rule in mine:
+        if target not in rule:
+            _run(iptables, ["-D", "PREROUTING", *rule])
 
 
 def remove(iptables: str) -> None:

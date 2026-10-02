@@ -1,20 +1,23 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:multicast_dns/multicast_dns.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/auth/data/auth_service.dart';
 
 /// A singleton HTTP client wrapper around [Dio] that handles server discovery,
-/// token-based authentication, and automatic retry on 401 responses.
+/// trust-on-first-use of the hub certificate, token-based authentication, and
+/// automatic retry on 401 responses.
 class ApiClient {
-  static const String _defaultDomain = 'http://127.0.0.1:8000';
+  static const String _defaultDomain = 'https://127.0.0.1:8000';
 
   /// Standard Android hotspot gateway IP — last-resort fallback when mDNS
   /// and loopback discovery both fail (typical when phone connects to hub WiFi).
-  static const String _gatewayFallback = 'http://10.42.0.1:8000';
+  static const String _gatewayFallback = 'https://10.42.0.1:8000';
   // ponytail: compiled once; fileBaseUrl is called per URL construction.
   static final RegExp _apiSuffixRe = RegExp(r'/api/?$');
   static String _baseUrl = _defaultDomain;
@@ -24,6 +27,18 @@ class ApiClient {
   static Completer<void>? _resolveCompleter;
   static DateTime _lastResolveAttempt = DateTime.fromMillisecondsSinceEpoch(0);
   static const _resolveRetryWindow = Duration(seconds: 30);
+
+  /// Plaintext captive-portal probe listener on the hub. Only two things ever
+  /// use it: the OS portal checks and the one-time CA fetch below.
+  static const int _probePort = 8080;
+  static const String _caPath = '/tls/hub-ca.crt';
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  static SecurityContext? _securityContext;
+  static String? _pinnedHost;
+
+  /// Why the hub certificate is unusable, or null when it is pinned. Requests
+  /// are rejected while this is set: the app never falls back to plaintext.
+  static String? certificateError;
 
   /// Callback invoked when a token refresh fails and the user must be logged out.
   static void Function()? onForceLogout;
@@ -57,6 +72,17 @@ class ApiClient {
     if (kDebugMode) dio.interceptors.add(LogInterceptor());
     dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
+        // Fail closed: without a pinned CA there is no way to authenticate the
+        // hub, so the request is refused instead of sent in the clear.
+        final pinError = certificateError;
+        if (pinError != null) {
+          handler.reject(DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+            error: 'Hub certificate unavailable: $pinError',
+          ));
+          return;
+        }
         final currentGeneration = AuthService.sessionGeneration;
         final requestGeneration = options.extra['lumina_gen'] as int?;
         if (requestGeneration != null &&
@@ -72,6 +98,18 @@ class ApiClient {
         handler.next(options);
       },
       onError: (error, handler) async {
+        // A handshake failure means the hub presents a certificate our pinned
+        // CA did not sign: the hub was re-provisioned. Refuse rather than
+        // trusting the new certificate silently.
+        if (error.error is HandshakeException) {
+          handler.reject(DioException(
+            requestOptions: error.requestOptions,
+            type: DioExceptionType.connectionError,
+            error: 'The hub certificate changed. Reinstall the app to trust '
+                'the new one.',
+          ));
+          return;
+        }
         final requestGeneration =
             error.requestOptions.extra['lumina_gen'] as int?;
         final refreshGeneration =
@@ -189,19 +227,112 @@ class ApiClient {
     return dio;
   }
 
-  static bool _keepAliveConfigured = false;
+  static bool _httpClientConfigured = false;
 
-  static void _configureKeepAlive() {
-    if (_keepAliveConfigured) return;
+  static void _configureHttpClient() {
+    if (_httpClientConfigured) return;
     final adapter = _dio.httpClientAdapter;
     if (adapter is! IOHttpClientAdapter) return;
     adapter.createHttpClient = () {
-      final client = HttpClient();
+      // context: null means the platform trust store; once the hub CA is
+      // pinned, the chain and hostname are validated against it alone.
+      final client = HttpClient(context: _securityContext);
       client.idleTimeout = const Duration(seconds: 30);
       client.connectionTimeout = const Duration(seconds: 10);
       return client;
     };
-    _keepAliveConfigured = true;
+    _httpClientConfigured = true;
+  }
+
+  static String _caStorageKey(String host) => 'lumina_hub_ca_pem_$host';
+
+  /// Fetches the hub's CA certificate over the plaintext probe port and
+  /// returns its PEM, or null when [host] is not a hub.
+  ///
+  /// Plaintext is unavoidable for this single call: the CA is what makes every
+  /// later request verifiable. It is therefore the one place an attacker on
+  /// the hotspot could answer with their own certificate and have it pinned.
+  /// ponytail: ceiling — the trust window is exactly this fetch. Ship the CA
+  /// inside the APK to close it, or hand the phone the .crt out of band.
+  static Future<String?> _fetchHubCertificate(String host,
+      {Duration timeout = const Duration(seconds: 5)}) async {
+    final client = HttpClient();
+    try {
+      final request = await client
+          .getUrl(Uri.parse('http://$host:$_probePort$_caPath'))
+          .timeout(timeout);
+      final response = await request.close().timeout(timeout);
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode != 200 ||
+          !body.contains('-----BEGIN CERTIFICATE-----')) {
+        return null;
+      }
+      return body;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  static SecurityContext _trustContext(String pem) {
+    final context = SecurityContext();
+    // Full chain and hostname validation: the pinned CA is an anchor, never a
+    // way to skip verification. setTrustedCertificates takes a file path, so
+    // the PEM content goes in through the bytes variant.
+    context.setTrustedCertificatesBytes(utf8.encode(pem));
+    return context;
+  }
+
+  /// Installs [pem] as the trust anchor for [host] and records the pin.
+  ///
+  /// Shared by trust-on-first-use and [pinHubCertificateForTesting] so both
+  /// build the same [SecurityContext] and, when [store] is set, persist into
+  /// the same [FlutterSecureStorage] slot.
+  static Future<void> _trustAndStore(String host, String pem,
+      {bool store = true}) async {
+    _securityContext = _trustContext(pem);
+    _pinnedHost = host;
+    certificateError = null;
+    if (store) {
+      await _secureStorage.write(key: _caStorageKey(host), value: pem);
+    }
+  }
+
+  /// Pins the hub's CA the first time a hub is contacted and builds the
+  /// [SecurityContext] every later request is validated against.
+  ///
+  /// Throws [StateError] when the certificate cannot be fetched; callers keep
+  /// [certificateError] set so requests fail closed instead of retrying.
+  static Future<void> _pinHubCertificate() async {
+    final host = Uri.parse(_baseUrl).host;
+    final key = _caStorageKey(host);
+    if (_securityContext != null && _pinnedHost == host) return;
+    final stored = await _secureStorage.read(key: key);
+    final pem = stored ?? await _fetchHubCertificate(host);
+    if (pem == null) {
+      certificateError =
+          'Could not fetch the hub certificate from port $_probePort. Check '
+          'that you are connected to the hub WiFi, then reopen the app.';
+      throw StateError(certificateError!);
+    }
+    await _trustAndStore(host, pem, store: stored == null);
+  }
+
+  /// Installs a hub CA that the test harness supplied out of band.
+  ///
+  /// Integration tests only, and the same trust path production uses: the PEM
+  /// lands in the trust-on-first-use [FlutterSecureStorage] slot and builds the
+  /// same [SecurityContext], so later requests are validated against it for
+  /// real. Nothing here relaxes verification, and an app that never calls this
+  /// still fails closed without a pin.
+  @visibleForTesting
+  static Future<void> pinHubCertificateForTesting(
+      String host, String pem) async {
+    if (!pem.contains('-----BEGIN CERTIFICATE-----')) {
+      throw StateError('Refusing to install a hub certificate without PEM data.');
+    }
+    await _trustAndStore(host, pem);
   }
 
   /// Sets the [token] on all outgoing requests as a Bearer authorization header.
@@ -215,7 +346,7 @@ class ApiClient {
   }
 
   static Future<void> _ensureInitialized() async {
-    _configureKeepAlive();
+    _configureHttpClient();
     if (_initialized) return;
     if (_initCompleter != null) {
       await _initCompleter!.future;
@@ -234,35 +365,20 @@ class ApiClient {
   static const String _mdnsInstanceName = 'EduMeshHub';
   static const int _hubPort = 8000;
 
-  /// Probes loopback addresses 127.0.0.1..127.0.0.255 for a listening hub
-  /// and returns the first base URL that answers /ping, or null.
+  /// Probes loopback addresses 127.0.0.1..127.0.0.255 for a hub and returns
+  /// the first https base URL whose plaintext probe port serves the CA.
   ///
   /// Closed loopback ports fail fast (connection refused); a per-attempt
   /// timeout of 400ms covers silently-dropping firewalls, and a 10s overall
   /// budget bounds the whole sweep on slow devices.
   static Future<String?> _loopbackDiscover() async {
-    final client = HttpClient();
-    client.connectionTimeout = const Duration(milliseconds: 400);
     final deadline = DateTime.now().add(const Duration(seconds: 10));
-    try {
-      for (var x = 1; x <= 255; x++) {
-        if (DateTime.now().isAfter(deadline)) return null;
-        final base = 'http://127.0.0.$x:$_hubPort';
-        try {
-          final req = await client
-              .getUrl(Uri.parse('$base/ping'))
-              .timeout(const Duration(milliseconds: 400));
-          final res =
-              await req.close().timeout(const Duration(milliseconds: 400));
-          final ok = res.statusCode == 200;
-          await res.drain<void>();
-          if (ok) return base;
-        } catch (_) {
-          // Refused or timed out -> next candidate.
-        }
-      }
-    } finally {
-      client.close();
+    for (var x = 1; x <= 255; x++) {
+      if (DateTime.now().isAfter(deadline)) return null;
+      final host = '127.0.0.$x';
+      final pem = await _fetchHubCertificate(host,
+          timeout: const Duration(milliseconds: 400));
+      if (pem != null) return 'https://$host:$_hubPort';
     }
     return null;
   }
@@ -270,7 +386,7 @@ class ApiClient {
   /// Looks up the hub via mDNS and returns its base URL.
   ///
   /// The hub advertises `EduMeshHub._http._tcp.local.` on port 8000. Returns
-  /// `http://{ip}:8000`, or null if no hub is advertised, the lookup times
+  /// `https://{ip}:8000`, or null if no hub is advertised, the lookup times
   /// out (4s), or multicast is unavailable.
   static Future<String?> _mdnsDiscover() async {
     final client = MDnsClient();
@@ -302,7 +418,7 @@ class ApiClient {
         (r) => !r.address.isLinkLocal,
         orElse: () => ips.first,
       );
-      return 'http://${best.address.address}:$_hubPort';
+      return 'https://${best.address.address}:$_hubPort';
     } catch (_) {
       return null;
     } finally {
@@ -315,7 +431,7 @@ class ApiClient {
       final prefs = await SharedPreferences.getInstance();
       final fallbackIp = prefs.getString('server_fallback_ip');
       if (fallbackIp != null && fallbackIp.isNotEmpty) {
-        _baseUrl = 'http://$fallbackIp:8000';
+        _baseUrl = 'https://$fallbackIp:8000';
         debugPrint('ApiClient: Using fallback IP $fallbackIp');
       } else {
         final mdnsUrl = await _mdnsDiscover();
@@ -344,9 +460,11 @@ class ApiClient {
         }
       }
       _dio.options.baseUrl = _baseUrl;
+      await _pinHubCertificate();
       _initialized = true;
     } catch (e) {
       debugPrint('ApiClient initialization error: $e');
+      certificateError ??= e.toString();
       _dio.options.baseUrl = _baseUrl;
       _initialized = true;
     }
@@ -443,7 +561,7 @@ class ApiClient {
     return _dio;
   }
 
-  /// The resolved server base URL (e.g. `http://127.0.0.1:8000`).
+  /// The resolved server base URL (e.g. `https://127.0.0.1:8000`).
   static String get baseUrl => _baseUrl;
 
   /// The server base URL with any trailing `/api` stripped, for file URLs.
@@ -480,6 +598,12 @@ class ApiClient {
         if (host != null && host.isNotEmpty) {
           await prefs.setString('server_fallback_ip', host);
         }
+        // Re-pin for the new hub: a stored CA from another hub must not be
+        // reused here, and the failure must surface as a pin error, not a
+        // swallowed one.
+        _securityContext = null;
+        _pinnedHost = null;
+        await _pinHubCertificate();
         debugPrint('ApiClient: re-resolved hub at $replacement');
       }
     } catch (e) {
@@ -490,7 +614,11 @@ class ApiClient {
     }
   }
 
-  /// Sets a local HTTP fixture endpoint for native integration workflows.
+  /// Points the client at a specific fixture hub for native integration
+  /// workflows.
+  ///
+  /// Drops the pinned CA, so a test that needs a trusted hub must call
+  /// [pinHubCertificateForTesting] again afterwards.
   @visibleForTesting
   static void resetResolutionForTesting(String baseUrl) {
     _baseUrl = baseUrl;
@@ -498,6 +626,9 @@ class ApiClient {
     _initialized = true;
     _initCompleter = null;
     _resolveCompleter = null;
+    _securityContext = null;
+    _pinnedHost = null;
+    certificateError = null;
     _lastResolveAttempt = DateTime.fromMillisecondsSinceEpoch(0);
   }
 }

@@ -178,15 +178,22 @@ app = FastAPI(
 )
 
 # CORS
+# Both schemes are listed: the hub answers plaintext until a certificate
+# exists (development) and HTTPS once setup_hub.sh has provisioned one.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        f"http://{ip}:8000"
+        f"{scheme}://{ip}:8000"
+        for scheme in ("http", "https")
         for iface in __import__('socket').getaddrinfo(
             __import__('socket').gethostname(), None
         )
         for ip in [iface[4][0]] if not iface[4][0].startswith('fe80')
-    ] + ["http://localhost:8000", "http://127.0.0.1:8000"],
+    ] + [
+        f"{scheme}://{host}:8000"
+        for scheme in ("http", "https")
+        for host in ("localhost", "127.0.0.1")
+    ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "Accept", "Accept-Encoding"],
@@ -228,12 +235,18 @@ app.add_middleware(RateLimitMiddleware, default_limit=200, default_window=60)
 async def add_security_headers(request, call_next):
     """Attach security-related HTTP headers to every response.
 
-    Adds X-Content-Type-Options, X-Frame-Options, X-XSS-Protection, and
-    Cache-Control headers to harden client-side security.
+    Adds HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy,
+    Permissions-Policy, and Cache-Control headers to harden client-side
+    security. HSTS pins the hub's HTTPS identity for a year; a browser only
+    honours it on a secure response, so it costs nothing before the hub has a
+    certificate.
     """
     response = await call_next(request)
+    response.headers["Strict-Transport-Security"] = "max-age=31536000"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
     path = request.url.path
     if path.startswith("/static/") or path.startswith("/files/"):
         if response.status_code >= 400:

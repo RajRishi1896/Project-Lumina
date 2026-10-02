@@ -33,6 +33,10 @@ import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _hubUrl = String.fromEnvironment('LUMINA_E2E_HUB_URL');
+/// Base64 of the harness hub's CA certificate. A dart-define cannot carry the
+/// PEM's newlines reliably, and a PEM with collapsed whitespace is rejected by
+/// SecurityContext.setTrustedCertificatesBytes.
+const _hubCaBase64 = String.fromEnvironment('LUMINA_E2E_HUB_CA');
 const _primaryUsername = String.fromEnvironment('LUMINA_E2E_USERNAME');
 const _secondUsername = String.fromEnvironment('LUMINA_E2E_SECOND_USERNAME');
 const _password = String.fromEnvironment('LUMINA_E2E_PASSWORD');
@@ -144,7 +148,7 @@ void main() {
       );
       expect(ConnectivityService().isOnline, isFalse);
 
-      ApiClient.resetResolutionForTesting(_hubUrl);
+      await _useLiveHub();
       ConnectivityService().start();
       await _waitForAsync(
         tester,
@@ -250,7 +254,7 @@ void main() {
           tester, 'persisted deck after remount');
       expect(find.text(_deckTitle), findsOneWidget);
 
-      ApiClient.resetResolutionForTesting(_hubUrl);
+      await _useLiveHub();
       ConnectivityService().start();
       await _waitForAsync(
         tester,
@@ -397,6 +401,7 @@ void main() {
 void _requireBackendConfiguration() {
   final required = {
     'LUMINA_E2E_HUB_URL': _hubUrl,
+    'LUMINA_E2E_HUB_CA': _hubCaBase64,
     'LUMINA_E2E_USERNAME': _primaryUsername,
     'LUMINA_E2E_SECOND_USERNAME': _secondUsername,
     'LUMINA_E2E_PASSWORD': _password,
@@ -410,6 +415,9 @@ void _requireBackendConfiguration() {
   if (missing.isNotEmpty) {
     throw StateError(
         'Missing real-hub integration defines: ${missing.join(', ')}');
+  }
+  if (!_hubUrl.startsWith('https://')) {
+    throw StateError('The live hub must serve HTTPS: $_hubUrl');
   }
   if (_primaryUsername == _secondUsername ||
       !_fixtureUsernames.every((username) => username.startsWith('e2e_'))) {
@@ -426,7 +434,7 @@ Future<void> _prepareScenario(WidgetTester tester) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.setBool(AppTourPage.seenPrefKey, true);
   await prefs.setString('app_locale', 'en');
-  ApiClient.resetResolutionForTesting(_hubUrl);
+  await _useLiveHub();
   ConnectivityService().start();
   final online = await ConnectivityService().ping(
     timeout: const Duration(seconds: 12),
@@ -619,6 +627,18 @@ Future<void> _tapSemantics(WidgetTester tester, String label) async {
       tester, () => finder.evaluate().isNotEmpty, 'button semantics "$label"');
   await tester.ensureVisible(finder.first);
   await tester.tap(finder.first);
+}
+
+/// Points the client back at the live HTTPS hub and pins its CA.
+///
+/// The pin goes through the production trust-on-first-use path, so every
+/// request in the journey is validated against the harness CA for real.
+Future<void> _useLiveHub() async {
+  ApiClient.resetResolutionForTesting(_hubUrl);
+  await ApiClient.pinHubCertificateForTesting(
+    Uri.parse(_hubUrl).host,
+    utf8.decode(base64.decode(_hubCaBase64)),
+  );
 }
 
 Future<String> _setHubUnavailable(WidgetTester tester) async {

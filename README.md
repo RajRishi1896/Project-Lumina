@@ -226,6 +226,25 @@ sudo systemctl start lumina-hotspot  # Activates the WiFi hotspot
 
 `setup_hub.sh` provisions system dependencies, a Python venv, UFW firewall rules, dnsmasq captive-portal DNS via NetworkManager, systemd services, lid-close sleep disable, nightly reboot, and a 65,535 file-descriptor limit. It needs internet for the initial `apt`/`pip` pass and is idempotent for offline re-runs when package caches are warm; `ffmpeg` and the Python ZIM bindings must be present for thumbnails and ZIM processing.
 
+### HTTPS
+
+The hub runs HTTPS on port 8000. A second plaintext listener on port 8080 answers only the operating system's captive-portal probes, which are hard-coded to plain HTTP, and serves `GET /tls/hub-ca.crt`. `hotspot_http.py` redirects inbound port 80 to 8080, so those probes keep working and phones stay on the hotspot. See [ADR-008](docs/adr/ADR-008-hub-tls.md).
+
+`setup_hub.sh` generates the certificate before starting the service:
+
+```bash
+cd "Debian Server"
+venv/bin/python scripts/make_hub_cert.py      # Idempotent; --force regenerates
+```
+
+It writes `data/tls/hub-ca.{key,crt}` (a local CA) and `data/tls/hub.{key,crt}` (the leaf, with SANs for `lumina.hub`, `localhost`, `127.0.0.1`, `10.42.0.1`, and the LAN IP). Private keys are mode 600 and everything under `data/` is git-ignored. Setup then installs the CA into the hub's own trust store (`/usr/local/share/ca-certificates` plus `update-ca-certificates`), so a browser on the hub machine reaches the dashboard with no warning.
+
+A teacher opening the dashboard from a *different* device must import `Debian Server/data/tls/hub-ca.crt` into that device's trust store once, or click through the browser warning. The Android app needs no manual step: on first contact it fetches that certificate from port 8080, stores it in secure storage, and validates the full chain and hostname against it from then on. If the hub is re-provisioned, the app reports that the certificate changed and asks for a reinstall rather than trusting the new one.
+
+Development on a non-Debian machine needs the same generator run once: without a certificate `main.py` serves plaintext, and the app will not talk to a hub it cannot authenticate.
+
+**What this does not buy you.** A self-signed certificate stops passive sniffing on the hotspot, which is the realistic threat in a classroom. It does not stop an active man-in-the-middle: anyone who can join the WiFi and intercept the first handshake is not stopped by a CA the hub generated for itself. Pin the CA out of band if that threat applies to you.
+
 ### APK deployment
 
 Copy `android/key.properties.example` to the ignored `android/key.properties` and supply your production keystore path and signing credentials. Release builds fail if these are missing; CI builds a debug APK without production secrets.

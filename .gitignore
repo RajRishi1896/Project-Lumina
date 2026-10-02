@@ -29,6 +29,9 @@ app.*.map.json
 # === Runtime Data (regenerated on startup) ===
 Debian Server/data/
 **/test*.db
+# TLS private keys and PEM bundles, wherever they land outside data/
+*.key
+*.pem
 Debian Server/uploads/
 Debian Server/thumbnails/
 Debian Server/zim_pages/
@@ -73,6 +76,8 @@ coverage/
 !README.md
 !docs/adr/ADR-006-hotspot-http.md
 !docs/adr/ADR-007-browser-journeys.md
+!docs/adr/ADR-008-hub-tls.md
+!docs/adr/ADR-009-admin-supplied-temp-passwords.md
 
 # === Ocode plugins ===
 hooks/

@@ -30,6 +30,8 @@ class LiveHub:
     root: Path
     database: Path
     process: subprocess.Popen[bytes]
+    #: The CA to trust when [url] is HTTPS, or None for a plaintext hub.
+    ca_path: Path | None = None
 
 
 class HubStartupError(RuntimeError):
@@ -42,7 +44,48 @@ def _copy_server(source: Path, destination: Path) -> None:
     shutil.copytree(source / "app", destination / "app", ignore=ignored)
     shutil.copytree(source / "static", destination / "static", ignore=ignored)
     shutil.copy2(source / "zim_handler.py", destination / "zim_handler.py")
+    (destination / "scripts").mkdir()
+    shutil.copy2(
+        source / "scripts" / "make_hub_cert.py",
+        destination / "scripts" / "make_hub_cert.py",
+    )
     (destination / "data").mkdir()
+
+
+def _stage_certificate(hub_root: Path, environment: dict[str, str]) -> Path:
+    """Generate HTTPS material inside the staged root and return the CA path.
+
+    The staged copy of ``make_hub_cert.py`` resolves its paths from the hub
+    install root it ships in, so running it from the temporary root keeps every
+    certificate out of the real ``Debian Server/data/``.
+    """
+    result = subprocess.run(
+        [sys.executable, "scripts/make_hub_cert.py"],
+        cwd=hub_root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode:
+        raise HubStartupError(
+            f"Temporary hub certificate generation failed with status {result.returncode}."
+            f"\n{result.stderr.strip()}"
+        )
+    # Mirrors app/tls_config.py, whose paths are relative to the hub root.
+    tls_directory = hub_root / "data" / "tls"
+    key = tls_directory / "hub.key"
+    certificate = tls_directory / "hub.crt"
+    ca_certificate = tls_directory / "hub-ca.crt"
+    for path in (key, certificate, ca_certificate):
+        if not path.is_file():
+            raise HubStartupError(
+                f"Temporary hub certificate {path.name} is missing."
+                f"\n{result.stdout.strip()}"
+            )
+    environment["LUMINA_TLS_KEYFILE"] = str(key)
+    environment["LUMINA_TLS_CERTFILE"] = str(certificate)
+    return ca_certificate
 
 
 _CHILD_LAUNCHER = r'''import asyncio
@@ -79,7 +122,15 @@ pending_path = port_path.with_suffix(".tmp")
 pending_path.write_text(str(listener.getsockname()[1]), encoding="ascii")
 pending_path.replace(port_path)
 
-server = uvicorn.Server(uvicorn.Config(api.app, host="127.0.0.1", lifespan="on", log_level="warning"))
+# Absent environment variables keep this a plaintext server.
+server = uvicorn.Server(uvicorn.Config(
+    api.app,
+    host="127.0.0.1",
+    lifespan="on",
+    log_level="warning",
+    ssl_keyfile=os.environ.get("LUMINA_TLS_KEYFILE"),
+    ssl_certfile=os.environ.get("LUMINA_TLS_CERTFILE"),
+))
 asyncio.run(server.serve(sockets=[listener]))
 '''
 
@@ -90,6 +141,7 @@ def start_hub(
     *,
     seed: Callable[[LiveHub], None] | None = None,
     startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
+    tls: bool = False,
 ) -> Iterator[LiveHub]:
     """Run a fresh, real Uvicorn app on an ephemeral loopback port.
 
@@ -99,6 +151,10 @@ def start_hub(
     isolated database path exposed through ``LiveHub``. The child stubs only
     host-facing WiFi/hotspot probes. The child binds the listener itself and
     reports its port before handing that same socket to Uvicorn.
+
+    ``tls=True`` generates a hub CA and certificate inside the temporary root
+    and serves HTTPS, exposing the CA as ``LiveHub.ca_path``. It is off by
+    default so plaintext ``httpx`` and Playwright journeys need no changes.
     """
     if startup_timeout <= 0:
         raise ValueError("startup_timeout must be positive")
@@ -117,6 +173,7 @@ def start_hub(
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(hub_root)
         environment["LUMINA_LISTENER_PORT_PATH"] = str(port_path)
+        ca_path = _stage_certificate(hub_root, environment) if tls else None
 
         process: subprocess.Popen[bytes] | None = None
         log_stream = log_path.open("wb", buffering=0)
@@ -155,10 +212,14 @@ def start_hub(
                     f"Temporary hub did not bind within {startup_timeout:g} seconds.\n{details}"
                 )
 
-            url = f"http://127.0.0.1:{port}"
+            url = f"{'https' if ca_path is not None else 'http'}://127.0.0.1:{port}"
             ready = False
             last_status: int | None = None
-            with httpx.Client(trust_env=False, timeout=0.75) as client:
+            with httpx.Client(
+                trust_env=False,
+                timeout=0.75,
+                verify=str(ca_path) if ca_path is not None else True,
+            ) as client:
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         break
@@ -190,6 +251,7 @@ def start_hub(
                 root=hub_root,
                 database=hub_root / "data" / "hub.db",
                 process=process,
+                ca_path=ca_path,
             )
             if seed is not None:
                 seed(hub)

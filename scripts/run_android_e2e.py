@@ -1,6 +1,7 @@
-"""Run Android journeys against a disposable real hub and test database."""
+"""Run Android journeys against a disposable HTTPS hub and test database."""
 
 import argparse
+import base64
 from contextlib import closing
 import json
 import os
@@ -23,9 +24,18 @@ sys.path.insert(0, str(REPO_ROOT / "Debian Server"))
 from tests.live_hub import LiveHub, start_hub
 
 
+def _hub_ca(hub: LiveHub) -> str:
+    """Return the hub's CA path; the Android journeys only run over HTTPS."""
+    if hub.ca_path is None:
+        raise SystemExit("The E2E hub must be served over HTTPS (tls=True).")
+    return str(hub.ca_path)
+
+
 def seed_students_and_lesson(hub: LiveHub) -> str:
     """Create only the accounts and PDF needed by the Android journeys."""
-    with httpx.Client(base_url=hub.url, timeout=15, trust_env=False) as client:
+    with httpx.Client(
+        base_url=hub.url, timeout=15, trust_env=False, verify=_hub_ca(hub)
+    ) as client:
         for username, name in (("e2e_student_a", "Student A"), ("e2e_student_b", "Student B")):
             response = client.post("/register", json={
                 "username": username, "name": name, "password": "E2ePass123", "grade": "9",
@@ -106,7 +116,7 @@ def main() -> None:
     if emulator.stdout.strip() != "1":
         parser.error("The selected device is not an Android emulator.")
     with tempfile.TemporaryDirectory(prefix="lumina-android-e2e-") as temporary:
-        with start_hub(Path(temporary) / "hub") as hub:
+        with start_hub(Path(temporary) / "hub", tls=True) as hub:
             resource_id = seed_students_and_lesson(hub)
             port = urlparse(hub.url).port
             forward = f"tcp:{port}"
@@ -114,6 +124,9 @@ def main() -> None:
                 subprocess.run([*adb_command, "reverse", forward, forward], timeout=15, check=True)
                 defines = {
                     "LUMINA_E2E_HUB_URL": hub.url,
+                    "LUMINA_E2E_HUB_CA": base64.b64encode(
+                        Path(_hub_ca(hub)).read_bytes()
+                    ).decode("ascii"),
                     "LUMINA_E2E_USERNAME": "e2e_student_a",
                     "LUMINA_E2E_SECOND_USERNAME": "e2e_student_b",
                     "LUMINA_E2E_PASSWORD": "E2ePass123",
