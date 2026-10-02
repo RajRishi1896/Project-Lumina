@@ -113,10 +113,45 @@ def test_resource_upload_edit_soft_delete_survives_reload(
 def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     admin_page, live_hub, journey_scratch: Path
 ):
-    """Exercise course draft persistence, a failed upload, quiz normalization, and publish."""
+    """Exercise course drafts, related links, uploads, quiz normalization, and publish."""
     page = admin_page
     course_title = "Browser E2E Course"
     quiz_title = "Browser E2E Quiz"
+    related_title = "Browser E2E Related Course"
+    request = page.context.request
+    related_course = request.post(
+        _url(live_hub, "/api/teacher/courses"),
+        data={
+            "title": related_title,
+            "description": "Related course used by the browser journey.",
+            "subject": "General",
+            "grade": 0,
+            "language": "en",
+        },
+    )
+    assert related_course.status == 200, related_course.text()
+    related_course_id = related_course.json()["id"]
+    with closing(sqlite3.connect(live_hub.database)) as connection:
+        connection.execute(
+            "INSERT INTO course_resources (id, course_id, resource_type, title, position) "
+            "VALUES (?, ?, 'textbook', 'Related course resource', 0)",
+            (f"RES-{related_course_id}", related_course_id),
+        )
+        connection.commit()
+    related_published = request.put(
+        _url(live_hub, f"/api/teacher/courses/{related_course_id}"),
+        data={
+            "title": related_title,
+            "description": "Related course used by the browser journey.",
+            "subject": "General",
+            "grade": 0,
+            "language": "en",
+            "status": "published",
+        },
+    )
+    assert related_published.status == 200, related_published.text()
+    assert related_published.json()["published"] == 1
+
     cover_path = journey_scratch / "cover.png"
     invalid_path = journey_scratch / "rejected.exe"
     cover_path.write_bytes(
@@ -211,21 +246,115 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
         "button", name="Remove"
     ).click()
 
+    page.locator("#similarSearch").fill(related_title)
+    related_option = page.locator(
+        f'#similarDropdown .js-similar-option[data-course-id="{related_course_id}"]'
+    )
+    expect(related_option).to_be_visible()
+    related_option.click()
+    related_chip = page.locator(
+        f'#linkedCourses .js-remove-similar[data-course-id="{related_course_id}"]'
+    )
+    expect(related_chip).to_be_visible()
     with page.expect_response(
-        lambda response: response.url.endswith(f"/api/teacher/courses/{course_id}/publish")
+        lambda response: response.url.endswith(
+            f"/api/teacher/courses/{course_id}/similar"
+        )
         and response.request.method == "POST"
-    ):
-        page.locator("#btn-publish").click()
+    ) as related_saved:
+        with page.expect_response(
+            lambda response: response.url.endswith(f"/api/teacher/courses/{course_id}")
+            and response.request.method == "PUT"
+            and response.request.post_data_json.get("status") == "published"
+        ) as published:
+            page.locator("#btn-publish").click()
+    assert related_saved.value.status == 200, related_saved.value.text()
+    assert published.value.status == 200
+    assert published.value.json()["published"] == 1
     page.reload()
     published_row = _row(page, "courseTable", course_title)
     expect(published_row).to_contain_text("Published")
     published_row.locator(".js-edit-course").click()
     expect(page.locator("#coverPreview img")).to_have_count(0)
     expect(_row(page, "courseResourceTable", quiz_title)).to_be_visible()
+    related_chip = page.locator(
+        f'#linkedCourses .js-remove-similar[data-course-id="{related_course_id}"]'
+    )
+    expect(related_chip).to_be_visible()
     stored_quiz = json.loads(quiz_path.read_text(encoding="utf-8"))["quiz"]
     question = stored_quiz["questions"][0]
     assert question["options"] == ["Red", "Blue"]
     assert question["correct_answer"] == 1
+
+    related_chip.click()
+    with page.expect_response(
+        lambda response: response.url.endswith(
+            f"/api/teacher/courses/{course_id}/similar/{related_course_id}"
+        )
+        and response.request.method == "DELETE"
+    ) as related_removed:
+        with page.expect_response(
+            lambda response: response.url.endswith(f"/api/teacher/courses/{course_id}")
+            and response.request.method == "PUT"
+            and response.request.post_data_json.get("status") == "draft"
+        ) as saved_as_draft:
+            page.locator("#btn-saveDraft").click()
+    assert related_removed.value.status == 200, related_removed.value.text()
+    assert saved_as_draft.value.status == 200, saved_as_draft.value.text()
+    draft_row = _row(page, "courseTable", course_title)
+    expect(draft_row).to_contain_text("Draft")
+    page.reload()
+    draft_row = _row(page, "courseTable", course_title)
+    expect(draft_row).to_be_visible()
+    draft_row.locator(".js-edit-course").click()
+    # openEditor is async: it fetches the course, then populateEditor writes the
+    # title into the form. Wait for that to land before typing, otherwise the
+    # in-flight fetch overwrites the revised title and publishes the old one.
+    expect(page.locator("#courseTitle")).to_have_value(course_title)
+    expect(
+        page.locator(
+            f'#linkedCourses .js-remove-similar[data-course-id="{related_course_id}"]'
+        )
+    ).to_have_count(0)
+
+    revised_title = "Browser E2E Course Revised"
+    page.locator("#courseTitle").fill(revised_title)
+    with page.expect_response(
+        lambda response: response.url.endswith(f"/api/teacher/courses/{course_id}")
+        and response.request.method == "PUT"
+        and response.request.post_data_json.get("status") == "published"
+    ) as republished:
+        page.locator("#btn-publish").click()
+    assert republished.value.status == 200, republished.value.text()
+    assert republished.value.json()["published"] == 1
+    expect(_row(page, "courseTable", revised_title)).to_contain_text("Published")
+
+    persisted = page.context.request.get(
+        _url(live_hub, f"/api/teacher/courses/{course_id}")
+    )
+    assert persisted.status == 200
+    assert persisted.json()["title"] == revised_title
+    assert persisted.json()["published"] == 1
+
+    student = page.context.request.post(
+        _url(live_hub, "/register"),
+        data={
+            "username": "browser_e2e_course_student",
+            "name": "Browser E2E Course Student",
+            "password": "StudentPass123",
+            "grade": "General",
+        },
+    )
+    assert student.status == 200, student.text()
+    student_headers = {"Authorization": f"Bearer {student.json()['token']}"}
+    student_catalog = page.context.request.get(
+        _url(live_hub, "/api/courses"), headers=student_headers
+    )
+    assert student_catalog.status == 200, student_catalog.text()
+    assert any(
+        item["id"] == course_id and item["title"] == revised_title
+        for item in student_catalog.json()["items"]
+    )
 
 
 def test_flashcard_submission_approval_publishes_deck_after_reload(
