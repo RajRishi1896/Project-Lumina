@@ -11,9 +11,12 @@ SERVER_ROOT = REPO_ROOT / "Debian Server"
 
 def main() -> int:
     failures = 0
-    for source in sorted(SERVER_ROOT.rglob("*.py")):
-        if "__pycache__" in source.parts:
-            continue
+    sources = [REPO_ROOT / name for name in sys.argv[1:]]
+    if not sources:
+        sources = list(SERVER_ROOT.glob("*.py"))
+        for directory in ("app", "tests", "e2e"):
+            sources.extend((SERVER_ROOT / directory).rglob("*.py"))
+    for source in sorted(sources):
         try:
             ast.parse(source.read_text(encoding="utf-8-sig"), filename=str(source))
         except (OSError, SyntaxError) as error:
