@@ -1176,21 +1176,21 @@
             document.getElementById('createModalTitle').textContent = __('danger.modal.create_teacher_title');
             document.getElementById('createModalFields').innerHTML =
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalTeacherName" data-i18n="danger.modal_full_name">Full Name</label>' +
-                    '<input type="text" id="modalTeacherName" data-i18n="danger.modal_full_name_placeholder" placeholder="e.g. John Smith" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalTeacherName">' + esc(__('danger.modal_full_name')) + '</label>' +
+                    '<input type="text" id="modalTeacherName" placeholder="' + esc(__('danger.modal_full_name_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalTeacherDept" data-i18n="danger.modal_department">Department</label>' +
-                    '<input type="text" id="modalTeacherDept" data-i18n="danger.modal_department_placeholder" placeholder="e.g. Science" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalTeacherDept">' + esc(__('danger.modal_department')) + '</label>' +
+                    '<input type="text" id="modalTeacherDept" placeholder="' + esc(__('danger.modal_department_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalTeacherUsername" data-i18n="danger.modal_username">Username</label>' +
-                    '<input type="text" id="modalTeacherUsername" data-i18n="danger.modal_username_placeholder" placeholder="e.g. jsmith" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalTeacherUsername">' + esc(__('danger.modal_username')) + '</label>' +
+                    '<input type="text" id="modalTeacherUsername" placeholder="' + esc(__('danger.modal_username_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:0.5rem;">' +
-                    '<label for="modalTeacherPwd" data-i18n="danger.modal_password">Password</label>' +
-                    '<input type="password" id="modalTeacherPwd" data-i18n="danger.modal_password_placeholder" placeholder="Enter password" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
-                    '<div data-i18n="danger.password_hint" style="font-size:0.75rem;color:var(--text-muted);margin-top:0.375rem;">Must be 8+ chars, with uppercase, lowercase &amp; a digit.</div>' +
+                    '<label for="modalTeacherPwd">' + esc(__('danger.modal_password')) + '</label>' +
+                    '<input type="password" id="modalTeacherPwd" placeholder="' + esc(__('danger.modal_password_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.375rem;">' + esc(__('danger.password_hint')) + '</div>' +
                 '</div>';
             document.getElementById('createModalNotif').style.display = 'none';
             _setCreateModalConfirmHandler(dangerAddTeacherProfile);
@@ -1198,8 +1198,7 @@
         }
 
         /**
-         * Submits a new student account to the server via POST.
-         * Defaults password to 'lumina2026' if none provided.
+         * Creates a student account with the password the admin supplied.
          */
         async function dangerCreateStudent() {
             const name = document.getElementById('modalStudentName').value.trim();
@@ -1207,18 +1206,18 @@
             const grade = document.getElementById('modalStudentGrade').value;
             const password = document.getElementById('modalStudentPwd').value;
             const notif = document.getElementById('createModalNotif');
-            if (!name || !username) {
+            if (!name || !username || !password) {
                 notif.style.display = 'block';
                 notif.style.background = 'rgba(239,68,68,0.1)';
                 notif.style.color = 'var(--danger)';
-                notif.textContent = __('danger.error.name_username_required');
+                notif.textContent = __('danger.error.required_fields');
                 return;
             }
             try {
                 let res = await fetch('/api/admin/create-student', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username: username, password: password || 'lumina2026', name: name, grade: grade || undefined })
+                    body: JSON.stringify({ username: username, password: password, name: name, grade: grade || undefined })
                 });
                 if (res.ok) {
                     closeCreateModal();
@@ -1254,20 +1253,20 @@
             } catch (e) {}
             document.getElementById('createModalFields').innerHTML =
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalStudentName" data-i18n="danger.modal_full_name">Full Name</label>' +
-                    '<input type="text" id="modalStudentName" data-i18n="danger.modal_full_name_placeholder" placeholder="e.g. Alice Johnson" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalStudentName">' + esc(__('danger.modal_full_name')) + '</label>' +
+                    '<input type="text" id="modalStudentName" placeholder="' + esc(__('danger.modal_full_name_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalStudentUsername" data-i18n="danger.modal_username">Username</label>' +
-                    '<input type="text" id="modalStudentUsername" data-i18n="danger.modal_username_placeholder" placeholder="e.g. alicej" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalStudentUsername">' + esc(__('danger.modal_username')) + '</label>' +
+                    '<input type="text" id="modalStudentUsername" placeholder="' + esc(__('danger.modal_username_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalStudentGrade" data-i18n="danger.modal_grade_class">Grade/Class</label>' +
+                    '<label for="modalStudentGrade">' + esc(__('danger.modal_grade_class')) + '</label>' +
                     '<select id="modalStudentGrade" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' + gradeOpts + '</select>' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:0.5rem;">' +
-                    '<label for="modalStudentPwd" data-i18n="danger.modal_password">Password</label>' +
-                    '<input type="password" id="modalStudentPwd" data-i18n="danger.modal_password_placeholder" placeholder="Defaults to lumina2026" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalStudentPwd">' + esc(__('danger.modal_password')) + '</label>' +
+                    '<input type="password" id="modalStudentPwd" placeholder="' + esc(__('danger.modal_password_placeholder')) + '" autocomplete="new-password" required style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>';
             document.getElementById('createModalNotif').style.display = 'none';
             _setCreateModalConfirmHandler(dangerCreateStudent);
@@ -1279,21 +1278,21 @@
             document.getElementById('createModalTitle').textContent = __('danger.modal.create_admin_title');
             document.getElementById('createModalFields').innerHTML =
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalAdminName" data-i18n="danger.modal_full_name">Full Name</label>' +
-                    '<input type="text" id="modalAdminName" data-i18n="danger.modal_full_name_placeholder" placeholder="e.g. Admin User" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalAdminName">' + esc(__('danger.modal_full_name')) + '</label>' +
+                    '<input type="text" id="modalAdminName" placeholder="' + esc(__('danger.modal_full_name_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalAdminDept" data-i18n="danger.modal_department">Department</label>' +
-                    '<input type="text" id="modalAdminDept" data-i18n="danger.modal_department_placeholder" placeholder="e.g. Administration" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalAdminDept">' + esc(__('danger.modal_department')) + '</label>' +
+                    '<input type="text" id="modalAdminDept" placeholder="' + esc(__('danger.modal_department_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:1rem;">' +
-                    '<label for="modalAdminUsername" data-i18n="danger.modal_username">Username</label>' +
-                    '<input type="text" id="modalAdminUsername" data-i18n="danger.modal_username_placeholder" placeholder="e.g. admin2" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<label for="modalAdminUsername">' + esc(__('danger.modal_username')) + '</label>' +
+                    '<input type="text" id="modalAdminUsername" placeholder="' + esc(__('danger.modal_username_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
                 '</div>' +
                 '<div class="form-group" style="margin-bottom:0.5rem;">' +
-                    '<label for="modalAdminPwd" data-i18n="danger.modal_password">Password</label>' +
-                    '<input type="password" id="modalAdminPwd" data-i18n="danger.modal_password_placeholder" placeholder="Enter password" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
-                    '<div data-i18n="danger.password_hint" style="font-size:0.75rem;color:var(--text-muted);margin-top:0.375rem;">Must be 8+ chars, with uppercase, lowercase &amp; a digit.</div>' +
+                    '<label for="modalAdminPwd">' + esc(__('danger.modal_password')) + '</label>' +
+                    '<input type="password" id="modalAdminPwd" placeholder="' + esc(__('danger.modal_password_placeholder')) + '" style="width:100%;padding:0.625rem 0.75rem;border:1px solid var(--outline);border-radius:var(--radius-sm);font-size:0.875rem;background:var(--surface);color:var(--on-surface);outline:none;">' +
+                    '<div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.375rem;">' + esc(__('danger.password_hint')) + '</div>' +
                 '</div>';
             document.getElementById('createModalNotif').style.display = 'none';
             _setCreateModalConfirmHandler(dangerCreateAdmin);

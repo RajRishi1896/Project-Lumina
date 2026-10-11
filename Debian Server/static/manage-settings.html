@@ -634,12 +634,31 @@
 
         /** Confirm with the admin, then re-enable the built-in default admin account. */
         async function enableDefaultAdmin() {
-            const confirmed = await showConfirm(__('settings.confirm.enable_admin_title'), __('settings.confirm.enable_admin_body'), true, __('settings.confirm.enable_admin_btn'));
+            const bodyHtml =
+                '<span style="display:block;text-align:left;">' +
+                    '<span style="display:block;margin-bottom:0.75rem;line-height:1.5;">' + esc(__('settings.confirm.enable_admin_body')) + '</span>' +
+                    '<label for="enableAdminPasswordInput" style="display:block;font-size:0.75rem;font-weight:700;opacity:0.7;margin-bottom:0.375rem;">' + esc(__('danger.modal_password')) + '</label>' +
+                    '<input type="password" id="enableAdminPasswordInput" autocomplete="new-password" placeholder="' + esc(__('danger.modal_password_placeholder')) + '" required style="width:100%;padding:0.6rem;border:1px solid var(--outline);border-radius:var(--radius-sm);background:var(--surface);color:var(--on-surface);font-size:0.875rem;">' +
+                    '<span style="display:block;font-size:0.75rem;color:var(--text-muted);margin-top:0.375rem;">' + esc(__('danger.password_hint')) + '</span>' +
+                '</span>';
+            const confirmed = await showConfirm(__('settings.confirm.enable_admin_title'), '', false, __('settings.confirm.enable_admin_btn'), bodyHtml);
             if (!confirmed) return;
+            const newPassword = document.getElementById('enableAdminPasswordInput')?.value || '';
+            if (!newPassword) {
+                showNotification('defaultAdminNotif', __('danger.error.required_fields'), true);
+                return;
+            }
             try {
-                const res = await fetch('/teacher/enable-default-admin', { method: 'POST' });
+                const res = await fetch('/teacher/enable-default-admin', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ new_password: newPassword })
+                });
                 if (res.ok) { showNotification('defaultAdminNotif', __('settings.notif.admin_enabled'), false); loadDefaultAdminStatus(); }
-                else { let err = await res.json(); showNotification('defaultAdminNotif', err.detail || __('settings.notif.enable_failed'), true); }
+                else {
+                    const err = await res.json().catch(function() { return {}; });
+                    showNotification('defaultAdminNotif', err.detail || __('settings.notif.enable_failed'), true);
+                }
             } catch (e) { showNotification('defaultAdminNotif', __('settings.connection_error'), true); }
         }
 

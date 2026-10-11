@@ -40,6 +40,18 @@ async def _make_teacher(name):
     return name, token
 
 
+async def _make_admin(name):
+    """Create an admin account and session for an authorization workflow."""
+    token = f"LUMINA_HUB-{uuid.uuid4().hex}"
+    await db_exec(
+        "INSERT INTO users (username, hashed_password, name, role) VALUES (?, ?, ?, 'admin')",
+        (name, hash_password("TestPass123"), name))
+    await db_exec(
+        "INSERT INTO sessions (token, username, role, used, expiry) VALUES (?, ?, 'admin', 0, datetime('now', '+1 day'))",
+        (token, name))
+    return token
+
+
 async def test_suggest_similar_requires_teacher(client, admin_client):
     """suggest-similar is unusable unauthenticated or as a student."""
     resp = await client.get("/api/teacher/courses/suggest-similar?q=math")
@@ -109,6 +121,21 @@ async def test_reset_password_uses_typed_value_and_kills_old_sessions(client):
     sid, student_token = await _make_student("stud_reset")
     _, teacher_token = await _make_teacher("reset_teacher")
 
+    resp = await client.post(f"/teacher/scholars/reset-password/{sid}", headers=_auth(teacher_token))
+    assert resp.status_code == 422
+    rows = await _fetch_rows("SELECT hashed_password, reset_required FROM scholars WHERE id = ?", (sid,))
+    assert verify_password("TestPass123", rows[0][0])
+    assert rows[0][1] == 0
+    assert (await client.get("/whoami", headers=_auth(student_token))).status_code == 200
+
+    resp = await client.post(f"/teacher/scholars/reset-password/{sid}",
+                             headers=_auth(teacher_token), json={"new_password": ""})
+    assert resp.status_code == 422
+    rows = await _fetch_rows("SELECT hashed_password, reset_required FROM scholars WHERE id = ?", (sid,))
+    assert verify_password("TestPass123", rows[0][0])
+    assert rows[0][1] == 0
+    assert (await client.get("/whoami", headers=_auth(student_token))).status_code == 200
+
     resp = await client.post(f"/teacher/scholars/reset-password/{sid}",
                              headers=_auth(teacher_token),
                              json={"new_password": "FreshPass456"})
@@ -127,6 +154,48 @@ async def test_reset_password_uses_typed_value_and_kills_old_sessions(client):
     # Student's old token no longer authenticates
     resp = await client.get("/whoami", headers=_auth(student_token))
     assert resp.status_code == 401
+
+    resp = await client.post("/student/token", json={"username": "stud_reset", "password": "FreshPass456"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["reset_required"] is True
+
+
+async def test_password_required_for_default_admin_enable_and_student_creation(client, admin_client):
+    """Provisioned accounts use supplied passwords; disabled admin sessions stay revoked."""
+    admin_token = await _make_admin("admin_contract")
+
+    resp = await client.post("/teacher/disable-default-admin", headers=_auth(admin_token))
+    assert resp.status_code == 200, resp.text
+    assert (await admin_client.get("/whoami")).status_code == 401
+
+    resp = await client.post("/teacher/enable-default-admin", headers=_auth(admin_token))
+    assert resp.status_code == 422
+    resp = await client.post("/teacher/enable-default-admin", headers=_auth(admin_token),
+                             json={"new_password": ""})
+    assert resp.status_code == 422
+    row = await _fetch_rows("SELECT hashed_password FROM users WHERE username = 'admin'")
+    assert row[0][0] == "DISABLED"
+
+    resp = await client.post("/teacher/enable-default-admin", headers=_auth(admin_token),
+                             json={"new_password": "ChosenPass456"})
+    assert resp.status_code == 200, resp.text
+    assert (await admin_client.get("/whoami")).status_code == 401
+    assert (await client.post("/token", data={"username": "admin", "password": "lumina2026"})).status_code == 401
+    resp = await client.post("/token", data={"username": "admin", "password": "ChosenPass456"})
+    assert resp.status_code == 200, resp.text
+
+    for payload in ({"username": "student_contract"},
+                    {"username": "student_contract", "password": ""}):
+        resp = await client.post("/api/admin/create-student", headers=_auth(admin_token), json=payload)
+        assert resp.status_code == 422
+        assert await _fetch_rows("SELECT id FROM scholars WHERE username = 'student_contract'") == []
+
+    resp = await client.post("/api/admin/create-student", headers=_auth(admin_token), json={
+        "username": "student_contract", "name": "Contract Student", "password": "StudentPass456"
+    })
+    assert resp.status_code == 200, resp.text
+    resp = await client.post("/student/token", json={"username": "student_contract", "password": "StudentPass456"})
+    assert resp.status_code == 200, resp.text
 
 
 async def test_expired_zulu_session_and_one_time_tokens_are_rejected(client):

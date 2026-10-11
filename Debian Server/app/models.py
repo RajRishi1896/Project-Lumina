@@ -15,7 +15,7 @@ class ScholarReg(BaseModel):
 class AdminStudentCreate(BaseModel):
     """Admin-initiated student account creation payload."""
     username: str = Field(..., min_length=1, max_length=100, description="Unique username for the student.", json_schema_extra={"example": "student_new"})
-    password: Optional[str] = Field(default=None, min_length=8, max_length=128, description="Account password. A random password nobody can read is set when omitted, and it is never returned.", json_schema_extra={"example": "changeme123"})
+    password: str = Field(..., min_length=8, max_length=128, description="Account password.", json_schema_extra={"example": "StudentPass1"})
     name: Optional[str] = Field(default=None, max_length=100, description="Display name for the student.", json_schema_extra={"example": "Bob"})
     grade: Optional[str] = Field(default=None, max_length=50, description="Grade or class assignment.", json_schema_extra={"example": "Grade 10"})
 class StudentLoginRequest(BaseModel):
@@ -28,8 +28,8 @@ class StudentChangePasswordRequest(BaseModel):
     old_password: Optional[str] = Field(default=None, max_length=128, description="Current password for verification. Not required when resetting after a forced reset.", json_schema_extra={"example": "oldpass"})
     new_password: str = Field(..., min_length=8, max_length=128, description="Desired new password.", json_schema_extra={"example": "newpass123"})
 class PasswordResetRequest(BaseModel):
-    """Optional body for a force-reset endpoint: the password an admin types."""
-    new_password: Optional[str] = Field(default=None, max_length=128, description="Password the admin types for the account. Leave empty to set a random password that nobody can read.", json_schema_extra={"example": "Chalk2026x"})
+    """Password selected by an administrator for an account reset."""
+    new_password: str = Field(..., min_length=8, max_length=128, description="Password selected by the administrator.", json_schema_extra={"example": "Chalk2026x"})
 class SubjectCreate(BaseModel):
     """Subject creation request payload."""
     name: str = Field(..., min_length=1, max_length=100, description="Subject name.", json_schema_extra={"example": "Mathematics"})

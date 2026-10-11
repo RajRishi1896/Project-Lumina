@@ -23,7 +23,7 @@ def _row(page: Page, table_id: str, title: str):
 
 
 def test_teacher_login_history_logout_and_protected_revisit(journey_page, live_hub):
-    """Recover from bad credentials, navigate browser history, and enforce logout."""
+    """Exercise login history, logout protection, and default-admin recovery."""
     page = journey_page
     page.goto(_url(live_hub, "/welcome"))
 
@@ -46,10 +46,62 @@ def test_teacher_login_history_logout_and_protected_revisit(journey_page, live_h
     expect(page).to_have_url(re.compile(r".*/static/courses(?:\.html)?$"))
     expect(page.locator("#courseTable")).to_be_visible()
 
+    recovery_admin = page.context.request.post(
+        _url(live_hub, "/api/admin/create"),
+        data={
+            "username": "recovery-admin",
+            "password": "RecoveryHelper!842",
+            "name": "Recovery Admin",
+            "department": "System",
+        },
+    )
+    assert recovery_admin.status == 200, recovery_admin.text()
+
     page.locator("aside").get_by_role("link", name="Log out").click()
     expect(page).to_have_url(re.compile(r".*/welcome(?:\.html)?$"))
     page.goto(_url(live_hub, "/static/courses"))
     expect(page.locator("#errorTitle")).to_have_text("Session Expired")
+
+    page.goto(_url(live_hub, "/welcome"))
+    page.locator("#username").fill("recovery-admin")
+    page.locator("#password").fill("RecoveryHelper!842")
+    page.get_by_role("button", name="Sign In").click()
+    expect(page).to_have_url(re.compile(r".*/static/index(?:\.html)?$"))
+
+    page.locator("aside").get_by_role("link", name="Settings").click()
+    admin_card = page.locator("#defaultAdminCard")
+    expect(admin_card).to_be_visible()
+    disable_button = page.get_by_role("button", name="Disable Default Admin")
+    with page.expect_response(
+        lambda response: response.url.endswith("/teacher/disable-default-admin")
+        and response.request.method == "POST"
+    ) as disabled:
+        disable_button.click()
+        page.get_by_role("dialog").get_by_role("button", name="Disable").click()
+    assert disabled.value.status == 200, disabled.value.text()
+    enable_button = page.get_by_role("button", name="Re-enable Default Admin")
+    expect(enable_button).to_be_visible()
+
+    chosen_password = "RecoveredAdmin!842"
+    enable_button.click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Password").fill(chosen_password)
+    with page.expect_response(
+        lambda response: response.url.endswith("/teacher/enable-default-admin")
+        and response.request.method == "POST"
+    ) as enabled:
+        dialog.get_by_role("button", name="Re-enable").click()
+    assert enabled.value.status == 200, enabled.value.text()
+    expect(enable_button).not_to_be_visible()
+    expect(disable_button).to_be_visible()
+
+    page.locator("aside").get_by_role("link", name="Log out").click()
+    expect(page).to_have_url(re.compile(r".*/welcome(?:\.html)?$"))
+    page.locator("#username").fill("admin")
+    page.locator("#password").fill(chosen_password)
+    page.get_by_role("button", name="Sign In").click()
+    expect(page).to_have_url(re.compile(r".*/static/index(?:\.html)?$"))
+    expect(page.locator("#statStudents")).to_be_visible()
 
 
 def test_resource_upload_edit_soft_delete_survives_reload(
@@ -307,9 +359,7 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     draft_row = _row(page, "courseTable", course_title)
     expect(draft_row).to_be_visible()
     draft_row.locator(".js-edit-course").click()
-    # openEditor is async: it fetches the course, then populateEditor writes the
-    # title into the form. Wait for that to land before typing, otherwise the
-    # in-flight fetch overwrites the revised title and publishes the old one.
+    # Wait for the editor load so it cannot overwrite the revised title.
     expect(page.locator("#courseTitle")).to_have_value(course_title)
     expect(
         page.locator(

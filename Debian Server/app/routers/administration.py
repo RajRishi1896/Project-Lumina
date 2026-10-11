@@ -2,12 +2,12 @@
 import sqlite3
 import uuid
 import asyncio
-import secrets
 from fastapi import APIRouter, Depends, HTTPException
 from app.audit import audit, Action
 from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
-from app.models import TeacherCreate, AdminStudentCreate, StatusResponse, AdminSummary, AdminCreateResponse
-from app.dependencies import hash_password, validate_password_strength, verify_admin
+from app.models import (TeacherCreate, AdminStudentCreate, StatusResponse,
+                        AdminSummary, AdminCreateResponse, PasswordResetRequest)
+from app.dependencies import hash_password, validate_password_strength, verify_admin, invalidate_tokens_for_user
 
 router = APIRouter()
 
@@ -18,13 +18,7 @@ router = APIRouter()
              tags=["Admin"],
              responses={400: {"description": "No teacher profiles exist"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
 async def disable_default_admin(admin_user: str = Depends(verify_admin)):
-    """Disable the default admin account.
-
-    Returns:
-        Status dict indicating success.
-    Raises:
-        HTTPException 400: If no other teacher profiles exist.
-    """
+    """Disable the built-in admin after another admin exists."""
     def _disable_admin(conn):
         """Disable the default admin only if another admin account exists."""
         count = conn.execute("SELECT count(*) FROM users WHERE username != 'admin' AND role = 'admin'").fetchone()[0]
@@ -33,6 +27,7 @@ async def disable_default_admin(admin_user: str = Depends(verify_admin)):
         conn.execute("UPDATE users SET hashed_password = 'DISABLED' WHERE username = 'admin'")
         conn.commit()
     await db_run(_disable_admin)
+    await invalidate_tokens_for_user("admin")
     await audit(action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="account",
                 resource_id="admin", resource_name="default admin", context={"enabled": False})
     return {"status": "success"}
@@ -40,29 +35,18 @@ async def disable_default_admin(admin_user: str = Depends(verify_admin)):
 
 @router.post("/teacher/enable-default-admin", response_model=StatusResponse,
              summary="Enable default admin",
-             description="Re-enables the default admin account by setting its password to the value the admin types. The password is never returned. Without a new_password the account gets a random password nobody knows.",
+             description="Re-enables the default admin account with the password supplied by the administrator. The password is never returned.",
              tags=["Admin"],
              responses={400: {"description": "Weak password"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
-async def enable_default_admin(data: PasswordResetRequest | None = None, admin_user: str = Depends(verify_admin)):
-    """Re-enable the default admin account.
-
-    Args:
-        data: Optional body carrying the new_password the admin types.
-
-    Returns:
-        Status dict indicating success. Never carries a password.
-    """
-    new_password = data.new_password if data else None
-    if new_password:
-        valid, msg = validate_password_strength(new_password)
-        if not valid:
-            raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
-    else:
-        # No password typed: the admin has to run reset_admin.sh or reset again
-        # with a real password. The random secret is never returned.
-        new_password = secrets.token_urlsafe(12)
+async def enable_default_admin(data: PasswordResetRequest, admin_user: str = Depends(verify_admin)):
+    """Re-enable the built-in admin with an administrator-selected password."""
+    new_password = data.new_password
+    valid, msg = validate_password_strength(new_password)
+    if not valid:
+        raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
     hashed = await asyncio.to_thread(hash_password, new_password)
     await db_exec("UPDATE users SET hashed_password = ? WHERE username = 'admin'", (hashed,))
+    await invalidate_tokens_for_user("admin")
     await audit(action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="account",
                 resource_id="admin", resource_name="default admin", context={"enabled": True})
     return {"status": "success"}
@@ -174,24 +158,13 @@ async def create_teacher(data: TeacherCreate, admin_user: str = Depends(verify_a
              tags=["Admin"],
              responses={400: {"description": "Username already exists or creation failed"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
 async def create_student(data: AdminStudentCreate, admin_user: str = Depends(verify_admin)):
-    """Create a new student account (admin action).
-
-    Args:
-        data: AdminStudentCreate payload with username, optional password, name, and grade.
-
-    Returns:
-        Dict with status, username, name, and scholar_id.
-    Raises:
-        HTTPException 400: If the username is already taken.
-    """
+    """Create a student using the administrator-supplied password."""
     display_name = data.name or data.username
     scholar_id = f"LUMINA_01-{uuid.uuid4().hex}"
-    pwd = data.password or secrets.token_urlsafe(12)
-    if data.password:
-        valid, msg = validate_password_strength(data.password)
-        if not valid:
-            raise HTTPException(status_code=400, detail=msg)
-    hashed_pwd = await asyncio.to_thread(hash_password, pwd)
+    valid, msg = validate_password_strength(data.password)
+    if not valid:
+        raise HTTPException(status_code=400, detail=msg)
+    hashed_pwd = await asyncio.to_thread(hash_password, data.password)
     # Race-safe: scholars.username has a UNIQUE index, so a concurrent
     # create with the same username loses the INSERT and gets a 400.
     try:
@@ -204,7 +177,4 @@ async def create_student(data: AdminStudentCreate, admin_user: str = Depends(ver
     await audit(action=Action.CREATE_ACCOUNT, username=admin_user, resource_type="account",
                 resource_id=data.username, resource_name=display_name,
                 target_user=data.username, context={"role": "student"})
-    # ponytail: the auto-generated password is deliberately not returned. An admin
-    # who wants a known password supplies one; otherwise the account is created
-    # with a random secret nobody can read and must be reset with a typed value.
     return {"status": "success", "username": data.username, "name": display_name, "scholar_id": scholar_id}

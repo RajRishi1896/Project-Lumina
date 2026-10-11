@@ -1,7 +1,6 @@
 """Scholar management routes: list, reset password, delete."""
 import asyncio
 import logging
-import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request
 from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
 from app.dependencies import hash_password, validate_password_strength, verify_teacher, verify_admin, invalidate_tokens_for_user
@@ -28,34 +27,18 @@ async def get_scholars(teacher_user: str = Depends(verify_teacher)):
 
 @router.post("/teacher/scholars/reset-password/{scholar_id}", response_model=StatusResponse,
              summary="Reset student password",
-             description="Sets a student's password to the value the teacher types and marks reset_required. The password is never returned. Without a new_password the account gets a random password nobody knows, so it stays locked until a teacher sets one.",
+             description="Sets a student's password to the value the teacher supplies and marks reset_required. The password is never returned.",
              tags=["Teacher"],
              responses={400: {"description": "Weak password or failed to reset"}, 401: {"description": "Unauthorized"}, 404: {"description": "Scholar not found"}})
-async def teacher_reset_student_password(scholar_id: str, data: PasswordResetRequest | None = None, request: Request = None, teacher_user: str = Depends(verify_teacher)):
-    """Reset a scholar's password to a teacher-supplied value.
-
-    Args:
-        scholar_id: The scholar's unique identifier.
-        data: Optional body carrying the new_password the teacher types.
-
-    Returns:
-        Status dict indicating success. Never carries a password.
-    Raises:
-        HTTPException 400: If new_password is weak or the update fails.
-        HTTPException 404: If the scholar does not exist.
-    """
+async def teacher_reset_student_password(scholar_id: str, data: PasswordResetRequest, teacher_user: str = Depends(verify_teacher)):
+    """Reset a student's password to a teacher-selected value."""
     row = await db_fetch_one("SELECT id, username FROM scholars WHERE id = ?", (scholar_id,))
     if not row:
         raise HTTPException(status_code=404, detail="Scholar not found.")  # i18n: user-facing error message
-    new_password = data.new_password if data else None
-    if new_password:
-        valid, msg = validate_password_strength(new_password)
-        if not valid:
-            raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
-    else:
-        # No password typed: lock the account with a random secret the server
-        # never returns. The teacher must reset again with a real password.
-        new_password = secrets.token_urlsafe(12)
+    new_password = data.new_password
+    valid, msg = validate_password_strength(new_password)
+    if not valid:
+        raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
     hashed = await asyncio.to_thread(hash_password, new_password)
     try:
         await db_exec(
