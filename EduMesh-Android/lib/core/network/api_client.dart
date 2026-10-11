@@ -69,7 +69,6 @@ class ApiClient {
       receiveTimeout: const Duration(seconds: 30),
       sendTimeout: const Duration(seconds: 15),
     ));
-    if (kDebugMode) dio.interceptors.add(LogInterceptor());
     dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
         // Fail closed: without a pinned CA there is no way to authenticate the
