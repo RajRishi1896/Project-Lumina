@@ -12,18 +12,12 @@ import 'package:edumesh_android/l10n/app_localizations.dart';
 
 import 'flashcard_flip_card.dart';
 
-/// Runs a review session over the due cards of one flashcard deck.
-///
-/// Each card is shown front-first and flips on tap with a short Y-rotation
-/// (architect-approved exception to the animation ban, scoped to this card).
-/// After the reveal the student grades the card with one of the four SM-2
-/// buttons, which writes the review state through [FlashcardService].
+/// A flashcard review session with saved SM-2 grades.
 class FlashcardStudyPage extends StatefulWidget {
   /// The id of the deck whose due cards are reviewed.
   final String deckId;
 
-  /// When true, study all cards in random order (full review).
-  /// When false, only study cards that are due today.
+  /// Whether every card is reviewed instead of only today's due cards.
   final bool studyAll;
 
   /// Creates the flashcard study page for [deckId].
@@ -40,25 +34,22 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
   int _index = 0;
   bool _loading = true;
 
-  /// Logical reveal state; tracked separately from the controller value so
-  /// taps during a mid-flight animation still toggle to the opposite side.
+  // Tracks the target face while the flip is still moving.
   bool _flipped = false;
 
-  /// Architect-approved flip animation, scoped to the study card:
-  /// 160 ms Y-rotation, easeOut, center-aligned, conservative perspective.
-  /// ponytail: lives here (not flashcard_flip_card.dart) because the study
-  /// page drives flip timing for SM-2 grade buttons and card transitions.
-  late final AnimationController _flipController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 160),
-    value: 0,
-  );
+  /// Keeps flip timing aligned with the grading controls.
+  late final AnimationController _flipController;
 
   bool get _finished => !_loading && (_session.isEmpty || _index >= _session.length);
 
   @override
   void initState() {
     super.initState();
+    _flipController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 160),
+      value: 0,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
@@ -89,8 +80,7 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
   }
 
   void _flip() {
-    // The global setting plus reduced motion both force an instant swap;
-    // otherwise run the approved 160 ms flip.
+    // Reduced motion and the global setting disable the approved flip.
     final animate = LuminaTransitions.enabled(context);
     _flipped = !_flipped;
     final target = _flipped ? 1.0 : 0.0;
