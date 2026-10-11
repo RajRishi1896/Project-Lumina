@@ -332,7 +332,6 @@ def init_db():
         logging.info("=" * 50)
         logging.info("  DEFAULT ADMIN ACCOUNT CREATED")
         logging.info("  Username: admin")
-        logging.info("  Password: lumina2026")
         logging.info("  Change the password immediately via Dashboard > Settings")
         logging.info("=" * 50)
     except sqlite3.IntegrityError:
