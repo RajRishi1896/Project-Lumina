@@ -14,7 +14,7 @@ def main() -> int:
     sources = [REPO_ROOT / name for name in sys.argv[1:]]
     if not sources:
         sources = list(SERVER_ROOT.glob("*.py"))
-        for directory in ("app", "tests", "e2e"):
+        for directory in ("app", "scripts", "tests", "e2e"):
             sources.extend((SERVER_ROOT / directory).rglob("*.py"))
     for source in sorted(sources):
         try:
