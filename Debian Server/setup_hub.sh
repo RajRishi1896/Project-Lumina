@@ -17,7 +17,7 @@ echo "-----------------------------------"
 
 # 1. Update and Install Core Dependencies
 echo "[INFO] Installing System dependencies..."
-PACKAGES=(python3 python3-pip python3-venv dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3)
+PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3)
 MISSING_PACKAGES=()
 for package in "${PACKAGES[@]}"; do
     if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
@@ -114,13 +114,14 @@ if "$HUB_DIR/venv/bin/python" "$HUB_DIR/scripts/make_hub_cert.py"; then
         && update-ca-certificates \
         || echo "[WARNING] Could not install the hub CA into the OS trust store; browsers here will warn."
 else
-    echo "[WARNING] TLS material not generated; the hub will serve plaintext HTTP."
+    echo "[ERROR] TLS material generation failed; refusing to start the hub over plaintext HTTP."
+    exit 1
 fi
 
 systemctl daemon-reload
 systemctl stop lumina-hub 2>/dev/null || true
 systemctl enable lumina-hub 2>/dev/null || true
-systemctl start lumina-hub 2>/dev/null || true
+systemctl start lumina-hub
 echo "[INFO] Lumina Hub service started"
 
 # 7b. Install console QR banner via /etc/issue (shows before login prompt)
