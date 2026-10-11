@@ -3,11 +3,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+import ssl
 import sqlite3
 
 import httpx
 
-from tests.live_hub import ADMIN_PASSWORD, ADMIN_USERNAME, LiveHub
+from tests.live_hub import ADMIN_PASSWORD, ADMIN_USERNAME, LiveHub, start_hub
 
 
 def _register(hub: LiveHub, username: str) -> dict:
@@ -33,6 +34,66 @@ def _admin_token(hub: LiveHub) -> str:
 def _successful(response: httpx.Response) -> dict:
     assert response.is_success, f"{response.status_code}: {response.text}"
     return response.json()
+
+
+def test_tls_launcher_login_and_plaintext_probe_flow() -> None:
+    with start_hub(tls=True) as hub:
+        assert hub.ca_path is not None
+        assert hub.probe_url is not None
+        with httpx.Client(
+            base_url=hub.url,
+            verify=ssl.create_default_context(cafile=str(hub.ca_path)),
+            timeout=10,
+            trust_env=False,
+        ) as secure:
+            login = secure.post(
+                "/token",
+                data={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+            )
+            assert login.status_code == 200, login.text
+            cookie = login.headers.get("set-cookie", "").lower()
+            assert "lumina_session=" in cookie
+            assert "; secure" in cookie
+            whoami = secure.get("/whoami")
+            assert whoami.status_code == 200
+            assert whoami.json()["role"] == "admin"
+
+        with httpx.Client(
+            base_url=hub.probe_url,
+            timeout=10,
+            trust_env=False,
+            follow_redirects=False,
+        ) as plain:
+            for path, status, body in (
+                ("/generate_204", 204, b""),
+                ("/connecttest.txt", 200, b"Microsoft Connect Test"),
+                ("/ncsi.txt", 200, b"Microsoft NCSI"),
+                (
+                    "/hotspot-detect.html",
+                    200,
+                    b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>",
+                ),
+            ):
+                response = plain.get(path)
+                assert response.status_code == status, path
+                assert response.content == body, path
+
+            ca = plain.get("/tls/hub-ca.crt")
+            assert ca.status_code == 200
+            downloaded_ca = ssl.create_default_context(cadata=ca.text)
+            with httpx.Client(
+                base_url=hub.url,
+                verify=downloaded_ca,
+                timeout=10,
+                trust_env=False,
+            ) as pinned:
+                assert pinned.get("/ping").status_code == 200
+
+            redirect = plain.get("/whoami?source=plain-http-probe&next=%2Fapi")
+            assert redirect.status_code == 302
+            assert redirect.headers["location"] == (
+                hub.url + "/whoami?source=plain-http-probe&next=%2Fapi"
+            )
 
 
 def _make_quiz_course(

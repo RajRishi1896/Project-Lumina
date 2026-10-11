@@ -13,9 +13,11 @@ development and tests simple.
 """
 
 import asyncio
-import sys
+import socket
 
 import uvicorn
+from starlette.datastructures import URL
+from starlette.responses import RedirectResponse, Response
 
 from app.api import app
 from app.tls_config import cert_paths, is_configured
@@ -43,24 +45,39 @@ PROBE_BODIES = {
 
 async def _probe_app(scope, receive, send):
     """Answer OS connectivity probes, serve the CA, redirect everything else."""
+    if scope["type"] == "websocket":
+        await send({"type": "websocket.close", "code": 1008})
+        return
     if scope["type"] != "http":
-        await _probe_app_default(scope, receive, send)
         return
 
     path = scope["path"]
     if path == CA_ROUTE:
-        await _probe_app_ca(send)
+        await _probe_app_ca(scope, receive, send)
         return
     match = PROBE_BODIES.get(path)
     if match is None:
-        authority = dict(scope["headers"]).get(b"host", b"lumina.hub").decode()
-        # The Host header carries this listener's port; drop it so the redirect
-        # names the HTTPS port instead of "host:8080:8000".
-        host = authority.rsplit(":", 1)[0] if ":" in authority else authority
-        await _probe_app_redirect(f"https://{host}:{PORT}{path}", scope, receive, send)
+        authority = dict(scope["headers"]).get(b"host", b"lumina.hub")
+        host = URL(f"http://{authority.decode('latin-1')}").hostname or "lumina.hub"
+        if ":" in host:
+            host = f"[{host}]"
+        raw_path = scope.get("raw_path", path.encode("utf-8"))
+        query = scope.get("query_string", b"")
+        location = (
+            f"https://{host}:{PORT}".encode("ascii") + raw_path
+            + (b"?" + query if query else b"")
+        ).decode("latin-1")
+        await RedirectResponse(location, status_code=302)(scope, receive, send)
         return
     status, body, content_type = match
-    await _probe_app_response(status, body, content_type, send)
+    await Response(
+        body.encode(),
+        status_code=status,
+        headers={
+            "cache-control": "no-store",
+            **({"content-type": content_type} if content_type else {}),
+        },
+    )(scope, receive, send)
 
 
 def _read_ca_certificate() -> str:
@@ -71,94 +88,96 @@ def _read_ca_certificate() -> str:
         return ""
 
 
-async def _probe_app_ca(send):
+async def _probe_app_ca(scope, receive, send):
     """Serve the hub CA certificate so a client can pin it on first contact."""
     pem = await asyncio.to_thread(_read_ca_certificate)
     if not pem:
-        await _probe_app_response(404, "Not Found", "text/plain", send)
-        return
-    await _probe_app_response(200, pem, "application/x-x509-ca-cert", send)
+        response = Response(
+            "Not Found",
+            status_code=404,
+            media_type="text/plain",
+            headers={"cache-control": "no-store"},
+        )
+    else:
+        response = Response(
+            pem,
+            media_type="application/x-x509-ca-cert",
+            headers={"cache-control": "no-store"},
+        )
+    await response(scope, receive, send)
 
 
-async def _probe_app_response(status, body, content_type, send):
-    """Send one complete response."""
-    payload = body.encode()
-    await send({
-        "type": "http.response.start",
-        "status": status,
-        "headers": [
-            (b"content-type", content_type.encode()),
-            (b"content-length", str(len(payload)).encode()),
-            (b"cache-control", b"no-store"),
-        ],
-    })
-    if payload:
-        await send({"type": "http.response.body", "body": payload})
-
-
-async def _probe_app_redirect(location, scope, receive, send):
-    """Send a 302 pointing the caller at the HTTPS port."""
-    await send({
-        "type": "http.response.start",
-        "status": 302,
-        "headers": [
-            (b"location", location.encode()),
-            (b"content-length", b"0"),
-        ],
-    })
-    await send({"type": "http.response.body", "body": b""})
-
-
-async def _probe_app_default(scope, receive, send):
-    """Complete non-HTTP scopes so Uvicorn's protocol handling stays quiet."""
-    if scope["type"] == "lifespan":
-        while True:
-            message = await receive()
-            if message["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
-            elif message["type"] == "lifespan.shutdown":
-                await send({"type": "lifespan.shutdown.complete"})
-                return
-
-
-async def _serve_probe(config):
-    """Run the probe listener, tolerating a busy port."""
-    try:
-        await uvicorn.Server(config).serve()
-    except OSError as error:
-        sys.stderr.write(f"Captive-portal probe listener disabled: {error}\n")
-
-
-async def _serve(config, probe_config):
+async def _serve(
+    config,
+    probe_config,
+    listeners: tuple[socket.socket, socket.socket] | None = None,
+):
     """Serve HTTPS on the hub port and probes on the plaintext port."""
-    await asyncio.gather(
-        uvicorn.Server(config).serve(),
-        _serve_probe(probe_config),
+    hub_server = uvicorn.Server(config)
+    probe_server = uvicorn.Server(probe_config)
+    servers = (hub_server, probe_server)
+    sockets = listeners or (None, None)
+    tasks = (
+        asyncio.create_task(hub_server.serve(
+            sockets=[sockets[0]] if sockets[0] is not None else None,
+        )),
+        asyncio.create_task(probe_server.serve(
+            sockets=[sockets[1]] if sockets[1] is not None else None,
+        )),
     )
 
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        # Stop both listeners if either exits, then let each Uvicorn server
+        # close connections and run the app lifespan shutdown.
+        for server in servers:
+            server.should_exit = True
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
-def _base_config(port):
+
+def _base_config(
+    port,
+    *,
+    server_app=app,
+    lifespan="auto",
+    ssl_keyfile=None,
+    ssl_certfile=None,
+):
     """Return the shared Uvicorn configuration for both listeners."""
     return uvicorn.Config(
-        app=app,
+        app=server_app,
         host=HOST,
         port=port,
         reload=False,
         timeout_keep_alive=60,
         access_log=False,
-        lifespan="off" if port == PROBE_PORT else "auto",
+        lifespan=lifespan,
+        ssl_keyfile=ssl_keyfile,
+        ssl_certfile=ssl_certfile,
     )
 
 
-def main() -> int:
-    """Start the hub. CLI flags are ignored: systemd passes --no-banner."""
+def main(
+    listeners: tuple[socket.socket, socket.socket] | None = None,
+) -> int:
+    """Start the hub. A pre-bound HTTPS/probe pair supports isolated tests."""
     if is_configured():
         key, cert = cert_paths().server_files()
-        asyncio.run(_serve(
-            _base_config(PORT).load(),
+        hub_config = _base_config(
+            PORT,
             ssl_keyfile=str(key),
             ssl_certfile=str(cert),
-        ))
+        )
+        probe_config = _base_config(
+            PROBE_PORT,
+            server_app=_probe_app,
+            lifespan="off",
+        )
+        asyncio.run(_serve(hub_config, probe_config, listeners))
         return 0
     uvicorn.run(app, host=HOST, port=PORT, reload=False, timeout_keep_alive=60, access_log=False)
     return 0

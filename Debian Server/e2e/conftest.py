@@ -22,11 +22,22 @@ def chromium_browser() -> Iterator[Browser]:
 
 
 @pytest.fixture
+def live_hub():
+    """Run browser journeys through the production TLS launcher."""
+    from tests.live_hub import start_hub
+
+    with start_hub(tls=True) as hub:
+        yield hub
+
+
+@pytest.fixture
 def browser_context(chromium_browser: Browser) -> Iterator[BrowserContext]:
     """Give each journey an isolated cookie jar and desktop viewport."""
     context = chromium_browser.new_context(
         viewport={"width": 1280, "height": 900},
         locale="en-US",
+        # The test CA is ephemeral; the HTTP TLS workflow checks certificate trust.
+        ignore_https_errors=True,
     )
     try:
         yield context
