@@ -5,6 +5,7 @@ Creates ``data/tls/hub-ca.{key,crt}`` and ``data/tls/hub.{key,crt}`` using the
 system ``openssl`` binary, so no new Python dependency is needed on a hub.
 Both private keys are written with mode 600. The run is idempotent: existing
 material that is still valid for at least 30 more days is left untouched.
+Ordinary renewal preserves the local CA; --force intentionally rotates it.
 
 Usage:
     venv/bin/python scripts/make_hub_cert.py [--force]
@@ -27,7 +28,7 @@ import time
 HUB_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HUB_ROOT))
 
-from app.tls_config import cert_paths, tls_dir  # noqa: E402
+from app.tls_config import CertPaths, cert_paths, tls_dir  # noqa: E402
 
 CA_DAYS = 3650
 SERVER_DAYS = 825
@@ -93,10 +94,38 @@ def _is_current(binary: str) -> bool:
     ).returncode == 0
 
 
-def _generate(binary: str) -> None:
-    """Create the CA, then the server certificate signed by it."""
+def _generate(binary: str, *, rotate_ca: bool = False) -> None:
+    """Create or renew the server certificate, rotating the CA only on request."""
     paths = cert_paths()
-    tls_dir().mkdir(parents=True, exist_ok=True)
+    directory = tls_dir()
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
+
+    has_ca_key = paths.ca_key.is_file()
+    has_ca_cert = paths.ca_cert.is_file()
+    has_leaf = paths.key.exists() or paths.cert.exists()
+    if not rotate_ca and has_ca_key != has_ca_cert:
+        raise SystemExit("TLS CA files are incomplete; inspect them and use --force to rotate the CA")
+    if not rotate_ca and not has_ca_key and has_leaf:
+        raise SystemExit("TLS leaf exists without its CA; inspect it and use --force to rotate the CA")
+    create_ca = rotate_ca or not has_ca_key
+
+    # OpenSSL creates private files under this restrictive mask. Tighten any
+    # existing key first because truncating it would preserve its old mode.
+    for key in (paths.ca_key, paths.key):
+        if key.exists():
+            key.chmod(0o600)
+    previous_umask = os.umask(0o077)
+    try:
+        _generate_files(binary, paths, create_ca)
+    finally:
+        os.umask(previous_umask)
+    for key in (paths.ca_key, paths.key):
+        key.chmod(0o600)
+
+
+def _generate_files(binary: str, paths: CertPaths, create_ca: bool) -> None:
+    """Write certificate material after checking CA rotation policy."""
     with tempfile.TemporaryDirectory() as scratch:
         request = Path(scratch) / "hub.csr"
         extensions = Path(scratch) / "hub.ext"
@@ -107,13 +136,14 @@ def _generate(binary: str) -> None:
             f"subjectAltName={_subject_alt_names()}\n",
             encoding="utf-8",
         )
-        _run(
-            binary, "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
-            "-days", str(CA_DAYS), "-keyout", str(paths.ca_key),
-            "-out", str(paths.ca_cert), "-subj", "/CN=Lumina Hub Local CA/O=Project Lumina",
-            "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
-            "-addext", "keyUsage=critical,keyCertSign,cRLSign",
-        )
+        if create_ca:
+            _run(
+                binary, "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
+                "-days", str(CA_DAYS), "-keyout", str(paths.ca_key),
+                "-out", str(paths.ca_cert), "-subj", "/CN=Lumina Hub Local CA/O=Project Lumina",
+                "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+            )
         _run(
             binary, "req", "-newkey", "rsa:2048", "-sha256", "-nodes",
             "-keyout", str(paths.key), "-out", str(request), "-subj", "/CN=lumina.hub",
@@ -124,14 +154,12 @@ def _generate(binary: str) -> None:
             "-set_serial", str(int(time.time())), "-extfile", str(extensions),
             "-out", str(paths.cert),
         )
-    for key in (paths.ca_key, paths.key):
-        key.chmod(0o600)
 
 
 def main() -> int:
     """Generate TLS material when needed, then report where it landed."""
     parser = argparse.ArgumentParser(description="Generate the hub CA and HTTPS certificate.")
-    parser.add_argument("--force", action="store_true", help="regenerate even if current material is valid")
+    parser.add_argument("--force", action="store_true", help="rotate the CA and regenerate all TLS material")
     args = parser.parse_args()
 
     # The server resolves every path from its working directory; match it so
@@ -142,8 +170,8 @@ def main() -> int:
     if not args.force and _is_current(binary):
         sys.stdout.write(f"TLS material already valid: {paths.cert}\n")
     else:
-        _generate(binary)
-        sys.stdout.write(f"Generated CA:   {paths.ca_cert}\nGenerated cert: {paths.cert}\n")
+        _generate(binary, rotate_ca=args.force)
+        sys.stdout.write(f"CA:             {paths.ca_cert}\nGenerated cert: {paths.cert}\n")
     sys.stdout.write(f"Valid until: {_expiry(binary, paths.cert)}\n")
     return 0
 
