@@ -250,14 +250,9 @@ class ApiClient {
 
   static String _caStorageKey(String host) => 'lumina_hub_ca_pem_$host';
 
-  /// Fetches the hub's CA certificate over the plaintext probe port and
-  /// returns its PEM, or null when [host] is not a hub.
+  /// Fetches the hub CA over HTTP to establish TLS trust.
   ///
-  /// Plaintext is unavoidable for this single call: the CA is what makes every
-  /// later request verifiable. It is therefore the one place an attacker on
-  /// the hotspot could answer with their own certificate and have it pinned.
-  /// ponytail: ceiling — the trust window is exactly this fetch. Ship the CA
-  /// inside the APK to close it, or hand the phone the .crt out of band.
+  /// This unauthenticated first-contact fetch carries the accepted TOFU risk.
   static Future<String?> _fetchHubCertificate(String host,
       {Duration timeout = const Duration(seconds: 5)}) async {
     final client = HttpClient();
@@ -266,7 +261,8 @@ class ApiClient {
           .getUrl(Uri.parse('http://$host:$_probePort$_caPath'))
           .timeout(timeout);
       final response = await request.close().timeout(timeout);
-      final body = await response.transform(utf8.decoder).join();
+      final body =
+          await response.transform(utf8.decoder).join().timeout(timeout);
       if (response.statusCode != 200 ||
           !body.contains('-----BEGIN CERTIFICATE-----')) {
         return null;
@@ -275,39 +271,29 @@ class ApiClient {
     } catch (_) {
       return null;
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 
   static SecurityContext _trustContext(String pem) {
     final context = SecurityContext();
-    // Full chain and hostname validation: the pinned CA is an anchor, never a
-    // way to skip verification. setTrustedCertificates takes a file path, so
-    // the PEM content goes in through the bytes variant.
+    // The pinned CA validates the chain and hostname; it does not bypass checks.
     context.setTrustedCertificatesBytes(utf8.encode(pem));
     return context;
   }
 
-  /// Installs [pem] as the trust anchor for [host] and records the pin.
-  ///
-  /// Shared by trust-on-first-use and [pinHubCertificateForTesting] so both
-  /// build the same [SecurityContext] and, when [store] is set, persist into
-  /// the same [FlutterSecureStorage] slot.
   static Future<void> _trustAndStore(String host, String pem,
       {bool store = true}) async {
-    _securityContext = _trustContext(pem);
-    _pinnedHost = host;
-    certificateError = null;
+    final context = _trustContext(pem);
     if (store) {
       await _secureStorage.write(key: _caStorageKey(host), value: pem);
     }
+    _securityContext = context;
+    _pinnedHost = host;
+    certificateError = null;
   }
 
-  /// Pins the hub's CA the first time a hub is contacted and builds the
-  /// [SecurityContext] every later request is validated against.
-  ///
-  /// Throws [StateError] when the certificate cannot be fetched; callers keep
-  /// [certificateError] set so requests fail closed instead of retrying.
+  /// Pins the CA for the selected hub; requests stay blocked if pinning fails.
   static Future<void> _pinHubCertificate() async {
     final host = Uri.parse(_baseUrl).host;
     final key = _caStorageKey(host);
@@ -317,19 +303,13 @@ class ApiClient {
     if (pem == null) {
       certificateError =
           'Could not fetch the hub certificate from port $_probePort. Check '
-          'that you are connected to the hub WiFi, then reopen the app.';
+          'that you are connected to the hub WiFi, then try again.';
       throw StateError(certificateError!);
     }
     await _trustAndStore(host, pem, store: stored == null);
   }
 
-  /// Installs a hub CA that the test harness supplied out of band.
-  ///
-  /// Integration tests only, and the same trust path production uses: the PEM
-  /// lands in the trust-on-first-use [FlutterSecureStorage] slot and builds the
-  /// same [SecurityContext], so later requests are validated against it for
-  /// real. Nothing here relaxes verification, and an app that never calls this
-  /// still fails closed without a pin.
+  /// Pins the supplied CA for integration tests that exercise HTTPS.
   @visibleForTesting
   static Future<void> pinHubCertificateForTesting(
       String host, String pem) async {
@@ -395,7 +375,8 @@ class ApiClient {
   static Future<String?> _mdnsDiscover() async {
     final client = MDnsClient();
     try {
-      await client.start();
+      // Socket stream errors bypass this catch when WiFi disconnects.
+      await client.start(onError: (Object _) => client.stop());
       final ptr = await client
           .lookup<PtrResourceRecord>(
               ResourceRecordQuery.serverPointer(_mdnsServiceType))
@@ -594,7 +575,10 @@ class ApiClient {
     try {
       final mdnsUrl = await _mdnsDiscover();
       final replacement = mdnsUrl ?? (force ? _gatewayFallback : null);
-      if (replacement != null && replacement != _baseUrl) {
+      if (replacement == _baseUrl) {
+        // Retry a failed first pin after connectivity returns at the same IP.
+        if (certificateError != null) await _pinHubCertificate();
+      } else if (replacement != null) {
         _baseUrl = replacement;
         _dio.options.baseUrl = _baseUrl;
         final prefs = await SharedPreferences.getInstance();
