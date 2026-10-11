@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlparse
 
 import fitz
@@ -20,6 +21,7 @@ import httpx
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+FLASHCARD_JOURNEY = "flashcard submission survives hub outage and database reopen then replays"
 sys.path.insert(0, str(REPO_ROOT / "Debian Server"))
 from tests.live_hub import LiveHub, start_hub
 
@@ -74,7 +76,7 @@ def stop_test_process(process: subprocess.Popen) -> None:
     process.wait(timeout=15)
 
 
-def verify_submission(hub: LiveHub, *, single_journey: bool) -> None:
+def verify_submission(hub: LiveHub, *, expect_submission: bool) -> None:
     """Check the received payload without adding a test-only application API."""
     with closing(sqlite3.connect(hub.database)) as database:
         rows = database.execute(
@@ -82,13 +84,49 @@ def verify_submission(hub: LiveHub, *, single_journey: bool) -> None:
             "JOIN scholars u ON u.id = s.student_id WHERE s.title = ?",
             ("E2E offline replay deck",),
         ).fetchall()
-    if single_journey and not rows:
+    if not expect_submission and not rows:
         return
     assert len(rows) == 1, "Offline replay must create exactly one submission."
     assert rows[0][1] == "e2e_student_a"
     assert json.loads(rows[0][0]) == [{
         "front": "What must survive reconnect?", "back": "The saved answer.",
     }]
+
+
+def prepare_emulator_network(adb_command: list[str]) -> None:
+    """Require a default route, connecting the visible open test AP if needed."""
+    deadline = time.monotonic() + 30
+
+    def read(*arguments: str) -> str:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return subprocess.run(
+            [*adb_command, "shell", *arguments], capture_output=True, text=True,
+            timeout=min(5, remaining), check=True,
+        ).stdout
+
+    def connected() -> bool:
+        network = re.search(r"Active default network:\s+(\S+)", read("dumpsys", "connectivity"))
+        return bool(network and network.group(1) != "none")
+
+    try:
+        if connected():
+            return
+        read("cmd", "wifi", "start-scan")
+        connecting = False
+        while time.monotonic() < deadline:
+            if not connecting:
+                scan = read("cmd", "wifi", "list-scan-results")
+                if re.search(r"\bAndroidWifi\s+\[ESS\]\s*$", scan, re.MULTILINE):
+                    read("cmd", "wifi", "connect-network", "AndroidWifi", "open")
+                    connecting = True
+            if connected():
+                return
+            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+    except (TimeoutError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        pass
+    raise SystemExit("Connect the disposable emulator to AndroidWifi; network setup did not finish.")
 
 
 def main() -> None:
@@ -115,6 +153,7 @@ def main() -> None:
     )
     if emulator.stdout.strip() != "1":
         parser.error("The selected device is not an Android emulator.")
+    prepare_emulator_network(adb_command)
     with tempfile.TemporaryDirectory(prefix="lumina-android-e2e-") as temporary:
         with start_hub(Path(temporary) / "hub", tls=True) as hub:
             resource_id = seed_students_and_lesson(hub)
@@ -140,18 +179,27 @@ def main() -> None:
                 ]
                 if arguments.plain_name:
                     command.extend(["--plain-name", arguments.plain_name])
+                if os.name == "nt":
+                    command = (
+                        f'"{os.environ.get("COMSPEC", "cmd.exe")}" /d /s /c '
+                        f'"{subprocess.list2cmdline(command)}"'
+                    )
                 process = subprocess.Popen(
                     command, cwd=REPO_ROOT / "EduMesh-Android",
                     start_new_session=os.name != "nt",
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                    stdout=sys.stdout, stderr=sys.stderr,
                 )
                 try:
                     result = process.wait(timeout=arguments.timeout)
                 finally:
                     stop_test_process(process)
                 if result:
-                    raise subprocess.CalledProcessError(result, command)
-                verify_submission(hub, single_journey=arguments.plain_name is not None)
+                    raise SystemExit(f"Flutter integration tests exited with status {result}.")
+                # Match Flutter's plain-name substring filter for the backend check.
+                verify_submission(hub, expect_submission=(
+                    arguments.plain_name is None or arguments.plain_name in FLASHCARD_JOURNEY
+                ))
             finally:
                 subprocess.run(
                     [*adb_command, "reverse", "--remove", forward],
