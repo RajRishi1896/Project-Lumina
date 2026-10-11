@@ -1,37 +1,12 @@
 #!/bin/bash
-# Purpose: Emergency admin password reset. Resets to default password,
-#          hashes it with bcrypt, and updates the database.
+# Purpose: Set a chosen password for the built-in admin and revoke its sessions.
 # Usage:   sudo bash ./reset_admin.sh
-# Args:    None
-# Idempotent: Yes, always resets to the default password regardless of the
-#             current state.
-set -e
+# Args:    None.
+# Idempotent: No; each run changes the password and revokes admin tokens.
+# A DISABLED password is restored; the account must still have role admin.
+set -euo pipefail
 
-echo "[WARNING] Initiating Emergency Password Reset..."
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
-# Ensure we are in the correct directory
-cd "$(dirname "$0")"
-
-./venv/bin/python3 -c '
-import sqlite3
-import bcrypt
-
-default_pwd = "lumina2026"
-print("Generating secure hash...")
-hashed = bcrypt.hashpw(default_pwd.encode(), bcrypt.gensalt()).decode()
-
-try:
-    print("Connecting to Hub Database...")
-    conn = sqlite3.connect("data/hub.db")
-    c = conn.cursor()
-    c.execute("UPDATE users SET hashed_password = ? WHERE username = ?", (hashed, "admin"))
-    conn.commit()
-    conn.close()
-
-    print(f"\n[SUCCESS] Admin password has been reset.")
-    print(f"  Password: {default_pwd}")
-    print("You can now log into the Dashboard.")
-except Exception as e:
-    print(f"\n[ERROR] Could not reset password. {e}")
-'
-read -p "Press Enter to close..."
+exec ./venv/bin/python3 -m app.admin_password_reset
