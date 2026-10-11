@@ -119,6 +119,11 @@ class ApiClient {
           return;
         }
         if (error.response?.statusCode == 401) {
+          // An anonymous request has no session to refresh or invalidate.
+          if (!error.requestOptions.headers.containsKey('Authorization')) {
+            handler.next(error);
+            return;
+          }
           final path = error.requestOptions.path;
           // Auth/logout endpoints must bypass the refresh queue: a 401 on
           // /logout re-entering this interceptor would await the completer
