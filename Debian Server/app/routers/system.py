@@ -28,7 +28,9 @@ async def _error_response(reason: str) -> HTMLResponse:
         "session_expired": ("Session Expired", "Your session has expired. Please log in again.", "expired", "Session Expired"),  # i18n: error page title and message
     }
     title, message, badge_cls, badge_text = reasons.get(reason, ("Error", "An error occurred.", "notfound", "Error"))
+    page_reason = reason if reason in reasons else "access_denied"
     content = content.replace("{{TITLE}}", title).replace("{{MESSAGE}}", message).replace("{{BADGE}}", badge_cls).replace("{{BADGE_TEXT}}", badge_text)
+    content = content.replace('data-error-reason=""', f'data-error-reason="{page_reason}"', 1)
     return HTMLResponse(content, status_code={
         "not_found": 404, "access_denied": 403, "session_expired": 401
     }.get(reason, 500))
