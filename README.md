@@ -44,7 +44,7 @@ Two independent codebases form the system: a Flutter Android client (`EduMesh-An
 
 **Why it exists.** Existing LMS platforms assume always-on broadband and one device per student. The environment this target provides neither. The project instead assumes nothing: no internet, one laptop for an entire school, content delivered by USB stick, and progress synchronized in the brief window a phone is near the hub. The PoC proved the architecture works; it is not a product roadmap.
 
-**Current maturity.** The original proof of concept shipped. The current source changes address profile isolation, offline recovery, authentication, quiz grading, web authoring, and deployment safety. Server, Flutter unit/widget, browser, and Android suites pass locally. Debian restore and physical hotspot changes still await validation on Linux. See the [validation status](#validation-status) before deploying these changes. The 250-concurrent-student target remains a design figure validated only at small scale.
+**Current maturity.** The original proof of concept shipped. The current source changes address profile isolation, offline recovery, authentication, quiz grading, web authoring, and deployment safety. Server, Flutter unit/widget, browser, and Android suites pass locally. Debian restore and physical hotspot changes still await validation on Linux. See the [validation status](#validation-status) before deploying these changes. The 250-concurrent-student target remains a design figure; no representative load test validates it.
 
 ---
 
@@ -81,13 +81,13 @@ Two independent codebases form the system: a Flutter Android client (`EduMesh-An
 - **Mutation queue.** `MutationQueue` persists profile updates, activity events, and quiz submissions when the hub is unreachable and replays them on reconnect. Permanent rejections and exhausted retries are removed and logged. Course unenrollment still requires a connection to update the server.
 - **Connectivity monitor.** Hybrid detection: `connectivity_plus` platform events for instant notification, plus a 30-second HTTP `/ping` heartbeat with a 4-second timeout. Reconnect flushes pending downloads, mutations, and the catalog cache.
 - **Profile isolation.** Each profile gets its own SQLite file (`lumina_{userId}.db`) and download directory. Startup restores the saved database profile before background services begin. Profile switches suspend in-flight work before changing credentials and storage, so late responses cannot write into the next student's profile.
-- **Offline quiz grading.** Authenticated quiz downloads include answer keys for offline grading; anyone with a downloaded quiz can inspect its key. Quiz attempts persist locally and sync on reconnect, when the server grades the answers independently. The timer pauses when the app backgrounds and resumes when the student returns.
+- **Offline quiz grading.** Authenticated quiz downloads include answer keys for offline grading; anyone with a downloaded quiz can inspect its key. Attempts persist locally and sync on reconnect. The server grades the submitted version against its saved definition and enforces the current attempt limit; replaying an existing attempt does not use another attempt. Retained older versions remain selectable, so this is not a tamper-proof exam system. Unknown versions return 409; definitions lost before version history was introduced cannot be reconstructed. The timer pauses when the app backgrounds and resumes when the student returns.
 
 **Content experience**
 
 - **Course browser and player.** Browse, enroll, and track progress through structured courses. Courses contain resources organized into ordered topics with teacher-authored quizzes.
 - **Flashcards.** SM-2 spaced-repetition decks with a dedicated library, deck details, editor, and tap-to-flip study mode; teachers create decks and review submissions on the web dashboard. Optional subtle animations ship behind a Settings toggle (off by default).
-- **Video with picture-in-picture.** `MiniPlayerController` is a process-wide singleton. Minimizing playback continues in a mini overlay; closing it disposes the `VideoPlayerController`. Videos stream over HTTPS with Range support for seeking; the server honors Range on media endpoints and never transcodes.
+- **Video with picture-in-picture.** Minimizing playback continues in native PiP or a mini overlay. Reopening the overlay transfers its controller to the fullscreen page; closing the owner disposes it. Course completion stays attached across those handoffs. Native streaming validates the pinned hub CA and hostname; other hosts retain platform trust. Videos support Range seeking without server transcoding.
 - **PDF viewer.** `pdfx` with pinch-to-zoom and zoom buttons (0.25x steps). Page position persists to `SharedPreferences`; a 6-column page grid provides rapid navigation.
 - **ZIM article browser.** Archive browsing requests 50 articles; `/zim/articles` permits up to 500, while `/zim/search` permits up to 100 results. Downloaded articles are saved as `index.html` plus separate asset files for offline rendering.
 - **Search recommendations.** An on-device scorer ranks resources locally for the "Recommended for You" row.
@@ -96,7 +96,7 @@ Two independent codebases form the system: a Flutter Android client (`EduMesh-An
 
 - **Triple data fallback.** Every resource lookup tries the server API, then the `CatalogService` SQLite cache, then the local downloads table.
 - **Staleness detection.** Before opening a local file the app compares cached mtime with the server and re-downloads when outdated.
-- **Token renewal.** Authenticated 401 responses attempt renewal through a 7-day refresh token and then a 365-day persistent key before local logout. Anonymous failures leave the login generation unchanged; 403 responses do not trigger renewal. The server atomically checks expiry and consumes each refresh token or persistent key once. Logout accepts a session cookie or Bearer token, revokes that user's tokens, and deletes the browser cookie on a 303 redirect.
+- **Token renewal.** Authenticated 401 responses attempt renewal through a 7-day refresh token and then a 365-day persistent key before local logout. Anonymous failures leave the login generation unchanged; 403 responses do not trigger renewal. The server atomically checks expiry and consumes each refresh token or persistent key once. Logout requires a live session or renewal credential, revokes that account's tokens, and clears the browser cookie on a 303 redirect. Expired access tokens alone cannot revoke a live account.
 - **Keystore recovery.** Failed reads do not block the login screen. After repeated profile-list read failures, recovery removes only that list key and keeps unrelated secure-storage entries. Previously saved profiles may need to sign in again.
 
 **UX and accessibility**
@@ -122,7 +122,7 @@ Operational details:
 
 ### Web dashboard
 
-An 11-page vanilla HTML/CSS/JS teacher and admin dashboard served from the hub: dashboard, courses, students, student detail, content manager, flashcards, danger zone, settings, help, welcome (captive portal), error. Role-based access is enforced server-side on each page; students only reach the captive portal. The pages use six locale files and debounced search inputs; matching keys do not establish translation quality.
+The hub serves 12 vanilla HTML/CSS/JS pages: dashboard, courses, students, student detail, student guide, content manager, flashcards, danger zone, settings, help, welcome (captive portal), and error. Server-side role checks protect the teacher/admin pages; the student guide, welcome page, and static assets are public. The pages use six locale files and debounced search inputs; matching keys do not establish translation quality.
 
 Navigation loads a complete document for each page, so page scripts have separate scopes and browser back/forward navigation restores the matching content and URL.
 
@@ -137,6 +137,7 @@ Notable endpoint behaviours:
 - **Streaming.** Media endpoints serve HTTP Range requests (206 Partial Content) so students can seek without full download. The server does not transcode; target phones decode in hardware.
 - **Auth.** Opaque session tokens (`LUMINA_HUB-`, `LUMINA_REF-`, `LUMINA_PER-` prefixes) are validated against SQLite session rows with the three-tier renewal described above; passwords are hashed with bcrypt server-side. Offline login recognizes a previously stored local profile and uses that profile's own cached session; it does not verify the entered password while the hub is unreachable.
 - **Flashcard retries.** `/api/flashcards/submit` accepts a stable `client_submission_id`. Repeating the same owner's normalized payload returns the original submission and its current status; reusing the ID with another owner or payload returns 409. Requests without the ID remain accepted but are not deduplicated.
+- **Course transfer.** Export/import preserves titles, resource types and order, quiz definitions, topic assignments and unlock policy, and covers. Imports allocate new course/resource/topic IDs. ZIP uploads are limited to 500 MiB compressed and expanded; `course.json` is limited to 4 MiB. Files stream in bounded chunks and failed imports roll back their rows and new files.
 - **ZIM serving.** HTML from `/zim/page` has asset paths rewritten to `/zim/asset` endpoints that read lazily from the `.zim` binary. `/zim/articles` permits up to 500 articles and `/zim/search` up to 100 results. ZIM storage is bounded by upload-time size limits (uploads refuse when under 2 GB free); a startup task re-indexes any archive missing its article rows.
 
 The full OpenAPI spec is served at `/docs` when the server is running; the route inventory changes too often to duplicate here.
@@ -149,15 +150,15 @@ Server: a single SQLite file at `data/hub.db` in WAL mode. All access goes throu
 
 The authoritative schema, spanning accounts and auth tiers, resources, ZIM metadata, courses, quizzes, flashcards, and analytics tables, lives in [`Debian Server/app/database.py`](Debian%20Server/app/database.py). Do not trust a summary here over that file.
 
-Schema changes follow the project's fresh-database policy. The flashcard retry identity columns require deliberate database recreation for existing installations; this change does not migrate or erase existing data automatically. Back up data before any authorized recreation.
+Hub startup adds the missing flashcard retry columns without replacing existing rows and creates the quiz-version history table. Quiz snapshots survive soft deletion and are removed on permanent content deletion. Back up existing data before upgrading; database recreation is not required for these server changes.
 
-Client: the Flutter app mirrors catalog and progress state in its own local SQLite (schema version 19, per-profile file, fresh-install schema with no migration chain); see `EduMesh-Android/lib/core/storage/db_helper.dart`. Existing client databases also require deliberate recreation for the new submission columns and archive/article identity. Downloads use profile-scoped resource IDs, and saved ZIM articles use both archive and article IDs.
+Client: profile-owned SQLite databases use schema version 20; see `EduMesh-Android/lib/core/storage/db_helper.dart`. The v18/v19 upgrade preserves stored rows, adds submission fields, and converts known archive/article identities without moving downloaded files. Legacy records with unknown or ambiguous archive identity remain preserved rather than guessed. Historical submission payloads cannot be reconstructed. Downloads use profile-scoped resource IDs, and saved ZIM articles use both archive and article IDs. Do not clear app data to upgrade.
 
 ---
 
 ## Performance Data
 
-Design targets (cold start ≤ 4 s, cached catalog load ≤ 800 ms, 0 jank frames, single-resource query ≤ 50 ms, release APK ≤ 25 MB). The 250-concurrent-student concurrency target is a design figure validated only at small scale. A repeatable benchmark harness is not in scope for the PoC.
+Design targets (cold start ≤ 4 s, cached catalog load ≤ 800 ms, 0 jank frames, single-resource query ≤ 50 ms, release APK ≤ 25 MB). The 250-concurrent-student concurrency target is a design figure; no representative load test validates it. No current run establishes the cold-to-interactive, scrolling, or older-phone performance targets. A repeatable benchmark harness is not in scope for the PoC.
 
 ---
 
@@ -167,7 +168,7 @@ Design targets (cold start ≤ 4 s, cached catalog load ≤ 800 ms, 0 jank frame
 
 **Bounded ZIM search.** Archive browsing requests 50 articles; search calls request 30 or 50 results. The server caps article lists at 500 and search at 100. Bounded results avoid loading an entire archive into a phone's memory. Real large-archive behavior still needs validation on supported hardware.
 
-**Test coverage vs. offline reliability.** Browser journeys exercise educator authentication, content management, course/quiz publishing, and submission review against real FastAPI, SQLite, and files. Android journeys use the same disposable hub for offline downloads, profile isolation, and flashcard recovery. Focused HTTP integration tests protect replay races, grading, progress, and session renewal without repeating those UI journeys. Test startup substitutes only host hotspot and WiFi capability commands; the application lifecycle, schema, authentication, and routes remain real. Restore CLI tests require Linux and substitute the systemctl boundary. These checks do not replace Debian hotspot and physical client validation.
+**Test coverage vs. offline reliability.** Browser journeys exercise educator authentication, content management, course/quiz publishing, and submission review against real FastAPI, SQLite, and files. Android journeys use the same disposable hub for offline downloads, profile isolation, and flashcard recovery; the migration fixture uses native SQLite. Focused HTTP integration tests protect replay races, grading, progress, and session renewal without repeating those UI journeys. Test startup substitutes host hotspot and WiFi capability commands; application widgets, schema, authentication, routes, browser, and database use their real implementations. The ZIM reindex API test stubs the external libzim decoder. Thirteen restore CLI tests require Linux and are skipped on Windows; those tests substitute the systemctl boundary. These checks do not replace Debian hotspot and physical client validation.
 
 **Provisioning paths.** Run Linux scripts with explicit Bash, for example `sudo bash ./setup_hub.sh`. Provisioning generates systemd units and scheduled backups from the resolved installation directory, including paths containing spaces, and installs `ffmpeg`, the SQLite CLI and Python ZIM bindings. The hotspot uses `10.42.0.1/24` with local wildcard DNS; a managed IPv4 redirect accepts HTTP port 80 only on that hotspot interface/address and forwards it to the port-8080 probe listener. These source changes still require validation on a Debian hub and supported client devices.
 
@@ -179,7 +180,7 @@ Design targets (cold start ≤ 4 s, cached catalog load ≤ 800 ms, 0 jank frame
 |---|---|---|
 | Mobile app | Flutter 3.x (Dart) | Android student client |
 | HTTP client | Dio 5 | API calls, interceptors, retry |
-| Local database | SQLite via `sqflite` | Offline cache, pending queues (schema v19) |
+| Local database | SQLite via `sqflite` | Offline cache, pending queues (schema v20) |
 | Secure storage | `flutter_secure_storage` | Session tokens, credentials |
 | Server | FastAPI (Python) | REST API, background tasks, static files |
 | Server DB | SQLite WAL mode | Analytics, sessions, content metadata |
@@ -188,7 +189,7 @@ Design targets (cold start ≤ 4 s, cached catalog load ≤ 800 ms, 0 jank frame
 | Thumbnails | ffmpeg + PyMuPDF | Video black-intro skip, PDF 0.3x scale |
 | Video streaming | HTTP Range requests | 206 Partial Content for seek |
 | Captive portal | dnsmasq + NetworkManager | DNS hijack to hub welcome page |
-| Frontend | Vanilla HTML/CSS/JS | Teacher/admin dashboard (11 pages) |
+| Frontend | Vanilla HTML/CSS/JS | Teacher/admin dashboard (12 pages) |
 | i18n (Flutter) | ARB files + `flutter gen-l10n` | 6 languages, ICU plurals, 431 keys |
 | i18n (Web) | JSON lang files + `lumina.js` | 6 languages, 784 keys each |
 
@@ -282,27 +283,28 @@ Run Android journeys from the repository root after booting a **disposable emula
 python scripts/run_android_e2e.py --device emulator-5554
 ```
 
-The runner requires server dependencies, Flutter, and adb on PATH; `--flutter` and `--adb` accept executable paths. It verifies Android has a network, connecting the emulator's open `AndroidWifi` access point if needed. It creates synthetic students and a one-page PDF through real APIs, forwards the hub's loopback port with adb, and removes forwarding and temporary data on exit. `--plain-name "<journey name>"` runs a single Android journey independently. Both E2E suites have dedicated CI jobs; Android runs on one API-35 emulator without a device/browser matrix or automatic retries. Logs and test artifacts belong in the operating-system temporary directory.
+The runner requires server dependencies, Flutter, adb, and ffmpeg on PATH; `--flutter`, `--adb`, and `--ffmpeg` accept executable paths. Use a supported JDK for the Android build (CI uses Java 17; this Windows run used Android Studio's Java 21 runtime). It verifies Android has a network, connecting the emulator's open `AndroidWifi` access point if needed. It creates synthetic students, a one-page PDF, and a two-video sequential course through real APIs, forwards the hub's loopback port with adb, and removes forwarding and temporary data on exit. `--plain-name "<journey name>"` runs a single Android journey independently. Both E2E suites have dedicated CI jobs; Android runs on one API-35 emulator without a device/browser matrix or automatic retries. Logs and test artifacts belong in the operating-system temporary directory.
 
-The four browser journeys cover login/history/logout and default-admin recovery, resource upload/edit/delete, course authoring with quizzes, related links and repeated publication, and flashcard approval. Account creation, resets, and default-admin enablement require a supplied password; blank requests cannot silently lock an account. The two Android journeys cover downloaded lessons across profile switches and hub outages, and flashcard submission persistence/replay. They remount the app's widgets and do not verify the full `main()` cold start. A separate native SQLite integration check covers archive-scoped ZIM identity, removal, and cached service mappings. API permutations, token renewal, and concurrent replay remain integration tests.
+Six browser journeys protect login/history/logout and admin recovery; resource upload/edit/delete; course authoring and student quiz grading; flashcard approval; standalone quiz editing and versioned grading; and class/subject/account administration. Three Android journeys protect profile-owned downloaded lessons during hub outages, flashcard submission replay, and native HTTPS video playback with mini-player handoffs, course completion, and sequential lesson unlocking. These journeys remount application widgets. A separate native SQLite integration check covers v18/v19 data preservation, archive-scoped identity, queue cancellation, and interrupted ZIM downloads. API permutations, token renewal, rollback, and concurrent replay remain integration tests.
 
 The updated non-English recovery and connection instructions are machine drafts awaiting native-speaker review.
 
 ### Validation status
 
-Local validation on Windows, 11 October 2026; times are approximate for this machine and exclude dependency installation and Android APK compilation.
+Local validation on Windows, 12 October 2026; times are approximate for this machine and exclude dependency installation. Android APK compilation is listed separately.
 
 | Suite | Result | Runtime |
 |---|---|---|
-| Server API and integration | 96 passed; 13 Linux-only restore tests skipped | 37 s |
-| Flutter unit/widget | 110 passed | 3 s execution; 49 s process |
-| Browser E2E | 4 passed in both orders; fresh data and context per journey | 22–24 s |
-| Flutter analysis | 0 errors, 0 warnings; 17 existing informational lints | 79 s |
-| Android E2E and native SQLite | 2 journeys and 1 SQLite check passed on a disposable API-35 emulator | 64 s |
+| Server API and integration | 146 passed; 13 Linux-only restore tests skipped | About 1 min |
+| Flutter unit/widget | 116 passed | About 4 s execution |
+| Browser E2E | 6 passed in both orders; fresh data and context per journey | 25–30 s |
+| Flutter analysis | 0 errors, 0 warnings; 17 informational lints | About 3 s |
+| Android E2E and native SQLite | 3 UI journeys and the v18/v19 migration check passed on an API-37 emulator configured with temporary 3 GB RAM | Runtime not recorded |
+| Debug build and cold-launch smoke | Debug APK compiled; no-data-clear launch reached Android resumed state within 5 s | 126.8 s build; 5 s smoke observation |
 
-On 3 October, the installed Windows Dart CLI failed during performance-witness cleanup. The source passed `flutter analyze --no-pub --no-fatal-infos lib/` again on 11 October; this allows existing informational lints while errors and warnings remain fatal. A [Dart SDK report](https://github.com/dart-lang/sdk/issues/63343) describes a matching failure. The normal CI command remains `dart analyze lib/`.
+On 3 October, the installed Windows Dart CLI failed during performance-witness cleanup. The source passed `dart analyze lib/` on 12 October with isolated CLI app-data paths; errors and warnings remain fatal, and the 17 informational lints remain reported. A [Dart SDK report](https://github.com/dart-lang/sdk/issues/63343) describes a matching failure. The normal CI command remains `dart analyze lib/`.
 
-Dedicated CI jobs are configured but have not been run remotely for these changes. Full Android `main()` cold startup, Linux restore tests, physical hotspot/captive-portal behavior, and real ZIM archive handling remain validation gaps. The source changes have not been deployed.
+The Android E2E journeys remount application widgets; they do not exercise the full `main()` startup path. The separate cold-launch smoke reached the resumed state, but it does not measure time to interactive or establish the four-second target. The default 2 GB API-37 Pixel 4 AVD was killed by Android's low-memory killer during integration testing at about 452 MB RSS with swap nearly empty. The same disposable AVD passed the full suite after a temporary increase to 3 GB; this is emulator test capacity, not evidence about older physical phones. Dedicated CI jobs have not been run remotely for these changes. Linux restore, physical hotspot/captive-portal behavior, real ZIM archive decoding, ARM release signing, older/low-end hardware performance, and 250-student load remain validation gaps. The source changes have not been deployed.
 
 Local `dart doc --dry-run` failed on 3 October in the installed documentation parser with a `RangeError`; generated API documentation remains unverified.
 

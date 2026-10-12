@@ -8,7 +8,7 @@ API tests cannot detect broken web event bindings, document navigation, or autho
 
 ## Decision
 
-Use Python Playwright with pytest for four educator journeys against disposable copies of the real hub. Reuse server startup for Android journeys. Keep API permutations and concurrency at integration level. Run browser and Android journeys in dedicated CI jobs.
+Use Python Playwright with pytest for a small educator journey suite against disposable copies of the real hub. Reuse server startup for Android journeys. Keep API permutations and concurrency at integration level. Run browser and Android journeys in dedicated CI jobs. README records the current scenarios and measured results.
 
 ## Consequences
 
