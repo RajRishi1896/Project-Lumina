@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:edumesh_android/core/models/zim_article_model.dart';
 import 'package:edumesh_android/core/network/api_client.dart';
+import 'package:edumesh_android/core/services/mutation_queue.dart';
 import 'package:edumesh_android/core/services/course_service.dart';
 import 'package:edumesh_android/core/services/flashcard_service.dart';
 import 'package:edumesh_android/core/services/recent_resources.dart';
@@ -22,7 +24,9 @@ import 'package:edumesh_android/l10n/app_localizations.dart';
 import 'package:edumesh_android/main.dart' show LuminaApp;
 import 'package:edumesh_android/pages/app_shell.dart';
 import 'package:edumesh_android/shared/services/connectivity_service.dart';
+import 'package:edumesh_android/shared/services/download_queue.dart';
 import 'package:edumesh_android/shared/services/download_service.dart';
+import 'package:edumesh_android/shared/services/zim_download_helper.dart';
 import 'package:edumesh_android/shared/services/zim_sync_service.dart';
 import 'package:edumesh_android/shared/widgets/offline_library_page.dart';
 import 'package:edumesh_android/shared/widgets/pdf_viewer_page.dart';
@@ -30,9 +34,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path/path.dart' show join;
+import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _hubUrl = String.fromEnvironment('LUMINA_E2E_HUB_URL');
+
 /// Base64 preserves PEM newlines passed through --dart-define.
 const _hubCaBase64 = String.fromEnvironment('LUMINA_E2E_HUB_CA');
 const _primaryUsername = String.fromEnvironment('LUMINA_E2E_USERNAME');
@@ -41,6 +48,10 @@ const _password = String.fromEnvironment('LUMINA_E2E_PASSWORD');
 const _resourceId = String.fromEnvironment('LUMINA_E2E_RESOURCE_ID');
 const _resourceTitle = String.fromEnvironment('LUMINA_E2E_RESOURCE_TITLE');
 
+const _primaryQueuedId = 'e2e_pending_primary_clear';
+const _secondQueuedId = 'e2e_pending_second_profile';
+const _primaryQueuedTitle = 'Primary profile pending download';
+const _secondQueuedTitle = 'Second profile pending download';
 const _deckTitle = 'E2E offline replay deck';
 const _cardFront = 'What must survive reconnect?';
 const _cardBack = 'The saved answer.';
@@ -63,7 +74,7 @@ void main() {
       await _mount(tester, isLoggedIn: false);
       await _signInThroughWelcome(tester, _primaryUsername, l10n);
       await _openBrowseLesson(tester, l10n);
-      await tester.pageBack();
+      await _tapMaterialBack(tester);
       await _waitForWidget<BrowsePage>(
           tester, 'browse page after opening lesson');
       await _waitForAsync(
@@ -107,14 +118,14 @@ void main() {
         timeout: const Duration(seconds: 90),
       );
 
-      await tester.pageBack();
+      await _tapMaterialBack(tester);
       await _waitForWidget<DashboardPage>(
           tester, 'dashboard before profile switch');
       await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
       await _waitForWidget<ProfilePickerPage>(tester, 'profile picker');
       final addProfile = find.text(l10n.profilePickerAddProfile);
-      await _waitFor(tester, () => addProfile.evaluate().isNotEmpty,
-          'Add profile action');
+      await _waitFor(
+          tester, () => addProfile.evaluate().isNotEmpty, 'Add profile action');
       await tester.ensureVisible(addProfile);
       await tester.tap(addProfile);
       await _waitForWidget<LoginPage>(tester, 'add-profile login');
@@ -125,15 +136,23 @@ void main() {
         'second profile sign-in',
       );
 
+      await _setHubUnavailable(tester);
+      await DBHelper().addPendingDownload(
+        _secondQueuedId,
+        '/files/$_secondQueuedId.pdf',
+        '$_secondQueuedId.pdf',
+        title: _secondQueuedTitle,
+      );
       await _openDownloads(tester, l10n);
       await _waitForWidget<OfflineLibraryPage>(
           tester, 'second profile Downloads');
       await _waitFor(
         tester,
-        () => find.text(l10n.emptyOfflineLibraryMessage).evaluate().isNotEmpty,
-        'empty Downloads state for the second profile',
+        () => find.text(_secondQueuedTitle).evaluate().isNotEmpty,
+        'second profile pending download from SQLite',
       );
       expect(find.text(_resourceTitle), findsNothing);
+      expect(DownloadQueue().active, isNull);
       final downloadsBack = find.descendant(
         of: find.byType(OfflineLibraryPage),
         matching: find.byIcon(Icons.arrow_back),
@@ -159,10 +178,52 @@ void main() {
       );
       await _waitForWidget<AppShell>(tester, 'original profile shell');
 
-      await _setHubUnavailable(tester);
+      final offlineBaseUrl = await _setHubUnavailable(tester);
+      await DBHelper().addPendingDownload(
+        _primaryQueuedId,
+        '/files/$_primaryQueuedId.pdf',
+        '$_primaryQueuedId.pdf',
+        title: _primaryQueuedTitle,
+      );
       await _openDownloads(tester, l10n);
       await _waitForWidget<OfflineLibraryPage>(tester, 'offline Downloads');
-      await _waitFor(tester, () => find.text(_resourceTitle).evaluate().isNotEmpty,
+      await _waitFor(
+        tester,
+        () => find.text(_primaryQueuedTitle).evaluate().isNotEmpty,
+        'persisted pending download in the active profile',
+      );
+      expect(DownloadQueue().active, isNull);
+
+      // Clear memory and reopen SQLite to verify a fresh UI mount only reads
+      // persisted work while offline; it must not start the queued downloads.
+      await tester.pumpWidget(const SizedBox.shrink());
+      DownloadQueue().clear();
+      await DBHelper().closeAll();
+      ApiClient.resetResolutionForTesting(offlineBaseUrl);
+      await _mount(tester, isLoggedIn: true);
+      await _openDownloads(tester, l10n);
+      await _waitForWidget<OfflineLibraryPage>(
+          tester, 'Downloads after database reopen');
+      await _waitFor(
+        tester,
+        () =>
+            find.text(_primaryQueuedTitle).evaluate().isNotEmpty &&
+            find.text(l10n.downloadQueueClearAll).evaluate().isNotEmpty,
+        'persisted queue and Clear All after database reopen',
+      );
+      expect(DownloadQueue().active, isNull);
+      await tester.tap(find.text(l10n.downloadQueueClearAll));
+      await _waitForAsync(
+        tester,
+        () async =>
+            !(await DBHelper().getPendingIds()).contains(_primaryQueuedId),
+        'Clear All to delete persisted rows for the active profile',
+      );
+      expect(await DBHelper().getDownloadedResource(_resourceId), isNotNull);
+
+      await _waitFor(
+          tester,
+          () => find.text(_resourceTitle).evaluate().isNotEmpty,
           'downloaded lesson in offline Downloads');
       final downloadedResource = find.text(_resourceTitle);
       await tester.ensureVisible(downloadedResource);
@@ -174,6 +235,36 @@ void main() {
         'rendered offline PDF page',
       );
       expect(ConnectivityService().isOnline, isFalse);
+
+      await _tapMaterialBack(tester);
+      await _waitForWidget<OfflineLibraryPage>(
+          tester, 'Downloads after closing offline PDF');
+      await _tapMaterialBack(tester);
+      await _waitForWidget<DashboardPage>(
+          tester, 'dashboard before verifying other profile queue');
+      await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+      await _waitForWidget<ProfilePickerPage>(
+          tester, 'profile picker to verify second profile queue');
+      final secondProfile = find.text('@$_secondUsername');
+      await _waitFor(tester, () => secondProfile.evaluate().isNotEmpty,
+          'second profile in picker after Clear All');
+      await tester.ensureVisible(secondProfile);
+      await tester.tap(secondProfile);
+      await _waitForAsync(
+        tester,
+        () async => await AuthService().getLoggedUsername() == _secondUsername,
+        'switch to second profile after Clear All',
+      );
+      await _openDownloads(tester, l10n);
+      await _waitForWidget<OfflineLibraryPage>(
+          tester, 'second profile Downloads after Clear All');
+      await _waitFor(
+        tester,
+        () => find.text(_secondQueuedTitle).evaluate().isNotEmpty,
+        'other profile queue retained after Clear All',
+      );
+      expect(await DBHelper().getPendingIds(), contains(_secondQueuedId));
+      await DownloadQueue().cancel(_secondQueuedId);
 
       await _useLiveHub();
       ConnectivityService().start();
@@ -223,17 +314,17 @@ void main() {
         ),
         'saved deck and card in local SQLite',
       );
-      await tester.pageBack();
+      await _tapMaterialBack(tester);
       await _waitForWidget<FlashcardDeckListPage>(
           tester, 'flashcard library after saving deck');
       final savedDeck = _deckTitleInLibrary();
-      await _waitFor(tester, () => savedDeck.evaluate().isNotEmpty,
-          'deck in My Decks');
+      await _waitFor(
+          tester, () => savedDeck.evaluate().isNotEmpty, 'deck in My Decks');
       await tester.ensureVisible(savedDeck);
       await tester.tap(savedDeck);
       await _waitForWidget<FlashcardStudyPage>(
           tester, 'flashcard study page before quick return');
-      await tester.pageBack();
+      await _tapMaterialBack(tester);
       await _waitForWidget<FlashcardDeckListPage>(
           tester, 'flashcard library after quick return');
       await _waitFor(
@@ -270,8 +361,8 @@ void main() {
       await _waitForWidget<FlashcardEditPage>(tester, 'deck details');
       final offlineBaseUrl = await _setHubUnavailable(tester);
       final deckActions = find.byType(PopupMenuButton<String>).hitTestable();
-      await _waitFor(tester, () => deckActions.evaluate().isNotEmpty,
-          'deck actions menu');
+      await _waitFor(
+          tester, () => deckActions.evaluate().isNotEmpty, 'deck actions menu');
       await tester.tap(deckActions.first);
       final sendDeckItem = find.text(l10n.flashcardDeckSent);
       await _waitFor(tester, () => sendDeckItem.evaluate().isNotEmpty,
@@ -341,7 +432,10 @@ void main() {
       expect(await AuthService().getUniqueUserId(), isNull);
       expect(DBHelper().activeProfileStorageKey, 'anonymous');
 
+      await _exerciseVersion20Upgrade();
+      expect(DBHelper().activeProfileStorageKey, 'anonymous');
       final db = await DBHelper().database;
+      await _exerciseLocalQueueAndZimFailures(tester, db);
       const courseId = 'integration_general_grade_course';
       const articleId = 'integration_shared_article';
       String? deckId;
@@ -375,6 +469,48 @@ void main() {
           'published': 1,
           'synced_at': DateTime.now().millisecondsSinceEpoch,
         });
+        const standaloneId = 'integration_standalone_quiz';
+        const serverStandaloneId = 'integration_server_standalone_quiz';
+        const removedCourseId = 'integration_removed_course';
+        const removedCourseResourceId = 'integration_removed_course_quiz';
+        const cleanupStudentId = 'integration_orphan_cleanup_student';
+        for (final attempt in [
+          {
+            'id': 'integration_standalone_attempt',
+            'course_id': standaloneId,
+            'resource_id': standaloneId,
+          },
+          {
+            'id': 'integration_server_standalone_attempt',
+            'course_id': '',
+            'resource_id': serverStandaloneId,
+          },
+          {
+            'id': 'integration_removed_course_attempt',
+            'course_id': removedCourseId,
+            'resource_id': removedCourseResourceId,
+          },
+        ]) {
+          await db.insert('quiz_attempts', {
+            ...attempt,
+            'student_id': cleanupStudentId,
+          });
+        }
+        await DBHelper().deleteOrphanedCourseData();
+        final retainedAttempts = await db.query(
+          'quiz_attempts',
+          columns: ['id'],
+          where: 'student_id = ?',
+          whereArgs: [cleanupStudentId],
+          orderBy: 'id',
+        );
+        expect(
+          retainedAttempts.map((row) => row['id']),
+          [
+            'integration_server_standalone_attempt',
+            'integration_standalone_attempt'
+          ],
+        );
         final cachedCourse = (await CourseService().getCachedCatalog())
             .singleWhere((course) => course.id == courseId);
         expect(cachedCourse.grade, 0);
@@ -435,6 +571,11 @@ void main() {
             {remainingArticle});
       } finally {
         if (deckId != null) await FlashcardService().deleteDeck(deckId);
+        await db.delete(
+          'quiz_attempts',
+          where: 'student_id = ?',
+          whereArgs: ['integration_orphan_cleanup_student'],
+        );
         await db.delete('courses', where: 'id = ?', whereArgs: [courseId]);
         await db.delete('zim_articles_local',
             where: 'article_id = ?', whereArgs: [articleId]);
@@ -450,6 +591,278 @@ void main() {
       }
     },
   );
+}
+
+Future<void> _exerciseVersion20Upgrade() async {
+  final helper = DBHelper();
+  final databasesPath = await getDatabasesPath();
+  for (final version in [18, 19]) {
+    final profileId = 'e2e_schema_upgrade_v$version';
+    final path = join(databasesPath, 'lumina_$profileId.db');
+    await helper.closeAll();
+    await deleteDatabase(path);
+    final fixture = await openDatabase(
+      path,
+      version: version,
+      onCreate: _createVersion18Fixture,
+    );
+    try {
+      const legacyArticleId = 'fixture_article';
+      const legacyArchiveId = 'fixture_archive';
+      const legacyResourceId = 'zim_${legacyArchiveId}_$legacyArticleId';
+      await fixture.insert('activity', {
+        'resource_id': legacyResourceId,
+        'date': DateTime.now().toIso8601String().substring(0, 10),
+        'subject': 'Wikipedia',
+        'seconds': 12,
+      });
+      await fixture.insert('bookmarks', {
+        'resource_id': legacyResourceId,
+        'title': 'Legacy saved article',
+        'subject': 'Wikipedia',
+        'grade': '',
+        'type': 'kiwix',
+        'pdf_url': null,
+        'bookmarked_at': 123,
+      });
+      await fixture.insert('downloads', {
+        'resource_id': legacyResourceId,
+        'local_path': '/preserved/legacy-zim/index.html',
+        'title': 'Legacy downloaded article',
+        'subject': 'Wikipedia',
+        'grade': '',
+        'type': 'kiwix',
+        'mtime': 1.5,
+        'downloaded_at': 124,
+        'server_removed': 0,
+      });
+      await fixture.insert('pending_downloads', {
+        'resource_id': legacyResourceId,
+        'url': '/zim/page',
+        'file_name': 'legacy.html',
+        'title': 'Legacy queued article',
+        'subject': 'Wikipedia',
+        'grade': '',
+        'type': 'kiwix',
+        'mtime': 1.5,
+        'added_at': 125,
+        'group_id': '',
+        'group_title': '',
+      });
+      await fixture.insert('pending_mutations', {
+        'endpoint': '/integration/preserved',
+        'method': 'POST',
+        'body': '{"kept":true}',
+        'created_at': 126,
+        'retries': 2,
+        'priority': 'normal',
+      });
+      await fixture.insert('flashcard_decks_local', {
+        'id': 'fixture_deck',
+        'title': 'Legacy deck',
+        'subject': 'Science',
+        'source': 'local',
+        'created_at': 127,
+        'updated_at': 128,
+      });
+      await fixture.insert('flashcard_cards_local', {
+        'id': 'fixture_card',
+        'deck_id': 'fixture_deck',
+        'front': 'Old front',
+        'back': 'Old back',
+        'position': 0,
+      });
+      await fixture.insert('flashcard_reviews_local', {
+        'card_id': 'fixture_card',
+        'ease': 2.7,
+        'interval_days': 6,
+        'due_at': 129,
+        'reviews_count': 3,
+        'last_reviewed_at': 128,
+      });
+      await fixture.insert('flashcard_submissions_local', {
+        'id': 'fixture_local_submission',
+        'deck_id': 'fixture_deck',
+        'status': 'pending',
+        'reason': '',
+        'submitted_at': 130,
+      });
+      await fixture.insert('zim_articles_local', {
+        'article_id': legacyArticleId,
+        'title': 'Legacy article',
+        'archive_id': legacyArchiveId,
+        'path': 'A/legacy',
+        'namespace': 'A',
+        'has_thumbnail': 1,
+        'is_downloaded': 1,
+      });
+      await fixture.insert('zim_articles_local', {
+        'article_id': 'unknown_archive_article',
+        'title': 'Article without archive identity',
+        'archive_id': null,
+        'path': 'A/unknown',
+        'namespace': 'A',
+        'has_thumbnail': 0,
+        'is_downloaded': 1,
+      });
+    } finally {
+      await fixture.close();
+    }
+
+    try {
+      await helper.switchProfile(profileId);
+      final db = await helper.database;
+      expect(await db.getVersion(), 20);
+
+      const articleId = 'fixture_article';
+      const archiveId = 'fixture_archive';
+      final currentResourceId = const ZimArticleKey(
+        archiveId: archiveId,
+        articleId: articleId,
+      ).resourceId;
+      expect(await helper.getBookmarkedIds(), contains(currentResourceId));
+      expect(await helper.getPendingIds(), contains(currentResourceId));
+      expect(await helper.getDownloadedZimArticleIds(),
+          contains(currentResourceId));
+      expect(
+          await db.query('activity',
+              columns: ['resource_id'],
+              where: 'subject = ?',
+              whereArgs: ['Wikipedia']),
+          [
+            {'resource_id': currentResourceId},
+          ]);
+      final download = await helper.getDownloadedResource(currentResourceId);
+      expect(download?['local_path'], '/preserved/legacy-zim/index.html');
+      expect(download?['title'], 'Legacy downloaded article');
+      final queued = await db.query('pending_downloads',
+          where: 'resource_id = ?', whereArgs: [currentResourceId]);
+      expect(queued.single['file_name'], 'legacy.html');
+      expect(queued.single['added_at'], 125);
+      final pendingMutation = await db.query('pending_mutations',
+          where: 'endpoint = ?', whereArgs: ['/integration/preserved']);
+      expect(pendingMutation.single['body'], '{"kept":true}');
+      expect(pendingMutation.single['retries'], 2);
+
+      final legacyDeck = await FlashcardService().getDeck('fixture_deck');
+      expect(legacyDeck?.cards.single.front, 'Old front');
+      expect(legacyDeck?.cards.single.back, 'Old back');
+      expect(legacyDeck?.cards.single.intervalDays, 6);
+      final legacySubmission = (await db.query(
+        'flashcard_submissions_local',
+        where: 'id = ?',
+        whereArgs: ['fixture_local_submission'],
+      ))
+          .single;
+      expect(legacySubmission['status'], 'pending');
+      expect(legacySubmission['submitted_at'], 130);
+      expect(legacySubmission['payload_json'], '');
+      expect(legacySubmission['server_id'], '');
+
+      final unknownArchive = (await db.query('zim_articles_local',
+              where: 'article_id = ?', whereArgs: ['unknown_archive_article']))
+          .single;
+      expect(unknownArchive['archive_id'], '');
+      expect(unknownArchive['path'], 'A/unknown');
+      expect(unknownArchive['is_downloaded'], 1);
+
+      await helper.markZimArticleDownloaded(
+        articleId,
+        title: 'Second archive article',
+        archiveId: 'fixture_second_archive',
+      );
+      final archiveRows = await db.query('zim_articles_local',
+          where: 'article_id = ?', whereArgs: [articleId]);
+      expect(archiveRows, hasLength(2));
+      expect(archiveRows.map((row) => row['archive_id']),
+          containsAll([archiveId, 'fixture_second_archive']));
+      expect(
+          archiveRows
+              .singleWhere((row) => row['archive_id'] == archiveId)['path'],
+          'A/legacy');
+
+      final newDeckId = await FlashcardService().createDeck(
+        'Post-upgrade deck',
+        'Science',
+        [(front: 'New front', back: 'New back')],
+      );
+      await db.insert('flashcard_submissions_local', {
+        'id': 'fixture_new_submission',
+        'deck_id': newDeckId,
+        'status': 'pending',
+        'submitted_at': 131,
+        'payload_json': '{"title":"Post-upgrade deck"}',
+      });
+      final newSubmission = (await db.query(
+        'flashcard_submissions_local',
+        where: 'id = ?',
+        whereArgs: ['fixture_new_submission'],
+      ))
+          .single;
+      expect(newSubmission['payload_json'], '{"title":"Post-upgrade deck"}');
+      expect(newSubmission['server_id'], '');
+    } finally {
+      await helper.closeAll();
+      await helper.switchProfile('anonymous');
+      await helper.closeAll();
+      await deleteDatabase(path);
+    }
+  }
+}
+
+Future<void> _createVersion18Fixture(Database db, int _) async {
+  await db.execute('''CREATE TABLE activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    resource_id TEXT,
+    date TEXT,
+    subject TEXT,
+    seconds INTEGER
+  )''');
+  await db.execute('''CREATE TABLE bookmarks (
+    resource_id TEXT PRIMARY KEY, title TEXT, subject TEXT, grade TEXT,
+    type TEXT, pdf_url TEXT, bookmarked_at INTEGER
+  )''');
+  await db.execute('''CREATE TABLE downloads (
+    resource_id TEXT PRIMARY KEY, local_path TEXT, title TEXT, subject TEXT,
+    grade TEXT, type TEXT, mtime REAL DEFAULT 0, downloaded_at INTEGER,
+    server_removed INTEGER DEFAULT 0
+  )''');
+  await db.execute('''CREATE TABLE pending_downloads (
+    resource_id TEXT PRIMARY KEY, url TEXT, file_name TEXT, title TEXT,
+    subject TEXT, grade TEXT, type TEXT, mtime REAL DEFAULT 0,
+    added_at INTEGER, group_id TEXT DEFAULT '', group_title TEXT DEFAULT ''
+  )''');
+  await db.execute('''CREATE TABLE pending_mutations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT 'POST', body TEXT NOT NULL,
+    created_at INTEGER NOT NULL, retries INTEGER NOT NULL DEFAULT 0,
+    priority TEXT NOT NULL DEFAULT 'normal'
+  )''');
+  await db.execute('''CREATE TABLE flashcard_decks_local (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'local', created_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+  )''');
+  await db.execute('''CREATE TABLE flashcard_cards_local (
+    id TEXT PRIMARY KEY, deck_id TEXT NOT NULL, front TEXT NOT NULL,
+    back TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0
+  )''');
+  await db.execute('''CREATE TABLE flashcard_reviews_local (
+    card_id TEXT PRIMARY KEY, ease REAL NOT NULL DEFAULT 2.5,
+    interval_days INTEGER NOT NULL DEFAULT 0, due_at INTEGER NOT NULL DEFAULT 0,
+    reviews_count INTEGER NOT NULL DEFAULT 0,
+    last_reviewed_at INTEGER NOT NULL DEFAULT 0
+  )''');
+  await db.execute('''CREATE TABLE flashcard_submissions_local (
+    id TEXT PRIMARY KEY, deck_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', reason TEXT DEFAULT '',
+    submitted_at INTEGER NOT NULL DEFAULT 0
+  )''');
+  await db.execute('''CREATE TABLE zim_articles_local (
+    article_id TEXT PRIMARY KEY, title TEXT NOT NULL, archive_id TEXT,
+    path TEXT DEFAULT '', namespace TEXT DEFAULT 'A',
+    has_thumbnail INTEGER DEFAULT 0, is_downloaded INTEGER DEFAULT 0
+  )''');
 }
 
 void _requireBackendConfiguration() {
@@ -557,6 +970,8 @@ Future<void> _clearFixtureData() async {
   final dbHelper = DBHelper();
   await DownloadService().deleteDownload(_resourceId);
   await dbHelper.removePendingDownload(_resourceId);
+  await dbHelper.removePendingDownload(_primaryQueuedId);
+  await dbHelper.removePendingDownload(_secondQueuedId);
 
   final db = await dbHelper.database;
   final deckRows = await db.query(
@@ -658,6 +1073,33 @@ Future<void> _openDownloads(
   await tester.scrollUntilVisible(downloads, 300,
       scrollable: dashboardScrolls.first);
   await tester.tap(downloads.first);
+}
+
+Future<void> _tapMaterialBack(WidgetTester tester) async {
+  final appBar = find.byType(AppBar).last;
+  await _waitFor(
+      tester, () => appBar.evaluate().isNotEmpty, 'visible Material AppBar');
+  final backTooltip =
+      MaterialLocalizations.of(tester.element(appBar)).backButtonTooltip;
+  final back = find
+      .descendant(
+        of: appBar,
+        matching: find.byTooltip(backTooltip),
+      )
+      .hitTestable();
+  if (back.evaluate().isNotEmpty) {
+    await tester.tap(back.first);
+    return;
+  }
+  final visibleBackIcon = find
+      .descendant(
+        of: appBar,
+        matching: find.byIcon(Icons.arrow_back),
+      )
+      .hitTestable();
+  await _waitFor(tester, () => visibleBackIcon.evaluate().isNotEmpty,
+      'visible AppBar back action');
+  await tester.tap(visibleBackIcon.first);
 }
 
 Future<void> _openBrowseLesson(
@@ -765,6 +1207,138 @@ Future<Map<String, Object?>?> _pendingFlashcardMutation() async {
   return rows.isEmpty ? null : rows.single;
 }
 
+/// Exercises the production Dio, SQLite, and ZIM file paths against a small
+/// local HTTP fixture that controls only the two failing responses.
+Future<void> _exerciseLocalQueueAndZimFailures(
+  WidgetTester tester,
+  Database db,
+) async {
+  const mutationEndpoint = '/integration/rate-limited';
+  const articleId = 'integration_failed_refresh_article';
+  const archiveId = 'integration_http_fixture_archive';
+  final fixture = await _LocalProtocolFixture.bind();
+  final profileStorageKey = DBHelper().activeProfileStorageKey;
+  final generation = ApiClient.sessionGeneration;
+  try {
+    await db.delete(
+      'pending_mutations',
+      where: 'endpoint = ?',
+      whereArgs: [mutationEndpoint],
+    );
+    await db.delete(
+      'zim_articles_local',
+      where: 'article_id = ? AND archive_id = ?',
+      whereArgs: [articleId, archiveId],
+    );
+    await ZimDownloadHelper.deleteArticle(
+      articleId: articleId,
+      archiveId: archiveId,
+      profileStorageKey: profileStorageKey,
+    );
+
+    ApiClient.resetResolutionForTesting(fixture.url);
+    expect(ConnectivityService().isOnline, isTrue);
+    await MutationQueue().enqueue(
+      mutationEndpoint,
+      method: 'POST',
+      body: const {'fixture': 'rate-limit'},
+      sessionGeneration: generation,
+    );
+    final queuedMutation = await db.query(
+      'pending_mutations',
+      where: 'endpoint = ?',
+      whereArgs: [mutationEndpoint],
+    );
+    expect(queuedMutation, hasLength(1));
+    expect(queuedMutation.single['retries'], 0);
+    expect(fixture.rateLimitedRequests, 1);
+    await MutationQueue().flush();
+    expect(fixture.rateLimitedRequests, 1,
+        reason: 'A flush during Retry-After must honor the cooldown.');
+    final throttledMutation = await db.query(
+      'pending_mutations',
+      where: 'endpoint = ?',
+      whereArgs: [mutationEndpoint],
+    );
+    expect(throttledMutation, hasLength(1));
+    expect(throttledMutation.single['retries'], 0,
+        reason: 'HTTP 429 must not consume the regular retry budget.');
+    await _waitForAsync(
+      tester,
+      () async {
+        final pending = await db.query(
+          'pending_mutations',
+          where: 'endpoint = ?',
+          whereArgs: [mutationEndpoint],
+        );
+        return fixture.rateLimitedRequests >= 2 && pending.isEmpty;
+      },
+      'automatic successful replay to drain the rate-limited mutation',
+      timeout: const Duration(seconds: 8),
+    );
+    expect(fixture.rateLimitedRequests, 2,
+        reason: 'The fixture should return 429 once, then 200.');
+
+    final savedPath = await ZimDownloadHelper.saveArticle(
+      articleId: articleId,
+      archiveId: archiveId,
+      sessionGeneration: generation,
+    );
+    final savedHtml = await File(savedPath).readAsString();
+    await ZimSyncService.instance.markDownloaded(
+      articleId,
+      archiveId: archiveId,
+      title: 'HTTP fixture article',
+      sessionGeneration: generation,
+    );
+    fixture.failAsset = true;
+    await expectLater(
+      ZimDownloadHelper.saveArticle(
+        articleId: articleId,
+        archiveId: archiveId,
+        sessionGeneration: generation,
+      ),
+      throwsA(anything),
+    );
+
+    expect(fixture.assetRequests, 2);
+    expect(
+      await ZimDownloadHelper.findSavedArticle(
+          articleId: articleId, archiveId: archiveId),
+      savedPath,
+    );
+    expect(await File(savedPath).readAsString(), savedHtml);
+    expect(
+      await DBHelper().getDownloadedZimArticleIds(database: db),
+      contains(const ZimArticleKey(archiveId: archiveId, articleId: articleId)
+          .resourceId),
+    );
+  } finally {
+    await db.delete(
+      'pending_mutations',
+      where: 'endpoint = ?',
+      whereArgs: [mutationEndpoint],
+    );
+    await ZimSyncService.instance.removeDownloaded(
+      articleId,
+      archiveId: archiveId,
+      sessionGeneration: generation,
+    );
+    await db.delete(
+      'zim_articles_local',
+      where: 'article_id = ? AND archive_id = ?',
+      whereArgs: [articleId, archiveId],
+    );
+    await fixture.close();
+    ApiClient.resetResolutionForTesting(_hubUrl);
+    await ApiClient.pinHubCertificateForTesting(
+      Uri.parse(_hubUrl).host,
+      utf8.decode(base64.decode(_hubCaBase64)),
+    );
+    ConnectivityService().start();
+  }
+}
+
 /// Pumps bounded frames until a real app route is mounted or the journey fails.
 Future<void> _waitForWidget<T extends Widget>(
   WidgetTester tester,
@@ -807,4 +1381,64 @@ Future<void> _waitForAsync(
     await tester.pump(const Duration(milliseconds: 100));
   }
   throw TestFailure('Timed out waiting for $description.');
+}
+
+class _LocalProtocolFixture {
+  _LocalProtocolFixture._(this._server) {
+    _server.listen((request) => unawaited(_handle(request)));
+  }
+
+  final HttpServer _server;
+  int rateLimitedRequests = 0;
+  int assetRequests = 0;
+  bool failAsset = false;
+
+  String get url => 'http://127.0.0.1:${_server.port}';
+
+  static Future<_LocalProtocolFixture> bind() async => _LocalProtocolFixture._(
+        await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+      );
+
+  Future<void> _handle(HttpRequest request) async {
+    final response = request.response;
+    switch (request.uri.path) {
+      case '/integration/rate-limited':
+        rateLimitedRequests++;
+        response.headers.contentType = ContentType.json;
+        if (rateLimitedRequests == 1) {
+          response.statusCode = HttpStatus.tooManyRequests;
+          response.headers.set(HttpHeaders.retryAfterHeader, '2');
+          response.write(jsonEncode({'error': 'rate_limit_exceeded'}));
+        } else {
+          response.statusCode = HttpStatus.ok;
+          response.write(jsonEncode({'ok': true}));
+        }
+        break;
+      case '/zim/page':
+        response.headers.contentType = ContentType.json;
+        response.write(jsonEncode({
+          'html': '<html><body><img src="/zim/asset?archive_id='
+              'integration_http_fixture_archive&path=asset.png"></body></html>',
+        }));
+        break;
+      case '/zim/asset':
+        assetRequests++;
+        response.headers.contentType = ContentType('image', 'png');
+        if (failAsset) {
+          response.statusCode = HttpStatus.notFound;
+        } else {
+          response.add(const [0x89, 0x50, 0x4e, 0x47]);
+        }
+        break;
+      case '/ping':
+        response.statusCode = HttpStatus.noContent;
+        break;
+      default:
+        response.statusCode = HttpStatus.notFound;
+        break;
+    }
+    await response.close();
+  }
+
+  Future<void> close() => _server.close(force: true);
 }

@@ -77,32 +77,43 @@ class ZimDownloadHelper {
     if (html.isEmpty) throw Exception('Empty article HTML');
 
     final adir = await _articleDir(articleId, archiveId, profileStorageKey);
-    if (generation != ApiClient.sessionGeneration ||
-        profileStorageKey != DBHelper().activeProfileStorageKey) {
+    if (!_isCurrentProfile(generation, profileStorageKey)) {
       throw StateError('Profile changed while saving ZIM article.');
     }
-    final assetsDir = Directory('$adir/assets');
-    await assetsDir.create(recursive: true);
 
-    final matches = _assetPattern.allMatches(html).toList();
+    final parent = Directory(p.dirname(adir));
+    await parent.create(recursive: true);
+    final stagingPath =
+        '$adir.pending-$generation-${DateTime.now().microsecondsSinceEpoch}';
+    final stagingDir = Directory(stagingPath);
+    try {
+      final assetsDir = Directory(p.join(stagingPath, 'assets'));
+      await assetsDir.create(recursive: true);
+      final matches = _assetPattern.allMatches(html).toList();
 
-    // ponytail: 5 concurrent fetches, same as old code. Bump if bandwidth allows.
-    const concurrency = 5;
-    for (var i = 0; i < matches.length; i += concurrency) {
-      final batch = matches.sublist(i, (i + concurrency).clamp(0, matches.length));
-      await Future.wait(batch.map((m) async {
-        final fullUrl = m.group(1)!;
-        final assetPath = Uri.decodeComponent(m.group(2)!);
-        try {
-          final assetResp = await ApiClient.getBinary('/zim/asset', queryParameters: {
-            'archive_id': archiveId,
-            'path': assetPath,
-          }, sessionGeneration: generation).timeout(const Duration(seconds: 5));
-          if (generation != ApiClient.sessionGeneration ||
-              profileStorageKey != DBHelper().activeProfileStorageKey) {
-            return;
+      // Keep the established bounded parallelism, but do not publish an
+      // article until every referenced ZIM asset has been saved successfully.
+      const concurrency = 5;
+      for (var i = 0; i < matches.length; i += concurrency) {
+        final batch = matches.sublist(i, (i + concurrency).clamp(0, matches.length));
+        final replacements = await Future.wait(batch.map((match) async {
+          final fullUrl = match.group(1)!;
+          final assetPath = Uri.decodeComponent(match.group(2)!);
+          final response = await ApiClient.getBinary('/zim/asset',
+                  queryParameters: {
+                    'archive_id': archiveId,
+                    'path': assetPath,
+                  },
+                  sessionGeneration: generation)
+              .timeout(const Duration(seconds: 5));
+          if (!_isCurrentProfile(generation, profileStorageKey)) {
+            throw StateError('Profile changed while saving ZIM article.');
           }
-          if (assetResp.data == null || assetResp.data!.isEmpty) return;
+          final bytes = response.data;
+          if (bytes == null || bytes.isEmpty) {
+            throw StateError('A required ZIM asset was empty.');
+          }
+
           // Sanitize the full ZIM path into a flat filename.
           final extension = p.posix.extension(p.posix.basename(assetPath));
           final safeExtension = RegExp(r'^\.[A-Za-z0-9]{1,10}$')
@@ -111,24 +122,84 @@ class ZimDownloadHelper {
               : '';
           final safeName =
               '${sha256.convert(utf8.encode(assetPath))}$safeExtension';
-          final assetFile = File('${assetsDir.path}/$safeName');
-          await assetFile.writeAsBytes(assetResp.data!);
-          html = html.replaceAll(fullUrl, 'assets/$safeName');
-        } catch (_) {
-          // Asset fetch failed: leave URL as-is (dead link in offline HTML).
+          await File(p.join(assetsDir.path, safeName)).writeAsBytes(bytes);
+          return MapEntry(fullUrl, 'assets/$safeName');
+        }));
+        for (final replacement in replacements) {
+          html = html.replaceAll(replacement.key, replacement.value);
         }
-      }));
-    }
+      }
 
-    if (generation != ApiClient.sessionGeneration ||
-        profileStorageKey != DBHelper().activeProfileStorageKey) {
-      throw StateError('Profile changed while saving ZIM article.');
+      if (!_isCurrentProfile(generation, profileStorageKey)) {
+        throw StateError('Profile changed while saving ZIM article.');
+      }
+      final stagedIndex = File(p.join(stagingPath, 'index.html'));
+      await stagedIndex.writeAsString(html);
+      if (!_isCurrentProfile(generation, profileStorageKey)) {
+        throw StateError('Profile changed while saving ZIM article.');
+      }
+      await _replaceArticleDirectory(
+          stagingDir, Directory(adir), generation, profileStorageKey);
+      final filePath = p.join(adir, 'index.html');
+      debugPrint('ZimDownloadHelper: saved $articleId → $filePath '
+          '(${matches.length} assets)');
+      return filePath;
+    } catch (_) {
+      try {
+        if (await stagingDir.exists()) await stagingDir.delete(recursive: true);
+      } catch (_) {}
+      rethrow;
     }
-    final file = File('$adir/index.html');
-    await file.writeAsString(html);
-    debugPrint('ZimDownloadHelper: saved $articleId → ${file.path} '
-        '(${matches.length} assets)');
-    return file.path;
+  }
+
+  static bool _isCurrentProfile(int generation, String profileStorageKey) =>
+      generation == ApiClient.sessionGeneration &&
+      profileStorageKey == DBHelper().activeProfileStorageKey;
+
+  static Future<void> _replaceArticleDirectory(
+    Directory stagingDir,
+    Directory articleDir,
+    int generation,
+    String profileStorageKey,
+  ) async {
+    final backupDir = Directory(
+        '${articleDir.path}.previous-${DateTime.now().microsecondsSinceEpoch}');
+    var movedOldArticle = false;
+    var installedStaging = false;
+    try {
+      if (!_isCurrentProfile(generation, profileStorageKey)) {
+        throw StateError('Profile changed while saving ZIM article.');
+      }
+      if (await articleDir.exists()) {
+        await articleDir.rename(backupDir.path);
+        movedOldArticle = true;
+      }
+      if (!_isCurrentProfile(generation, profileStorageKey)) {
+        throw StateError('Profile changed while saving ZIM article.');
+      }
+      await stagingDir.rename(articleDir.path);
+      installedStaging = true;
+      if (!_isCurrentProfile(generation, profileStorageKey)) {
+        throw StateError('Profile changed while saving ZIM article.');
+      }
+    } catch (_) {
+      try {
+        if (installedStaging && await articleDir.exists()) {
+          await articleDir.delete(recursive: true);
+        }
+        if (movedOldArticle &&
+            await backupDir.exists() &&
+            !await articleDir.exists()) {
+          await backupDir.rename(articleDir.path);
+        }
+      } catch (_) {}
+      rethrow;
+    }
+    if (movedOldArticle) {
+      try {
+        if (await backupDir.exists()) await backupDir.delete(recursive: true);
+      } catch (_) {}
+    }
   }
 
   /// Deletes a saved article and its assets directory.

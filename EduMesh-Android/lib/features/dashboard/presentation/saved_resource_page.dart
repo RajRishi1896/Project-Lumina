@@ -28,6 +28,7 @@ import 'kiwix_view.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 
 void _showDownloadQueue(BuildContext context) {
+  unawaited(DownloadQueue().refreshPersistedQueue());
   final cs = Theme.of(context).colorScheme;
   final tt = Theme.of(context).textTheme;
   final l10n = AppLocalizations.of(context)!;
@@ -54,7 +55,7 @@ void _showDownloadQueue(BuildContext context) {
                     Expanded(child: Text(l10n.downloadQueueTitle,
                       style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
                     if (ids.isNotEmpty)
-                      TextButton(onPressed: () { queue.clear(); Navigator.pop(context); },
+                      TextButton(onPressed: () { unawaited(queue.cancelAll()); Navigator.pop(context); },
                         child: Text(l10n.downloadQueueClearAll, style: tt.bodyMedium?.copyWith(color: cs.error))),
                   ]),
                 ),

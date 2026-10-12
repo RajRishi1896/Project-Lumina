@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import 'package:sqflite/sqflite.dart';
@@ -18,6 +20,12 @@ class MutationQueue {
 
   /// Retry cap that lets queued quiz results survive extended hub outages.
   static const int _maxRetries = 10;
+  static const Duration _maxRateLimitDelay = Duration(minutes: 5);
+
+  DateTime? _rateLimitUntil;
+  int? _rateLimitGeneration;
+  Future<void>? _rateLimitRetry;
+  int? _rateLimitRetryGeneration;
 
   /// Enqueues a mutation to be sent to the server.
   ///
@@ -31,14 +39,19 @@ class MutationQueue {
       int? sessionGeneration}) async {
     final generation = sessionGeneration ?? ApiClient.sessionGeneration;
     if (generation != ApiClient.sessionGeneration) return null;
-    if (ConnectivityService().isOnline) {
+    var rateLimited = false;
+    if (ConnectivityService().isOnline && !_hasRateLimitCooldown(generation)) {
       try {
         final result =
             await _executeMutation(endpoint, method, body, generation);
         if (generation != ApiClient.sessionGeneration) return null;
         return result;
-      } on DioException {
+      } on DioException catch (e) {
         // Transport or HTTP failure: persist for bounded replay.
+        rateLimited = _isRateLimited(e);
+        if (rateLimited) {
+          _beginRateLimitCooldown(e, generation, schedule: false);
+        }
       }
     }
     // The request started under a different identity. Do not enqueue its
@@ -53,6 +66,7 @@ class MutationQueue {
       'created_at': DateTime.now().millisecondsSinceEpoch,
       'retries': 0,
     });
+    if (rateLimited) _scheduleRateLimitRetry(generation);
     return null;
   }
 
@@ -109,6 +123,7 @@ class MutationQueue {
   /// DB. Mutations that have exceeded [_maxRetries] are dropped and logged.
   Future<void> flush() async {
     final generation = ApiClient.sessionGeneration;
+    if (_hasRateLimitCooldown(generation)) return;
     final activeFlush = _flushFuture;
     if (activeFlush != null) {
       if (_flushingGeneration == generation) return activeFlush;
@@ -148,6 +163,14 @@ class MutationQueue {
         await db.delete('pending_mutations', where: 'id = ?', whereArgs: [id]);
       } on DioException catch (e) {
         if (ApiClient.sessionGeneration != gen) return;
+        final status = e.response?.statusCode ?? 0;
+        if (status == 429) {
+          // Throttling is temporary, including after repeated responses. Keep
+          // this row and its ordered tail without spending the normal retry
+          // budget on repeated throttling.
+          _beginRateLimitCooldown(e, gen);
+          return;
+        }
         // Hub unreachable: leave this row and the tail for the next flush
         // instead of burning a timeout per remaining row out of order.
         if (e.type == DioExceptionType.connectionTimeout ||
@@ -156,7 +179,6 @@ class MutationQueue {
         }
         // Permanent rejection (4xx bad response): retrying can never
         // succeed. Drop immediately.
-        final status = e.response?.statusCode ?? 0;
         if (e.type == DioExceptionType.badResponse &&
             status >= 400 &&
             status < 500) {
@@ -185,6 +207,83 @@ class MutationQueue {
         await db.delete('pending_mutations', where: 'id = ?', whereArgs: [id]);
       }
     }
+  }
+
+  bool _isRateLimited(DioException error) => error.response?.statusCode == 429;
+
+  bool _hasRateLimitCooldown(int generation) =>
+      _rateLimitGeneration == generation && _rateLimitUntil != null;
+
+  Duration _rateLimitDelay(DioException error) {
+    const minimum = Duration(seconds: 1);
+    final retryAfter = error.response?.headers.value('retry-after')?.trim();
+    if (retryAfter != null && retryAfter.isNotEmpty) {
+      final seconds = int.tryParse(retryAfter);
+      Duration? requested;
+      if (seconds != null) {
+        requested = Duration(seconds: seconds);
+      } else {
+        DateTime? date = DateTime.tryParse(retryAfter);
+        if (date == null) {
+          try {
+            date = HttpDate.parse(retryAfter);
+          } on FormatException {
+            date = null;
+          }
+        }
+        if (date != null) {
+          requested = date.toUtc().difference(DateTime.now().toUtc());
+        }
+      }
+      if (requested != null) {
+        if (requested < minimum) return minimum;
+        return requested > _maxRateLimitDelay ? _maxRateLimitDelay : requested;
+      }
+    }
+    return const Duration(seconds: 2);
+  }
+
+  void _beginRateLimitCooldown(DioException error, int generation,
+      {bool schedule = true}) {
+    if (generation != ApiClient.sessionGeneration) return;
+    final requestedUntil = DateTime.now().add(_rateLimitDelay(error));
+    final current = _rateLimitGeneration == generation ? _rateLimitUntil : null;
+    _rateLimitGeneration = generation;
+    _rateLimitUntil = current != null && current.isAfter(requestedUntil)
+        ? current
+        : requestedUntil;
+    if (schedule) _scheduleRateLimitRetry(generation);
+  }
+
+  void _scheduleRateLimitRetry(int generation) {
+    if (_rateLimitRetry != null && _rateLimitRetryGeneration == generation) {
+      return;
+    }
+    late final Future<void> retry;
+    retry = Future<void>(() async {
+      while (generation == ApiClient.sessionGeneration &&
+          generation == _rateLimitGeneration &&
+          _rateLimitUntil != null) {
+        final remaining = _rateLimitUntil!.difference(DateTime.now());
+        if (remaining > Duration.zero) await Future<void>.delayed(remaining);
+        if (generation != ApiClient.sessionGeneration ||
+            generation != _rateLimitGeneration) {
+          return;
+        }
+        _rateLimitUntil = null;
+        if (!ConnectivityService().isOnline) return;
+        // A subsequent 429 can establish another bounded delay while this
+        // future is active; loop to that deadline instead of spawning timers.
+        await flush().catchError((_) {});
+      }
+    }).whenComplete(() {
+      if (identical(_rateLimitRetry, retry)) {
+        _rateLimitRetry = null;
+        _rateLimitRetryGeneration = null;
+      }
+    });
+    _rateLimitRetryGeneration = generation;
+    _rateLimitRetry = retry;
   }
 
   /// Executes one mutation and returns the response data for body-bearing

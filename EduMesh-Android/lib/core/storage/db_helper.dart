@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'package:path/path.dart' show join;
 import 'package:sqflite/sqflite.dart';
 import '../models/zim_article_model.dart';
@@ -69,13 +69,168 @@ class DBHelper {
   Future<Database> _initDB(String filePath) async {
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, filePath);
-    final db = await openDatabase(path, version: 19, onCreate: _createDB);
+    final db = await openDatabase(path, version: 20,
+        onCreate: _createDB, onUpgrade: _upgradeDB);
     try { await db.execute('CREATE INDEX IF NOT EXISTS idx_activity_subject ON activity(subject)'); } catch (_) {}
     try {
       final cutoff = DateTime.now().subtract(const Duration(days: 90)).toIso8601String().substring(0, 10);
       await db.delete('activity', where: 'date < ?', whereArgs: [cutoff]);
     } catch (_) {}
     return db;
+  }
+
+  Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 20 && newVersion >= 20) await _upgradeToVersion20(db);
+  }
+
+  Future<void> _upgradeToVersion20(Database db) async {
+    final zimColumns =
+        await db.rawQuery('PRAGMA table_info(zim_articles_local)');
+    if (zimColumns.isEmpty) {
+      throw StateError('The local ZIM article table is missing.');
+    }
+    final columnsByName = {
+      for (final column in zimColumns) column['name'] as String: column,
+    };
+    final primaryKey = zimColumns
+        .where((column) => (column['pk'] as int) > 0)
+        .toList()
+      ..sort((a, b) => (a['pk'] as int).compareTo(b['pk'] as int));
+    final hasCurrentIdentity = primaryKey.length == 2 &&
+        primaryKey[0]['name'] == 'archive_id' &&
+        primaryKey[1]['name'] == 'article_id' &&
+        columnsByName['archive_id']?['notnull'] == 1 &&
+        columnsByName['article_id']?['notnull'] == 1;
+    if (!hasCurrentIdentity) {
+      await db.execute('''
+        CREATE TABLE zim_articles_local_v20 (
+          article_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          archive_id TEXT NOT NULL,
+          path TEXT DEFAULT '',
+          namespace TEXT DEFAULT 'A',
+          has_thumbnail INTEGER DEFAULT 0,
+          is_downloaded INTEGER DEFAULT 0,
+          PRIMARY KEY (archive_id, article_id)
+        )
+      ''');
+      await db.execute('''
+        INSERT INTO zim_articles_local_v20
+          (article_id, title, archive_id, path, namespace,
+           has_thumbnail, is_downloaded)
+        SELECT article_id, title, COALESCE(archive_id, ''), path, namespace,
+               has_thumbnail, is_downloaded
+        FROM zim_articles_local
+      ''');
+      await db.execute('DROP TABLE zim_articles_local');
+      await db.execute(
+          'ALTER TABLE zim_articles_local_v20 RENAME TO zim_articles_local');
+    }
+
+    final submissionColumns =
+        await db.rawQuery('PRAGMA table_info(flashcard_submissions_local)');
+    if (submissionColumns.isEmpty) {
+      throw StateError('The local flashcard submission table is missing.');
+    }
+    final submissionColumnNames =
+        submissionColumns.map((column) => column['name']).toSet();
+    if (!submissionColumnNames.contains('payload_json')) {
+      await db.execute('''
+        ALTER TABLE flashcard_submissions_local
+        ADD COLUMN payload_json TEXT NOT NULL DEFAULT ''
+      ''');
+    }
+    if (!submissionColumnNames.contains('server_id')) {
+      await db.execute('''
+        ALTER TABLE flashcard_submissions_local
+        ADD COLUMN server_id TEXT DEFAULT ''
+      ''');
+    }
+
+    final articleRows = await db.query(
+      'zim_articles_local',
+      columns: ['article_id', 'archive_id'],
+      where: "archive_id != ''",
+    );
+    final resourceIds = <String, String>{};
+    final ambiguousLegacyIds = <String>{};
+    for (final row in articleRows) {
+      final articleId = row['article_id']?.toString() ?? '';
+      final archiveId = row['archive_id']?.toString() ?? '';
+      if (articleId.isEmpty || archiveId.isEmpty) continue;
+      final legacyId = 'zim_${archiveId}_$articleId';
+      final currentId = ZimArticleKey(
+        archiveId: archiveId,
+        articleId: articleId,
+      ).resourceId;
+      final existing = resourceIds[legacyId];
+      if (existing != null && existing != currentId) {
+        ambiguousLegacyIds.add(legacyId);
+      } else if (legacyId != currentId) {
+        resourceIds[legacyId] = currentId;
+      }
+    }
+    for (final legacyId in ambiguousLegacyIds) {
+      resourceIds.remove(legacyId);
+    }
+    if (resourceIds.isEmpty) return;
+
+    await db.execute('DROP TABLE IF EXISTS temp.zim_resource_id_upgrade');
+    await db.execute('''
+      CREATE TEMP TABLE zim_resource_id_upgrade (
+        legacy_id TEXT PRIMARY KEY,
+        current_id TEXT NOT NULL
+      )
+    ''');
+    final mappings = resourceIds.entries.toList(growable: false);
+    for (var start = 0; start < mappings.length; start += 400) {
+      final end = (start + 400).clamp(0, mappings.length);
+      final batch = mappings.sublist(start, end);
+      final values = List.filled(batch.length, '(?, ?)').join(', ');
+      final arguments = <Object?>[
+        for (final mapping in batch) ...[mapping.key, mapping.value],
+      ];
+      await db.rawInsert(
+        'INSERT INTO temp.zim_resource_id_upgrade (legacy_id, current_id) '
+        'VALUES $values',
+        arguments,
+      );
+    }
+
+    for (final table in const [
+      'bookmarks',
+      'downloads',
+      'pending_downloads',
+      'activity',
+    ]) {
+      final tableColumns = await db.rawQuery('PRAGMA table_info($table)');
+      if (!tableColumns.any((column) => column['name'] == 'resource_id')) {
+        continue;
+      }
+      final collisionGuard = table == 'activity'
+          ? ''
+          : '''
+            AND NOT EXISTS (
+              SELECT 1 FROM $table AS existing
+              WHERE existing.resource_id = (
+                SELECT current_id FROM temp.zim_resource_id_upgrade
+                WHERE legacy_id = $table.resource_id
+              )
+            )
+          ''';
+      await db.execute('''
+        UPDATE $table
+        SET resource_id = (
+          SELECT current_id FROM temp.zim_resource_id_upgrade
+          WHERE legacy_id = $table.resource_id
+        )
+        WHERE resource_id IN (
+          SELECT legacy_id FROM temp.zim_resource_id_upgrade
+        )
+        $collisionGuard
+      ''');
+    }
+    await db.execute('DROP TABLE temp.zim_resource_id_upgrade');
   }
 
   Future _createDB(Database db, int version) async {
@@ -272,7 +427,9 @@ class DBHelper {
     final db = await database;
     await db.transaction((txn) async {
       await txn.delete('course_progress', where: 'course_id NOT IN (SELECT id FROM courses)');
-      await txn.delete('quiz_attempts', where: 'course_id NOT IN (SELECT id FROM courses)');
+      await txn.delete('quiz_attempts',
+          where: "course_id != '' AND course_id != resource_id "
+              'AND course_id NOT IN (SELECT id FROM courses)');
       await txn.delete('course_resources', where: 'course_id NOT IN (SELECT id FROM courses)');
       await txn.delete('course_topics', where: 'course_id NOT IN (SELECT id FROM courses)');
     });

@@ -137,6 +137,11 @@ class DownloadQueue extends ChangeNotifier {
   DownloadQueue._internal();
 
   final List<_QueuedDownload> _queue = [];
+  List<Map<String, dynamic>> _persistedSnapshot = [];
+  final Map<String, Map<String, dynamic>> _pendingOverlay = {};
+  String? _snapshotProfileStorageKey;
+  int? _snapshotSessionGeneration;
+  bool _snapshotLoaded = false;
   bool _processing = false;
   int _queueGeneration = 0;
   CancelToken? _activeCancelToken;
@@ -156,9 +161,73 @@ class DownloadQueue extends ChangeNotifier {
   /// Whether the queue is paused waiting for the hub to come back.
   bool get isPaused => _paused;
 
-  Future<void> _removePending(Database db, String resourceId) async {
+  bool _isCurrentProfile(int generation, String profileStorageKey) =>
+      generation == ApiClient.sessionGeneration &&
+      profileStorageKey == DBHelper().activeProfileStorageKey;
+
+  bool _isSnapshotFor(int generation, String profileStorageKey) =>
+      _snapshotSessionGeneration == generation &&
+      _snapshotProfileStorageKey == profileStorageKey;
+
+  void _prepareSnapshotFor(int generation, String profileStorageKey) {
+    if (_isSnapshotFor(generation, profileStorageKey)) return;
+    _persistedSnapshot = [];
+    _pendingOverlay.clear();
+    _snapshotLoaded = false;
+    _snapshotProfileStorageKey = profileStorageKey;
+    _snapshotSessionGeneration = generation;
+  }
+
+  List<Map<String, dynamic>> get _visiblePersistedRows {
+    final generation = ApiClient.sessionGeneration;
+    final profileStorageKey = DBHelper().activeProfileStorageKey;
+    if (_snapshotSessionGeneration != generation ||
+        _snapshotProfileStorageKey != profileStorageKey) {
+      return const [];
+    }
+    final rows = <String, Map<String, dynamic>>{
+      if (_snapshotLoaded)
+        for (final row in _persistedSnapshot)
+          if ((row['resource_id'] as String? ?? '').isNotEmpty)
+            (row['resource_id'] as String): row,
+      ..._pendingOverlay,
+    };
+    return rows.values.toList(growable: false);
+  }
+
+  /// Loads persisted queue labels for the active profile without starting work.
+  /// The captured database and identity prevent a slow read from exposing a
+  /// previous profile's queue after an account switch.
+  Future<void> refreshPersistedQueue() async {
+    final generation = ApiClient.sessionGeneration;
+    final dbHelper = DBHelper();
+    final profileStorageKey = dbHelper.activeProfileStorageKey;
+    final dbFuture = dbHelper.database;
+    final db = await dbFuture;
+    if (!_isCurrentProfile(generation, profileStorageKey)) return;
+    final rows = await db.query('pending_downloads', orderBy: 'added_at ASC');
+    if (!_isCurrentProfile(generation, profileStorageKey)) return;
+    _prepareSnapshotFor(generation, profileStorageKey);
+    _persistedSnapshot = rows.toList();
+    _snapshotLoaded = true;
+    notifyListeners();
+  }
+
+  Future<void> _removePending(Database db, String resourceId,
+      {required int generation, required String profileStorageKey}) async {
     await db.delete('pending_downloads',
         where: 'resource_id = ?', whereArgs: [resourceId]);
+    if (!_isCurrentProfile(generation, profileStorageKey)) return;
+    final currentSnapshot = _isSnapshotFor(generation, profileStorageKey);
+    final snapshotLength = _persistedSnapshot.length;
+    if (currentSnapshot) {
+      _persistedSnapshot.removeWhere((row) => row['resource_id'] == resourceId);
+    }
+    final removedOverlay = currentSnapshot &&
+        _pendingOverlay.remove(resourceId) != null;
+    if (_persistedSnapshot.length != snapshotLength || removedOverlay) {
+      notifyListeners();
+    }
   }
 
   Future<void> _recordDownloaded(
@@ -180,19 +249,30 @@ class DownloadQueue extends ChangeNotifier {
 
   Future<bool> _settleCancelledTask(Database db, _QueuedDownload task) async {
     if (!_cancelledTasks.contains(task)) return false;
-    await _removePending(db, task.resourceId);
+    await _removePending(db, task.resourceId,
+        generation: task.sessionGeneration,
+        profileStorageKey: task.profileStorageKey);
     _cancelledTasks.remove(task);
     _queue.removeWhere((candidate) => identical(candidate, task));
     if (task.groupId.isNotEmpty) _groups.discard(task.groupId);
     return true;
   }
 
-  Set<String> get queuedIds => _queue.map((d) => d.resourceId).toSet();
+  Set<String> get queuedIds => {
+        ..._queue.map((d) => d.resourceId),
+        ..._visiblePersistedRows
+            .map((row) => row['resource_id'] as String? ?? '')
+            .where((id) => id.isNotEmpty),
+      };
 
-  /// Display titles of the in-memory queued items, keyed by resource ID.
+  /// Titles of active and persisted queued items, keyed by resource ID.
   /// Empty when the caller enqueued without a title.
-  Map<String, String> get queuedTitles =>
-      {for (final d in _queue) d.resourceId: d.title};
+  Map<String, String> get queuedTitles => {
+        for (final row in _visiblePersistedRows)
+          if ((row['resource_id'] as String? ?? '').isNotEmpty)
+            (row['resource_id'] as String): row['title'] as String? ?? '',
+        for (final d in _queue) d.resourceId: d.title,
+      };
 
   /// Drops in-memory work while retaining persisted pending downloads.
   ///
@@ -200,6 +280,11 @@ class DownloadQueue extends ChangeNotifier {
   /// run under another student's session.
   void clear() {
     _queueGeneration++;
+    _persistedSnapshot = [];
+    _pendingOverlay.clear();
+    _snapshotProfileStorageKey = null;
+    _snapshotSessionGeneration = null;
+    _snapshotLoaded = false;
     _activeCancelToken?.cancel('Profile changed');
     final cancelSignal = _cancelCompleter;
     if (cancelSignal != null && !cancelSignal.isCompleted) {
@@ -223,12 +308,46 @@ class DownloadQueue extends ChangeNotifier {
     await _idleFuture;
   }
 
+  /// Cancels current work and removes the active profile's persisted queue.
+  /// Profile changes during the wait leave the new profile's queue untouched.
+  Future<void> cancelAll() async {
+    final generation = ApiClient.sessionGeneration;
+    final dbHelper = DBHelper();
+    final profileStorageKey = dbHelper.activeProfileStorageKey;
+    final dbFuture = dbHelper.database;
+    final idle = _idleFuture;
+    clear();
+    await idle;
+    if (generation != ApiClient.sessionGeneration ||
+        profileStorageKey != dbHelper.activeProfileStorageKey) {
+      return;
+    }
+    final db = await dbFuture;
+    if (generation != ApiClient.sessionGeneration ||
+        profileStorageKey != dbHelper.activeProfileStorageKey) {
+      return;
+    }
+    await db.delete('pending_downloads');
+    if (generation != ApiClient.sessionGeneration ||
+        profileStorageKey != dbHelper.activeProfileStorageKey) {
+      return;
+    }
+    _persistedSnapshot = [];
+    _pendingOverlay.clear();
+    _snapshotProfileStorageKey = profileStorageKey;
+    _snapshotSessionGeneration = generation;
+    _snapshotLoaded = true;
+    notifyListeners();
+  }
+
   /// Cancels a single queued download by resource ID.
   ///
   /// Cancels an active transfer or retry wait and removes its pending row.
   /// Other queued downloads continue.
   Future<void> cancel(String resourceId) async {
     final generation = ApiClient.sessionGeneration;
+    final dbHelper = DBHelper();
+    final profileStorageKey = dbHelper.activeProfileStorageKey;
     final activeTask = _activeTask;
     if (activeTask != null &&
         activeTask.resourceId == resourceId &&
@@ -241,8 +360,8 @@ class DownloadQueue extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final db = await DBHelper().database;
-    if (generation != ApiClient.sessionGeneration) return;
+    final db = await dbHelper.database;
+    if (!_isCurrentProfile(generation, profileStorageKey)) return;
     _QueuedDownload? queuedTask;
     for (final task in _queue) {
       if (task.resourceId == resourceId &&
@@ -251,8 +370,9 @@ class DownloadQueue extends ChangeNotifier {
         break;
       }
     }
-    await _removePending(db, resourceId);
-    if (generation != ApiClient.sessionGeneration) return;
+    await _removePending(db, resourceId,
+        generation: generation, profileStorageKey: profileStorageKey);
+    if (!_isCurrentProfile(generation, profileStorageKey)) return;
     if (queuedTask != null) {
       _queue.removeWhere((candidate) => identical(candidate, queuedTask));
     }
@@ -331,13 +451,12 @@ class DownloadQueue extends ChangeNotifier {
           .isNotEmpty;
       if (generation != ApiClient.sessionGeneration) return;
       if (downloaded) {
-        await _removePending(db, resourceId);
+        await _removePending(db, resourceId,
+            generation: generation, profileStorageKey: profileStorageKey);
         return;
       }
       if (generation != ApiClient.sessionGeneration) return;
-      await db.insert(
-          'pending_downloads',
-          {
+      final pendingRow = <String, dynamic>{
             'resource_id': resourceId,
             'url': url,
             'file_name': fileName,
@@ -349,9 +468,12 @@ class DownloadQueue extends ChangeNotifier {
             'added_at': DateTime.now().millisecondsSinceEpoch,
             'group_id': groupId,
             'group_title': groupTitle,
-          },
+          };
+      await db.insert('pending_downloads', pendingRow,
           conflictAlgorithm: ConflictAlgorithm.replace);
-      if (generation != ApiClient.sessionGeneration) return;
+      if (!_isCurrentProfile(generation, profileStorageKey)) return;
+      _prepareSnapshotFor(generation, profileStorageKey);
+      _pendingOverlay[resourceId] = pendingRow;
       if (ConnectivityService().isOnline) {
         if (groupId.isNotEmpty) _groups.add(groupId, groupTitle);
         _queue.add(_QueuedDownload(resourceId, url, fileName,
@@ -502,7 +624,9 @@ class DownloadQueue extends ChangeNotifier {
         _activeCancelToken = null;
         if (path != null) {
           try {
-            await _removePending(taskDb, task.resourceId);
+            await _removePending(taskDb, task.resourceId,
+                generation: runSessionGeneration,
+                profileStorageKey: task.profileStorageKey);
           } catch (_) {}
           _queue.removeWhere((candidate) => identical(candidate, task));
           if (task.groupId.isEmpty) {
@@ -528,7 +652,9 @@ class DownloadQueue extends ChangeNotifier {
           continue; // same task stays at the head
         } else {
           try {
-            await _removePending(taskDb, task.resourceId);
+            await _removePending(taskDb, task.resourceId,
+                generation: runSessionGeneration,
+                profileStorageKey: task.profileStorageKey);
           } catch (_) {}
           _queue.removeWhere((candidate) => identical(candidate, task));
           if (task.groupId.isEmpty) {

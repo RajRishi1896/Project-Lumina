@@ -60,6 +60,7 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(DownloadQueue().refreshPersistedQueue());
     _load();
   }
 
@@ -268,7 +269,7 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                             ?.copyWith(color: cs.onSurface)),
                   ),
                   TextButton(
-                    onPressed: () => queue.clear(),
+                    onPressed: () => unawaited(queue.cancelAll()),
                     child: Text(l10n.downloadQueueClearAll,
                         style: tt.bodyMedium?.copyWith(color: cs.error)),
                   ),
