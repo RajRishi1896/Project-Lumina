@@ -40,6 +40,24 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
     _ctrl.setOverlayEntry(entry);
   }
 
+  void _reopenFullscreen() {
+    final session = _ctrl.takeForFullscreen();
+    if (session == null) return;
+    Navigator.push(
+      context,
+      luminaRoute(
+        builder: (_) => VideoPlayerPage(
+          title: session.title,
+          videoUrl: session.videoUrl,
+          subject: session.subject,
+          existingController: session.controller,
+          completion: session.completion,
+          startInFullscreen: true,
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     final entry = _entry;
@@ -135,20 +153,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
                       _ctrl.expand();
                     }
                   },
-            onTap: isExpanded
-                ? null
-                : () => Navigator.push(
-                      context,
-                      luminaRoute(
-                        builder: (_) => VideoPlayerPage(
-                          title: _ctrl.title,
-                          videoUrl: _ctrl.videoUrl,
-                          subject: _ctrl.subject,
-                          existingController: _ctrl.videoController,
-                          startInFullscreen: true,
-                        ),
-                      ),
-                    ),
+            onTap: isExpanded ? null : _reopenFullscreen,
             child: AnimatedContainer(
               duration: animDur,
               curve: Curves.easeOut,
@@ -326,18 +331,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
         // Video
         Expanded(
           child: GestureDetector(
-            onTap: () => Navigator.push(
-              context,
-              luminaRoute(
-                builder: (_) => VideoPlayerPage(
-                  title: _ctrl.title,
-                  videoUrl: _ctrl.videoUrl,
-                  subject: _ctrl.subject,
-                  existingController: _ctrl.videoController,
-                  startInFullscreen: true,
-                ),
-              ),
-            ),
+            onTap: _reopenFullscreen,
             child: canShow
                 ? Center(
                     child: AspectRatio(
@@ -476,18 +470,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
                 icon: Icons.fullscreen,
                 label: l10n.tooltipFullscreen,
                 cs: cs,
-                onTap: () => Navigator.push(
-                  context,
-                  luminaRoute(
-                    builder: (_) => VideoPlayerPage(
-                      title: _ctrl.title,
-                      videoUrl: _ctrl.videoUrl,
-                      subject: _ctrl.subject,
-                      existingController: _ctrl.videoController,
-                      startInFullscreen: true,
-                    ),
-                  ),
-                ),
+                onTap: _reopenFullscreen,
               ),
             ],
           ),

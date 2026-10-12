@@ -44,10 +44,14 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
   bool _loadingResources = true;
   bool _loadFailedResources = false;
   bool _isCourseSaved = false;
+  late final int _sessionGeneration;
+  late final Future<ProfileScopedPrefsSnapshot> _profilePrefsSnapshot;
 
   @override
   void initState() {
     super.initState();
+    _sessionGeneration = ApiClient.sessionGeneration;
+    _profilePrefsSnapshot = ProfileScopedPrefs.snapshot();
     _loadResources();
     _loadSavedState();
   }
@@ -275,26 +279,42 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
   }
 
   Future<void> _markCompleted(String resourceId) async {
-    final generation = ApiClient.sessionGeneration;
-    final dbFuture = DBHelper().database;
-    _completed[resourceId] = true;
-    _unlocked = computeUnlockedResourceIds(
-      topics: _topics,
-      resources: _resources,
-      completedIds: _completed.entries.where((e) => e.value).map((e) => e.key).toSet(),
-    );
-    // ponytail: nextCoursePosition returns _resources.length when nothing is
-    // left incomplete; the old loop kept the stale pre-completion position.
-    final newPos = nextCoursePosition(_resources, _completed);
-    final doneCount = _completed.values.where((v) => v).length;
-    final allDone = _resources.isNotEmpty && doneCount == _resources.length;
-    _currentPosition = newPos;
+    final generation = _sessionGeneration;
+    if (generation != ApiClient.sessionGeneration) return;
+    ProfileScopedPrefsSnapshot? profilePrefs;
     try {
-      final doneIds = _completed.entries.where((e) => e.value).map((e) => e.key).toList();
-      await ProfileScopedPrefs.setStringList(courseDonePrefsKey(widget.course.id), doneIds);
+      profilePrefs = await _profilePrefsSnapshot;
     } catch (_) {}
     if (generation != ApiClient.sessionGeneration) return;
-    if (mounted) setState(() {});
+    final dbFuture = DBHelper().database;
+    final completed = Map<String, bool>.of(_completed)..[resourceId] = true;
+    final completedIds = completed.entries
+        .where((entry) => entry.value)
+        .map((entry) => entry.key)
+        .toSet();
+    final unlocked = computeUnlockedResourceIds(
+      topics: _topics,
+      resources: _resources,
+      completedIds: completedIds,
+    );
+    // nextCoursePosition returns _resources.length when everything is done.
+    final newPos = nextCoursePosition(_resources, completed);
+    final doneCount = completedIds.length;
+    final allDone = _resources.isNotEmpty && doneCount == _resources.length;
+    if (mounted) {
+      setState(() {
+        _completed[resourceId] = true;
+        _unlocked = unlocked;
+        _currentPosition = newPos;
+      });
+    }
+    try {
+      await profilePrefs?.setStringList(
+        courseDonePrefsKey(widget.course.id),
+        completedIds.toList(),
+      );
+    } catch (_) {}
+    if (generation != ApiClient.sessionGeneration) return;
     try {
       final db = await dbFuture;
       if (generation != ApiClient.sessionGeneration) return;

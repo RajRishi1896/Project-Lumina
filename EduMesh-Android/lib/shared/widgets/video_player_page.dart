@@ -28,8 +28,8 @@ class VideoPlayerPage extends StatefulWidget {
   /// The subject associated with this video, passed to activity tracking.
   final String? subject;
 
-  /// An already-initialized [VideoPlayerController] to adopt instead of
-  /// creating a new one.
+  /// An already-initialized controller whose ownership is transferred to this
+  /// page instead of creating a new one.
   final VideoPlayerController? existingController;
 
   /// Whether the page opens directly in fullscreen (landscape) mode.
@@ -37,6 +37,10 @@ class VideoPlayerPage extends StatefulWidget {
 
   /// Called exactly once when playback reaches the end of the video.
   final VoidCallback? onEnded;
+
+  /// Carries the original one-shot completion callback across mini-player
+  /// handoffs.
+  final VideoCompletionSignal? completion;
 
   const VideoPlayerPage({
     super.key,
@@ -46,6 +50,7 @@ class VideoPlayerPage extends StatefulWidget {
     this.existingController,
     this.startInFullscreen = false,
     this.onEnded,
+    this.completion,
   });
 
   @override
@@ -81,6 +86,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   bool _inPiP = false;
   bool _lifecyclePushed = false;
   bool _endedFired = false;
+  VideoCompletionSignal? _completion;
 
   /// Position in seconds, updated by the tick listener. Only drives the
   /// lightweight position text and progress bar — no full-overlay rebuild.
@@ -95,6 +101,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   @override
   void initState() {
     super.initState();
+    _completion = widget.completion ??
+        (widget.onEnded == null
+            ? null
+            : VideoCompletionSignal(widget.onEnded!));
     WidgetsBinding.instance.addObserver(this);
     _initPiP();
     ActivityTracker().startStudySession(subject: widget.subject);
@@ -118,12 +128,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         widget.existingController!.value.isInitialized) {
       _controller = widget.existingController;
       _initialized = true;
-      _ownsController = false;
+      _ownsController = true;
       // An adopted controller already rendered frames elsewhere unless it
       // never advanced past zero.
       _firstFrame =
           widget.existingController!.value.position.inMilliseconds > 0;
       _controller!.addListener(_onTick);
+      final adoptedController = _controller!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_controller, adoptedController)) _onTick();
+      });
     } else {
       _ownsController = true;
       // Deferred: _initPlayer reads AppLocalizations via context, and
@@ -279,10 +293,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (mounted) setState(() {});
     }
     // Exact completion signal: playback ended (position reached duration).
-    if (!_endedFired && _initialized && v.duration.inMilliseconds > 0 && v.position >= v.duration) {
+    if (_ownsController &&
+        !_endedFired &&
+        _initialized &&
+        v.duration.inMilliseconds > 0 &&
+        v.position >= v.duration) {
       _endedFired = true;
       try {
-        widget.onEnded?.call();
+        _completion?.fire();
       } catch (_) {}
     }
   }
@@ -560,8 +578,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     try {
       c.removeListener(_onTick);
     } catch (_) {}
-    MiniPlayerController()
-        .start(widget.title, widget.videoUrl, c, subject: widget.subject);
+    MiniPlayerController().start(
+      widget.title,
+      widget.videoUrl,
+      c,
+      subject: widget.subject,
+      completion: _completion,
+    );
     _ownsController = false;
     _controller = null;
     Navigator.of(context).pop();

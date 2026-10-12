@@ -90,6 +90,8 @@ jobs:
       - run: pip install -r "Debian Server/requirements.txt"
       - run: flutter pub get
         working-directory: EduMesh-Android
+      - name: Install native video fixture tool
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-lumina-kvm.rules
@@ -102,7 +104,7 @@ jobs:
           arch: x86_64
           profile: pixel_4
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -memory 3072 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python scripts/run_android_e2e.py --device emulator-5554
 
   flutter:

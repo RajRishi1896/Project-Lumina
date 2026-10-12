@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:multicast_dns/multicast_dns.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +34,8 @@ class ApiClient {
   static const int _probePort = 8080;
   static const String _caPath = '/tls/hub-ca.crt';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  static const MethodChannel _nativeHubTrustChannel =
+      MethodChannel('com.edumesh.android/hub_tls');
   static SecurityContext? _securityContext;
   static String? _pinnedHost;
 
@@ -287,6 +290,15 @@ class ApiClient {
     final context = _trustContext(pem);
     if (store) {
       await _secureStorage.write(key: _caStorageKey(host), value: pem);
+    }
+    if (!kIsWeb && Platform.isAndroid) {
+      final installed = await _nativeHubTrustChannel.invokeMethod<bool>(
+        'installPinnedHubCa',
+        {'host': host, 'pem': pem},
+      );
+      if (installed != true) {
+        throw StateError('Android did not install the pinned hub certificate.');
+      }
     }
     _securityContext = context;
     _pinnedHost = host;

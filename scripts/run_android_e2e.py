@@ -22,6 +22,14 @@ import httpx
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLASHCARD_JOURNEY = "flashcard submission survives hub outage and database reopen then replays"
+PROFILE_JOURNEY_NAMES = (
+    "profile switch keeps a real downloaded lesson isolated and available offline",
+    FLASHCARD_JOURNEY,
+    "Android SQLite keeps ZIM identity and cached local service mappings",
+)
+VIDEO_COURSE_JOURNEY = (
+    "hub video uses pinned native TLS and course completion survives mini-player handoffs"
+)
 sys.path.insert(0, str(REPO_ROOT / "Debian Server"))
 from tests.live_hub import LiveHub, start_hub
 
@@ -56,6 +64,86 @@ def seed_students_and_lesson(hub: LiveHub) -> str:
         response.raise_for_status()
         lesson = next(item for item in response.json() if item["title"] == "E2E offline lesson")
         return lesson["id"]
+
+
+def seed_video_course(hub: LiveHub, video_path: Path) -> tuple[str, str, str]:
+    """Publish and enroll a sequential two-video course on the HTTPS hub."""
+    title = "E2E native TLS course"
+    topic_title = "E2E sequential topic"
+    video_titles = ("E2E TLS lesson", "E2E unlocked lesson")
+    with httpx.Client(
+        base_url=hub.url, timeout=15, trust_env=False, verify=_hub_ca(hub)
+    ) as client:
+        response = client.post("/token", data={"username": "admin", "password": "lumina2026"})
+        response.raise_for_status()
+        response = client.post("/api/teacher/courses", json={
+            "title": title, "description": "Native playback E2E fixture",
+            "subject": "General", "grade": 9, "language": "en",
+        })
+        response.raise_for_status()
+        course_id = response.json()["id"]
+        response = client.post(
+            f"/api/teacher/courses/{course_id}/topics",
+            json={"title": topic_title, "unlock_mode": "sequential"},
+        )
+        response.raise_for_status()
+        topic_id = response.json()["id"]
+        resource_ids = []
+        for video_title in video_titles:
+            response = client.post(
+                f"/api/teacher/courses/{course_id}/upload-resource",
+                params={
+                    "resource_type": "videos",
+                    "title": video_title,
+                    "topic_id": topic_id,
+                },
+                files={"file": ("native-video.mp4", video_path.read_bytes(), "video/mp4")},
+            )
+            response.raise_for_status()
+            resource_ids.append(response.json()["id"])
+        response = client.post(f"/api/teacher/courses/{course_id}/publish")
+        response.raise_for_status()
+
+        response = client.post(
+            "/student/token",
+            json={"username": "e2e_student_a", "password": "E2ePass123"},
+        )
+        response.raise_for_status()
+        client.headers["Authorization"] = f"Bearer {response.json()['token']}"
+        response = client.post(f"/api/courses/{course_id}/enroll")
+        response.raise_for_status()
+
+    return course_id, resource_ids[0], resource_ids[1]
+
+
+def make_video_fixture(ffmpeg: str, destination: Path) -> None:
+    """Generate a small standards-compatible H.264 MP4 for native playback."""
+    subprocess.run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+            "testsrc=size=160x90:rate=15", "-t", "60", "-an", "-c:v", "libx264",
+            "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(destination),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if not destination.is_file() or destination.stat().st_size == 0:
+        raise SystemExit("ffmpeg did not produce the Android video fixture.")
+
+
+def verify_video_course(hub: LiveHub, *, course_id: str) -> None:
+    """Verify completed progress reached the live hub for the video fixture."""
+    with closing(sqlite3.connect(hub.database)) as database:
+        row = database.execute(
+            "SELECT completed, completed_count, total_resources, current_position "
+            "FROM course_progress p JOIN scholars s ON s.id = p.student_id "
+            "WHERE p.course_id = ? AND s.username = ?",
+            (course_id, "e2e_student_a"),
+        ).fetchone()
+    assert row == (1, 2, 2, 2), f"Unexpected completed course progress: {row!r}"
 
 
 def stop_test_process(process: subprocess.Popen) -> None:
@@ -135,6 +223,7 @@ def main() -> None:
     parser.add_argument("--device", required=True, help="Disposable Android emulator serial")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--flutter", default="flutter")
+    parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--timeout", type=int, default=900, help="Flutter command deadline in seconds")
     parser.add_argument("--plain-name", help="Run one journey independently")
     arguments = parser.parse_args()
@@ -142,10 +231,36 @@ def main() -> None:
         parser.error("Use a disposable emulator, not a physical device.")
     if not 1 <= arguments.timeout <= 1800:
         parser.error("--timeout must be between 1 and 1800 seconds.")
+    journey_files = [
+        "integration_test/profile_offline_workflow_test.dart",
+        "integration_test/video_course_workflow_test.dart",
+    ]
+    if arguments.plain_name:
+        journey_files = [
+            test_file
+            for test_file in journey_files
+            if any(
+                arguments.plain_name in name
+                for name in (
+                    PROFILE_JOURNEY_NAMES
+                    if "profile_offline" in test_file
+                    else (VIDEO_COURSE_JOURNEY,)
+                )
+            )
+        ]
+    if not journey_files:
+        parser.error("--plain-name did not match an Android journey.")
+    video_selected = (
+        "integration_test/video_course_workflow_test.dart" in journey_files
+    )
     adb = shutil.which(arguments.adb)
     flutter = shutil.which(arguments.flutter)
-    if not adb or not flutter:
-        parser.error("adb and flutter must be available; pass their executable paths if necessary.")
+    ffmpeg = shutil.which(arguments.ffmpeg) if video_selected else None
+    if not adb or not flutter or (video_selected and not ffmpeg):
+        parser.error(
+            "adb and flutter must be available; the video journey also requires ffmpeg. "
+            "Pass executable paths if necessary."
+        )
     adb_command = [adb, "-s", arguments.device]
     emulator = subprocess.run(
         [*adb_command, "shell", "getprop", "ro.kernel.qemu"],
@@ -154,9 +269,22 @@ def main() -> None:
     if emulator.stdout.strip() != "1":
         parser.error("The selected device is not an Android emulator.")
     prepare_emulator_network(adb_command)
-    with tempfile.TemporaryDirectory(prefix="lumina-android-e2e-") as temporary:
+    task_temp = Path(tempfile.gettempdir()) / "lumina-android-e2e"
+    task_temp.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="run-", dir=task_temp
+    ) as temporary:
         with start_hub(Path(temporary) / "hub", tls=True) as hub:
             resource_id = seed_students_and_lesson(hub)
+            course_id = video_resource_id = next_video_resource_id = None
+            if video_selected:
+                if ffmpeg is None:
+                    raise RuntimeError("The video journey requires ffmpeg.")
+                video_path = Path(temporary) / "native-video.mp4"
+                make_video_fixture(ffmpeg, video_path)
+                course_id, video_resource_id, next_video_resource_id = seed_video_course(
+                    hub, video_path
+                )
             port = urlparse(hub.url).port
             forward = f"tcp:{port}"
             try:
@@ -172,34 +300,71 @@ def main() -> None:
                     "LUMINA_E2E_RESOURCE_ID": resource_id,
                     "LUMINA_E2E_RESOURCE_TITLE": "E2E offline lesson",
                 }
-                command = [
-                    flutter, "test", "integration_test/profile_offline_workflow_test.dart",
-                    "-d", arguments.device, "--reporter", "expanded",
-                    *[f"--dart-define={key}={value}" for key, value in defines.items()],
-                ]
-                if arguments.plain_name:
-                    command.extend(["--plain-name", arguments.plain_name])
-                if os.name == "nt":
-                    command = (
-                        f'"{os.environ.get("COMSPEC", "cmd.exe")}" /d /s /c '
-                        f'"{subprocess.list2cmdline(command)}"'
+                journeys = []
+                if "integration_test/profile_offline_workflow_test.dart" in journey_files:
+                    journeys.append(
+                        ("integration_test/profile_offline_workflow_test.dart", defines)
                     )
-                process = subprocess.Popen(
-                    command, cwd=REPO_ROOT / "EduMesh-Android",
-                    start_new_session=os.name != "nt",
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                    stdout=sys.stdout, stderr=sys.stderr,
-                )
-                try:
-                    result = process.wait(timeout=arguments.timeout)
-                finally:
-                    stop_test_process(process)
-                if result:
-                    raise SystemExit(f"Flutter integration tests exited with status {result}.")
-                # Match Flutter's plain-name substring filter for the backend check.
-                verify_submission(hub, expect_submission=(
-                    arguments.plain_name is None or arguments.plain_name in FLASHCARD_JOURNEY
-                ))
+                if video_selected:
+                    if (
+                        course_id is None
+                        or video_resource_id is None
+                        or next_video_resource_id is None
+                    ):
+                        raise RuntimeError("The video fixture was not seeded.")
+                    journeys.append(
+                        (
+                            "integration_test/video_course_workflow_test.dart",
+                            {
+                                **defines,
+                                "LUMINA_E2E_VIDEO_COURSE_ID": course_id,
+                                "LUMINA_E2E_VIDEO_RESOURCE_ID": video_resource_id,
+                                "LUMINA_E2E_NEXT_VIDEO_RESOURCE_ID": next_video_resource_id,
+                                "LUMINA_E2E_VIDEO_COURSE_TITLE": "E2E native TLS course",
+                                "LUMINA_E2E_VIDEO_TITLE": "E2E TLS lesson",
+                                "LUMINA_E2E_NEXT_VIDEO_TITLE": "E2E unlocked lesson",
+                            },
+                        )
+                    )
+                for test_file, test_defines in journeys:
+                    command = [
+                        flutter, "test", test_file, "-d", arguments.device,
+                        "--reporter", "expanded",
+                        *[
+                            f"--dart-define={key}={value}"
+                            for key, value in test_defines.items()
+                        ],
+                    ]
+                    if arguments.plain_name:
+                        command.extend(["--plain-name", arguments.plain_name])
+                    if os.name == "nt":
+                        command = (
+                            f'"{os.environ.get("COMSPEC", "cmd.exe")}" /d /s /c '
+                            f'"{subprocess.list2cmdline(command)}"'
+                        )
+                    process = subprocess.Popen(
+                        command, cwd=REPO_ROOT / "EduMesh-Android",
+                        start_new_session=os.name != "nt",
+                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                        stdout=sys.stdout, stderr=sys.stderr,
+                    )
+                    try:
+                        result = process.wait(timeout=arguments.timeout)
+                    finally:
+                        stop_test_process(process)
+                    if result:
+                        raise SystemExit(
+                            f"Flutter integration tests exited with status {result}."
+                        )
+                    if "profile_offline" in test_file:
+                        verify_submission(hub, expect_submission=(
+                            arguments.plain_name is None
+                            or arguments.plain_name in FLASHCARD_JOURNEY
+                        ))
+                    else:
+                        if course_id is None:
+                            raise RuntimeError("The video fixture was not seeded.")
+                        verify_video_course(hub, course_id=course_id)
             finally:
                 subprocess.run(
                     [*adb_command, "reverse", "--remove", forward],

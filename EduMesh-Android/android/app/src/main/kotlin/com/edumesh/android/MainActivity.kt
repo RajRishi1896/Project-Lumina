@@ -23,6 +23,7 @@ class MainActivity : FlutterActivity() {
     private val STORAGE_CHANNEL = "com.edumesh.android/storage"
     private val ICON_CHANNEL = "com.edumesh.android/app_icon"
     private val PIP_CHANNEL = "com.edumesh.android/pip"
+    private val HUB_TLS_CHANNEL = "com.edumesh.android/hub_tls"
     private var pipMethodChannel: MethodChannel? = null
 
     private val PIP_REQUEST_PLAY_PAUSE = 0
@@ -179,6 +180,30 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HUB_TLS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "installPinnedHubCa") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val host = call.argument<String>("host")
+                val pem = call.argument<String>("pem")
+                if (host.isNullOrBlank() || pem.isNullOrBlank()) {
+                    result.error("invalid_arguments", "Pinned hub host and PEM are required.", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    HubCertificateTrust.install(host, pem)
+                    result.success(true)
+                } catch (_: Exception) {
+                    result.error(
+                        "hub_tls_install_failed",
+                        "Could not configure the pinned hub certificate for native playback.",
+                        null
+                    )
+                }
+            }
     }
 
     private fun setAppIcon(useDark: Boolean) {
