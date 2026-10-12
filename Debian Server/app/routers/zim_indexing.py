@@ -259,5 +259,3 @@ def _reindex_zim_articles(zim_path: str, archive_id: str, archive_title: str):
 
     logging.info(f"ZIM reindexed: {total_indexed} articles from archive {archive_id}")
     return {"article_count": total_indexed}
-
-

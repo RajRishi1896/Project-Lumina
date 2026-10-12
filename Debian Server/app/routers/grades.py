@@ -212,4 +212,3 @@ async def delete_grade(name: str, transfer_to: str = None, admin_user: str = Dep
                 resource_id=name, resource_name=name,
                 context={"transferred_to": transfer_to})
     return {"status": "success"}
-
