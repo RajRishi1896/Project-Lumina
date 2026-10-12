@@ -7,6 +7,7 @@
 #          They are large and can be re-uploaded by teachers.
 #          The database, profile icons, and small logs are backed up.
 set -e
+umask 077
 SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
 HUB_DIR="$(dirname -- "$SCRIPT_PATH")"
 cd "$HUB_DIR"
@@ -19,6 +20,7 @@ fi
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_DIR="$HUB_DIR/backups/$TIMESTAMP"
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$HUB_DIR/backups" "$BACKUP_DIR"
 
 echo "[INFO] Starting backup to $BACKUP_DIR ..."
 
