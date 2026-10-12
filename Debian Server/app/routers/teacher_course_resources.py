@@ -1,153 +1,41 @@
 """Teacher course resource management: upload, ZIP import/export."""
 import os
-import io
-import re
 import uuid
-import json
 import asyncio
 import sqlite3
 import shutil
 import zipfile
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse
 from app.database import DB_PATH, gen_composite_uid
 from app.audit import audit, Action
 from app.async_db import db_fetch, db_fetch_one
 from app.course_meta import bump_course_version
 from app.dependencies import verify_teacher
 from app.routers.resources import ALLOWED_EXTENSIONS, ALLOWED_RESOURCE_TYPES, _TYPE_ALIASES
+from app.routers import course_zip
 # Canonical type allowlist lives in resources.py (top-level import is cycle-free:
 # resources.py imports only from teacher_courses.py, never from this module).
 # Legacy web file buckets map onto learning types below in upload_course_resource.
 _LEGACY_COURSE_BUCKETS = {"document": "textbook", "image": "textbook", "archive": "textbook"}
 from app.routers.teacher_courses import (
-    COURSES_DIR, _course_to_response, _resources_dir, _assets_dir, _ensure_course_exists, _write_chunked,
+    _resources_dir, _ensure_course_exists, _write_chunked,
 )
 
 router = APIRouter()
 
 
-class _ZipError(Exception):
-    """Raised inside _process() threads to carry HTTP status + detail.
+class _TemporaryFileResponse(FileResponse):
+    """Remove an export even when its client disconnects mid-transfer."""
 
-    HTTPException raised inside asyncio.to_thread doesn't propagate
-    through Starlette middleware; it becomes a generic 500.  This
-    plain exception crosses the thread boundary cleanly; the caller
-    translates it to HTTPException.
-    """
-    def __init__(self, status_code: int, detail: str):
-        self.status_code = status_code
-        self.detail = detail
-        super().__init__(detail)
-
-
-async def _stage_zip(file: UploadFile):
-    """Write an uploaded ZIP to a fresh temp dir in 64KB chunks (4MB flush batches).
-
-    Returns:
-        Tuple of (tmp_dir, archive_path). Caller removes tmp_dir when done.
-
-    Raises:
-        HTTPException: 400 if the ZIP exceeds the 500 MB limit.
-    """
-    tmp_dir = os.path.join(COURSES_DIR, f"tmp_{uuid.uuid4().hex}")
-    os.makedirs(tmp_dir, exist_ok=True)
-    safe_filename = re.sub(r'[^A-Za-z0-9_.-]', '_', file.filename or 'archive.zip')
-    archive_path = os.path.join(tmp_dir, safe_filename)
-
-    def _flush(buf):
-        """Append a buffer of uploaded bytes to the temp archive file."""
-        with open(archive_path, "ab") as f:
-            f.write(buf)
-
-    chunk_size = 64 * 1024
-    total_size = 0
-    buf = []
-    try:
-        while True:
-            chunk = await file.read(chunk_size)
-            if not chunk:
-                break
-            buf.append(chunk)
-            total_size += len(chunk)
-            if total_size > 500 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail="ZIP exceeds 500 MB limit.")  # i18n: user-facing error message
-            if len(buf) >= 64:
-                await asyncio.to_thread(_flush, b"".join(buf))
-                buf = []
-        if buf:
-            await asyncio.to_thread(_flush, b"".join(buf))
-    except HTTPException:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise
-    await file.close()
-    return tmp_dir, archive_path
-
-
-def _extract_into_course(conn_sql, zf, course_id, next_pos,  # noqa: PLR0913
-                         res_topic_map=None, old_to_new_topic=None):
-    """Extract quiz_*.json, assets/, and resources/ ZIP entries into a course.
-
-    Writes quiz files to the course dir, assets to assets/, resource files to
-    resources/, and inserts one course_resources row per resources/ entry.
-    When ``res_topic_map``/``old_to_new_topic`` are given, imported resources
-    are linked to their manifest topics.
-
-    Args:
-        conn_sql: Open sqlite3 connection for course_resources inserts.
-        zf: The opened ZipFile.
-        course_id: Target course id.
-        next_pos: First position index to assign.
-        res_topic_map: Optional original_name -> old topic id map from course.json.
-        old_to_new_topic: Optional old topic id -> new topic id map.
-
-    Returns:
-        Tuple (resources_created, quizzes_found, assets_extracted, next_pos).
-    """
-    res_dir = _resources_dir(course_id)
-    ast_dir = _assets_dir(course_id)
-    res_topic_map = res_topic_map or {}
-    old_to_new_topic = old_to_new_topic or {}
-    resources_created = quizzes_found = assets_extracted = 0
-
-    for name in zf.namelist():
-        if zf.getinfo(name).is_dir() or name == "course.json":
-            continue
-        if name.startswith("quiz_") and name.endswith(".json"):
-            with open(os.path.join(COURSES_DIR, course_id, name), "wb") as f:
-                f.write(zf.read(name))
-            quizzes_found += 1
-            continue
-        if name.startswith("assets/"):
-            arcname = os.path.relpath(name, "assets")
-            dest = os.path.join(ast_dir, arcname)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest, "wb") as f:
-                f.write(zf.read(name))
-            assets_extracted += 1
-            continue
-        if name.startswith("resources/"):
-            orig = os.path.basename(name)
-            rid = str(uuid.uuid4())
-            _, ext = os.path.splitext(orig)
-            saved_name = f"{rid}{ext}"
-            dest = os.path.join(res_dir, saved_name)
-            with open(dest, "wb") as f:
-                f.write(zf.read(name))
-            fsize = os.path.getsize(dest)
-            rtype = "videos" if ext.lower() in (".mp4", ".webm", ".avi", ".mkv", ".mov", ".flv") else "textbook"
-            topic_fk = old_to_new_topic.get(res_topic_map.get(orig, ""), "")
-            conn_sql.execute(
-                """INSERT INTO course_resources
-                   (id, course_id, resource_type, title, original_name, filename, file_size, position, topic_id, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
-                (rid, course_id, rtype, orig, orig, saved_name, fsize, next_pos, topic_fk)
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await asyncio.shield(
+                asyncio.to_thread(course_zip.remove_export_file, self.path)
             )
-            next_pos += 1
-            resources_created += 1
-
-    return resources_created, quizzes_found, assets_extracted, next_pos
 
 
 @router.post("/api/teacher/courses/{course_id}/upload-resource",
@@ -208,7 +96,7 @@ async def upload_course_resource(  # noqa: PLR0913
 
 @router.post("/api/teacher/courses/{course_id}/upload-zip",
              summary="Import course content from a ZIP archive", tags=["Teacher Courses"],
-             description="Imports resources, assets, and quizzes from a ZIP archive into an existing course.",
+             description="Imports resources, assets, and quizzes from a ZIP archive into an existing course. ZIP files are limited to 500 MiB compressed and expanded; an optional course.json is limited to 4 MiB.",
              response_model=dict,
              responses={200: {"description": "Extraction counts"}, 400: {"description": "Invalid or oversized ZIP"}, 404: {"description": "Course not found"}})
 async def upload_course_zip(
@@ -226,17 +114,17 @@ async def upload_course_zip(
         Counts of resources created, quizzes found, and assets extracted.
     """
     await _ensure_course_exists(course_id)
-    tmp_dir, archive_path = await _stage_zip(file)
+    tmp_dir, archive_path = await course_zip.stage_zip(file)
 
     def _process():
         """Extract the ZIP in a worker thread, validating paths and writing rows."""
         conn_sql = None
+        created_files = []
+        created_dirs = []
+        committed = False
         try:
             with zipfile.ZipFile(archive_path, "r") as zf:
-                names = zf.namelist()
-                for name in names:
-                    if '..' in name or name.startswith('/'):
-                        raise _ZipError(400, f"ZIP contains invalid path: {name}")  # i18n: user-facing error message
+                members = course_zip.inspect_zip(zf)
 
                 conn_sql = sqlite3.connect(DB_PATH, timeout=5.0)
                 conn_sql.row_factory = sqlite3.Row
@@ -248,8 +136,10 @@ async def upload_course_zip(
 
                 resources_created = quizzes_found = assets_extracted = 0
 
-                if "course.json" in names:
-                    md = json.loads(zf.read("course.json"))
+                manifest_info = members.get("course.json")
+                md = {}
+                if manifest_info:
+                    md = course_zip.read_manifest(zf, manifest_info)
                     cur_row = conn_sql.execute(
                         "SELECT title, description, subject, grade, language FROM courses WHERE id=?", (course_id,)
                     ).fetchone()
@@ -264,29 +154,34 @@ async def upload_course_zip(
                          md.get("language", fallback.get("language", "en")), course_id)
                     )
 
-                resources_created, quizzes_found, assets_extracted, _ = _extract_into_course(
-                    conn_sql, zf, course_id, next_pos)
+                resources_created, quizzes_found, assets_extracted, _ = course_zip.extract_into_course(
+                    conn_sql, zf, members, course_id, next_pos,
+                    manifest=md, old_to_new_topic=course_zip.import_topics(conn_sql, course_id, md),
+                    created_files=created_files, created_dirs=created_dirs)
 
                 conn_sql.commit()
+                committed = True
                 return {"status": "ok", "resources_created": resources_created,
                         "quizzes_found": quizzes_found, "assets_extracted": assets_extracted}
         except zipfile.BadZipFile:
-            raise _ZipError(400, "Invalid ZIP archive.")  # i18n: user-facing error message
-        except _ZipError:
+            raise course_zip.ZipImportError(400, "Invalid ZIP archive.")
+        except course_zip.ZipImportError:
             raise
         except Exception as e:
-            raise _ZipError(400, f"Failed to extract archive: {e}")  # i18n: user-facing error message, {e} is the exception detail
+            raise course_zip.ZipImportError(400, f"Failed to extract archive: {e}")
         finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
             try:
                 if conn_sql:
                     conn_sql.close()
             except Exception:
                 pass
+            if not committed:
+                course_zip.cleanup_created_files(created_files, created_dirs)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     try:
         result = await asyncio.to_thread(_process)
-    except _ZipError as e:
+    except course_zip.ZipImportError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
     await bump_course_version(course_id)
     await audit(action=Action.IMPORT_ZIP, username=teacher_user, resource_type="course",
@@ -299,7 +194,7 @@ async def upload_course_zip(
 
 @router.post("/api/teacher/courses/import",
              summary="Create a course by importing a ZIP archive", tags=["Teacher Courses"],
-             description="Creates a new course from a ZIP archive containing a course.json manifest plus resources, assets, and quizzes.",
+             description="Creates a new course from a ZIP archive containing a course.json manifest plus resources, assets, and quizzes. ZIP files are limited to 500 MiB compressed and expanded; course.json is limited to 4 MiB.",
              response_model=dict,
              responses={201: {"description": "Course created from import"}, 400: {"description": "Invalid ZIP"}})
 async def import_course_zip(
@@ -316,21 +211,21 @@ async def import_course_zip(
     Returns:
         201 with the new course_id and extraction counts.
     """
-    from app.database import gen_uid
-    tmp_dir, archive_path = await _stage_zip(file)
+    tmp_dir, archive_path = await course_zip.stage_zip(file)
 
     def _process():
         """Create the course and extract the ZIP in a worker thread."""
         conn_sql = None
+        created_files = []
+        created_dirs = []
+        committed = False
         try:
             with zipfile.ZipFile(archive_path, "r") as zf:
-                names = zf.namelist()
-                for name in names:
-                    if '..' in name or name.startswith('/'):
-                        raise _ZipError(400, f"ZIP contains invalid path: {name}")  # i18n: user-facing error message
-                if "course.json" not in names:
-                    raise _ZipError(400, "ZIP must contain course.json.")  # i18n: user-facing error message
-                md = json.loads(zf.read("course.json"))
+                members = course_zip.inspect_zip(zf)
+                manifest_info = members.get("course.json")
+                if not manifest_info:
+                    raise course_zip.ZipImportError(400, "ZIP must contain course.json.")
+                md = course_zip.read_manifest(zf, manifest_info)
                 title = md.get("title", "Imported Course")
                 description = md.get("description", "")
                 subject = md.get("subject", "gen")
@@ -349,44 +244,34 @@ async def import_course_zip(
                     (course_id, title, description, subject, subject_id, grade, language, teacher_user, now, now)
                 )
 
-                old_to_new_topic = {}
-                for t in md.get("topics", []):
-                    new_tid = gen_uid("TPC")
-                    conn_sql.execute(
-                        "INSERT INTO topics (id, course_id, title, description, position, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                        (new_tid, course_id, t.get("title", ""), t.get("description", ""), t.get("position", 0), now)
-                    )
-                    old_to_new_topic[t["id"]] = new_tid
-
-                res_topic_map = {}
-                for r in md.get("resources", []):
-                    if r.get("topic_id") and r.get("original_name"):
-                        res_topic_map[r["original_name"]] = r["topic_id"]
-
-                resources_created, quizzes_found, assets_extracted, _ = _extract_into_course(
-                    conn_sql, zf, course_id, 0,
-                    res_topic_map=res_topic_map, old_to_new_topic=old_to_new_topic)
+                resources_created, quizzes_found, assets_extracted, _ = course_zip.extract_into_course(
+                    conn_sql, zf, members, course_id, 0,
+                    manifest=md, old_to_new_topic=course_zip.import_topics(conn_sql, course_id, md),
+                    created_files=created_files, created_dirs=created_dirs)
 
                 conn_sql.commit()
+                committed = True
             return {"status": "ok", "course_id": course_id, "resources_created": resources_created,
                     "quizzes_found": quizzes_found, "assets_extracted": assets_extracted}
         except zipfile.BadZipFile:
-            raise _ZipError(400, "Invalid ZIP archive.")  # i18n: user-facing error message
-        except _ZipError:
+            raise course_zip.ZipImportError(400, "Invalid ZIP archive.")
+        except course_zip.ZipImportError:
             raise
         except Exception as e:
-            raise _ZipError(400, f"Failed to extract archive: {e}")  # i18n: user-facing error message, {e} is the exception detail
+            raise course_zip.ZipImportError(400, f"Failed to extract archive: {e}")
         finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
             try:
                 if conn_sql:
                     conn_sql.close()
             except Exception:
                 pass
+            if not committed:
+                course_zip.cleanup_created_files(created_files, created_dirs)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     try:
         result = await asyncio.to_thread(_process)
-    except _ZipError as e:
+    except course_zip.ZipImportError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
     await audit(action=Action.IMPORT_ZIP, username=teacher_user, resource_type="course",
                 resource_id=result['course_id'],
@@ -415,37 +300,12 @@ async def export_course(course_id: str, teacher_user: str = Depends(verify_teach
         "SELECT * FROM course_resources WHERE course_id = ? ORDER BY position ASC", (course_id,))
     topics = await db_fetch(
         "SELECT * FROM topics WHERE course_id = ? ORDER BY position ASC", (course_id,))
-    course_dir = os.path.join(COURSES_DIR, course_id)
-    assets_path = os.path.join(course_dir, "assets")
+    zip_path, safe_title = await asyncio.to_thread(
+        course_zip.build_export_zip, course_id, row, resources, topics,
+    )
 
-    def _build_zip():
-        """Build the ZIP archive bytes in a worker thread."""
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            manifest = _course_to_response(row)
-            manifest["resources"] = [dict(r) for r in resources]
-            manifest["topics"] = [dict(t) for t in topics]
-            zf.writestr("course.json", json.dumps(manifest, indent=2, default=str))
-            if os.path.isdir(course_dir):
-                for r in resources:
-                    fpath = os.path.join(course_dir, "resources", r["filename"])
-                    if os.path.isfile(fpath):
-                        zf.write(fpath, f"resources/{r['filename']}")
-                if os.path.isdir(assets_path):
-                    for root, _, files in os.walk(assets_path):
-                        for fname in files:
-                            fpath = os.path.join(root, fname)
-                            zf.write(fpath, os.path.relpath(fpath, course_dir))
-                for fname in os.listdir(course_dir):
-                    if fname.startswith("quiz_") and fname.endswith(".json"):
-                        zf.write(os.path.join(course_dir, fname), fname)
-        buf.seek(0)
-        return buf
-
-    zip_buf = await asyncio.to_thread(_build_zip)
-    safe_title = re.sub(r'[^A-Za-z0-9_-]', '_', row["title"])
-    return StreamingResponse(
-        iter([zip_buf.getvalue()]),
+    return _TemporaryFileResponse(
+        zip_path,
         media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename=\"{safe_title}.zip\""}
+        filename=f"{safe_title}.zip",
     )
