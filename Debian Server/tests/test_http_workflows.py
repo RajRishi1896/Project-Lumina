@@ -3,8 +3,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+import hashlib
 import ssl
 import sqlite3
+import subprocess
+import sys
 
 import httpx
 
@@ -94,6 +97,29 @@ def test_tls_launcher_login_and_plaintext_probe_flow() -> None:
             assert redirect.headers["location"] == (
                 hub.url + "/whoami?source=plain-http-probe&next=%2Fapi"
             )
+
+        ca_before = hashlib.sha256(hub.ca_path.read_bytes()).digest()
+        renewal = subprocess.run(
+            [sys.executable, "-c", """
+import importlib.util
+import pathlib
+import sys
+spec = importlib.util.spec_from_file_location('hub_cert', 'scripts/make_hub_cert.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module._local_addresses = lambda: ['192.0.2.10']
+sys.argv = ['make_hub_cert.py']
+module.main()
+certificate = pathlib.Path('data/tls/hub.crt').read_bytes()
+module.main()
+assert pathlib.Path('data/tls/hub.crt').read_bytes() == certificate
+print(module._run(module._openssl(), 'x509', '-in', 'data/tls/hub.crt', '-noout', '-ext', 'subjectAltName'))
+"""],
+            cwd=hub.root, capture_output=True, text=True, timeout=60,
+        )
+        assert renewal.returncode == 0, renewal.stderr
+        assert "IP Address:192.0.2.10" in renewal.stdout
+        assert hashlib.sha256(hub.ca_path.read_bytes()).digest() == ca_before
 
 
 def _make_quiz_course(

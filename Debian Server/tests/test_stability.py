@@ -17,6 +17,59 @@ from starlette.responses import PlainTextResponse
 from app.middleware import RateLimitMiddleware
 
 
+async def test_init_db_migrates_submissions_without_losing_rows(client):
+    """An existing hub preserves submissions and accepts idempotent new ones."""
+    import asyncio
+    import app.database as database
+    from app.async_db import db_exec, db_fetch_one, db_run
+
+    def _old_schema(conn):
+        conn.execute("DROP TABLE flashcard_submissions")
+        conn.execute("""CREATE TABLE flashcard_submissions (
+            id TEXT PRIMARY KEY,
+            student_id TEXT NOT NULL,
+            deck_id TEXT,
+            title TEXT NOT NULL,
+            cards_json TEXT NOT NULL,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            reviewed_by TEXT,
+            reviewed_at TEXT,
+            reason TEXT
+        )""")
+        conn.execute(
+            "INSERT INTO flashcard_submissions (id, student_id, title, cards_json) "
+            "VALUES ('legacy-1', 'student-1', 'Saved deck', '[]')"
+        )
+        conn.commit()
+
+    await db_run(_old_schema)
+    await asyncio.to_thread(database.init_db)
+    await asyncio.to_thread(database.init_db)
+    saved = await db_fetch_one(
+        "SELECT student_id, title, cards_json, client_submission_id, request_fingerprint "
+        "FROM flashcard_submissions WHERE id = 'legacy-1'"
+    )
+    assert tuple(saved) == ("student-1", "Saved deck", "[]", None, None)
+    await db_exec(
+        "INSERT INTO scholars (id, username, name, hashed_password, reset_required) "
+        "VALUES ('student-1', 'upgrade-student', 'Upgrade student', '', 0)"
+    )
+    await db_exec(
+        "INSERT INTO sessions (token, username, role, used, expiry) "
+        "VALUES ('upgrade-session', 'student-1', 'student', 0, datetime('now', '+1 day'))"
+    )
+    payload = {"title": "New deck", "cards": [{"front": "2+2?", "back": "4"}],
+               "client_submission_id": "upgrade-replay"}
+    first = await client.post("/api/flashcards/submit", json=payload,
+                              headers={"Authorization": "Bearer upgrade-session"})
+    replay = await client.post("/api/flashcards/submit", json=payload,
+                               headers={"Authorization": "Bearer upgrade-session"})
+    assert first.status_code == replay.status_code == 200
+    assert first.json() == replay.json()
+    assert (await db_fetch_one("SELECT COUNT(*) AS n FROM flashcard_submissions"))["n"] == 2
+
+
 # === Rate limiter bucket isolation (app/middleware.py) ===
 
 def test_route_limit_has_its_own_bucket():

@@ -44,11 +44,9 @@ def gen_composite_uid(conn, grade: int, subject: str, prefix: str) -> str:
 def init_db():
     """Initialise the SQLite database schema and seed default data.
 
-    Creates all tables idempotently (IF NOT EXISTS) with every column declared
-    inline, runs composite indexes for hot query paths, seeds default
-    grades/subjects, and creates a default admin account (username ``admin``,
-    password ``lumina2026``) on first run.  No migration chain: the database
-    may be recreated from scratch at any time.
+    Creates current tables idempotently, applies additive migrations needed by
+    preserved hub data, runs hot-path indexes, and seeds default grades,
+    subjects, and the first-run admin account.
     """
     from app.dependencies import hash_password
 
@@ -244,6 +242,7 @@ def init_db():
       PRIMARY KEY (scholar_id, course_id, resource_id)
     )''')
     c.execute('CREATE INDEX IF NOT EXISTS idx_course_resources_course_id ON course_resources(course_id)')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_course_resources_type ON course_resources(resource_type)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_course_progress_student ON course_progress(student_id)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_quiz_attempts_student ON quiz_attempts(student_id)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_similar_courses_similar ON similar_courses(similar_course_id)')
@@ -352,6 +351,14 @@ def init_db():
     c.execute('CREATE INDEX IF NOT EXISTS idx_topics_course_id ON topics(course_id)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_course_resources_topic ON course_resources(topic_id)')
 
+    c.execute('''CREATE TABLE IF NOT EXISTS quiz_versions (
+        course_id TEXT NOT NULL,
+        resource_id TEXT NOT NULL,
+        quiz_version INTEGER NOT NULL,
+        definition_json TEXT NOT NULL,
+        PRIMARY KEY (course_id, resource_id, quiz_version)
+    )''')
+
     # Flashcards: teacher decks, cards, and student submissions (pending→approved workflow)
     c.execute('''CREATE TABLE IF NOT EXISTS flashcard_decks (
         id TEXT PRIMARY KEY,
@@ -382,6 +389,12 @@ def init_db():
         reviewed_at TEXT,
         reason TEXT
     )''')
+    submission_columns = {
+        row[1] for row in c.execute("PRAGMA table_info(flashcard_submissions)")
+    }
+    for column in ("client_submission_id", "request_fingerprint"):
+        if column not in submission_columns:
+            c.execute(f"ALTER TABLE flashcard_submissions ADD COLUMN {column} TEXT")
     c.execute('CREATE INDEX IF NOT EXISTS idx_flashcards_deck ON flashcards(deck_id)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_flashcard_submissions_status ON flashcard_submissions(status)')
     c.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_flashcard_submissions_client_id ON flashcard_submissions(client_submission_id)')

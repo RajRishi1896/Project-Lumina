@@ -10,6 +10,7 @@ from app.course_meta import bump_course_version
 from app.dependencies import verify_teacher
 from app.models import CourseQuizCreate
 from app.quiz_grading import find_missing_answer_keys, describe_missing_answer_keys
+from app.quiz_versions import save_quiz_edit
 from app.routers.teacher_courses import COURSES_DIR, _ensure_course_exists
 
 router = APIRouter()
@@ -117,6 +118,13 @@ async def save_course_quiz(course_id: str, resource_id: str, data: dict, teacher
     quiz = data.get("quiz")
     if not isinstance(quiz, dict):
         raise HTTPException(status_code=400, detail="Body must contain a 'quiz' object.")  # i18n: user-facing error message
+    max_attempts = quiz.get("max_attempts", 0)
+    if (not isinstance(max_attempts, int) or isinstance(max_attempts, bool)
+            or not 0 <= max_attempts <= 50):
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum attempts must be an integer from 0 to 50.",
+        )  # i18n: user-facing error message
     questions = quiz.get("questions")
     if not isinstance(questions, list) or len(questions) == 0:
         raise HTTPException(status_code=400, detail="Quiz must have at least one question.")  # i18n: user-facing error message
@@ -133,23 +141,7 @@ async def save_course_quiz(course_id: str, resource_id: str, data: dict, teacher
     os.makedirs(quiz_dir, exist_ok=True)
     quiz_path = os.path.join(quiz_dir, f"quiz_{resource_id}.json")
 
-    def _save():
-        """Load the existing quiz version and write the incremented quiz JSON in a worker thread."""
-        quiz_version = 1
-        if os.path.isfile(quiz_path):
-            try:
-                with open(quiz_path, "r") as f:
-                    existing = json.load(f)
-                if isinstance(existing, dict) and "quiz_version" in existing.get("quiz", {}):
-                    quiz_version = existing["quiz"]["quiz_version"] + 1
-            except (json.JSONDecodeError, OSError):
-                quiz_version = 1
-        quiz["quiz_version"] = quiz_version
-        with open(quiz_path, "w") as f:
-            json.dump({"quiz": quiz}, f, indent=2)
-        return quiz_version
-
-    version = await asyncio.to_thread(_save)
+    version, _ = await save_quiz_edit(course_id, resource_id, quiz_path, quiz)
     await db_exec("UPDATE course_resources SET updated_at = datetime('now') WHERE id = ?", (resource_id,))
     await bump_course_version(course_id)
     await audit(action=Action.UPDATE_QUIZ, username=teacher_user, resource_type="quiz",

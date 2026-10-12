@@ -78,6 +78,7 @@ coverage/
 !docs/adr/ADR-007-browser-journeys.md
 !docs/adr/ADR-008-hub-tls.md
 !docs/adr/ADR-009-admin-supplied-temp-passwords.md
+!docs/adr/ADR-010-offline-quiz-versions.md
 
 # === Ocode plugins ===
 hooks/

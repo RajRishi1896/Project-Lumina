@@ -4,13 +4,15 @@ import re
 import logging
 import asyncio
 import subprocess
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from app.database import UPLOAD_DIR, THUMBNAILS_DIR
 from app.async_db import db_fetch_one
 from app.dependencies import verify_user
+from app.routers.media_streaming import router as media_streaming_router
 
 router = APIRouter()
+router.include_router(media_streaming_router)
 
 def _probe_vaapi() -> list:
     """Return ffmpeg args for VAAPI hardware decode, or [] if unavailable.
@@ -57,87 +59,6 @@ _gen_locks: dict[str, asyncio.Lock] = {}
 def _gen_lock(resource_id: str) -> asyncio.Lock:
     """Return the per-resource generation lock, creating it on first use."""
     return _gen_locks.setdefault(resource_id, asyncio.Lock())
-
-
-@router.get("/api/stream/{filename:path}",
-            summary="Stream a file",
-            description="Streams a file with HTTP Range support for partial content (206). Used for video playback with seek support.",
-            tags=["Resources"],
-            responses={404: {"description": "File not found"}, 416: {"description": "Range not satisfiable"}})
-async def stream_file(filename: str, request: Request):
-    """Stream a file with HTTP Range support.
-
-    Args:
-        filename: Relative path within the upload directory.
-        request: FastAPI request for Range header inspection.
-
-    Returns:
-        StreamingResponse (206 Partial Content) or FileResponse (200).
-    Raises:
-        HTTPException 404: If the file does not exist.
-        HTTPException 416: If the Range header is invalid.
-    """
-    # Block serving quiz files (they contain answer keys)
-    if 'quiz_' in filename and filename.endswith('.json'):
-        raise HTTPException(status_code=403, detail="Access denied.")
-    if ".." in filename or filename.startswith("/"):
-        raise HTTPException(status_code=400, detail="Invalid filename")  # i18n: user-facing error message
-    file_path = os.path.normpath(os.path.join(UPLOAD_DIR, filename))
-    if not file_path.startswith(os.path.normpath(UPLOAD_DIR)):
-        raise HTTPException(status_code=400, detail="Invalid filename")  # i18n: user-facing error message
-    if not await asyncio.to_thread(os.path.exists, file_path):
-        raise HTTPException(status_code=404, detail="File not found")  # i18n: user-facing error message
-    file_size = await asyncio.to_thread(os.path.getsize, file_path)
-    range_header = request.headers.get("range")
-    if range_header:
-        try:
-            range_val = range_header.replace("bytes=", "")
-            if range_val.startswith("-"):
-                suffix = int(range_val[1:])
-                start = max(0, file_size - suffix)
-                end = file_size - 1
-            else:
-                start_str, _, end_str = range_val.partition("-")
-                start = int(start_str) if start_str else 0
-                end = int(end_str) if end_str else file_size - 1
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Malformed Range header")  # i18n: user-facing error message
-        if start >= file_size:
-            raise HTTPException(status_code=416, detail="Range not satisfiable")  # i18n: user-facing error message
-        # Clamp end to the last byte: "bytes=0-999999999" on a 1MB file must
-        # not advertise a ~1e9 Content-Length the generator cannot fill.
-        end = min(end, file_size - 1)
-        if end < start:
-            # e.g. "bytes=100-50": syntactically unsatisfiable range.
-            raise HTTPException(status_code=416, detail="Range not satisfiable")  # i18n: user-facing error message
-        content_length = end - start + 1
-
-        async def _stream_chunk():
-            """Yield the requested byte range in 64KB chunks, closing the handle afterwards."""
-            file_handle = await asyncio.to_thread(open, file_path, "rb")
-            try:
-                await asyncio.to_thread(file_handle.seek, start)
-                remaining = content_length
-                while remaining > 0:
-                    chunk = await asyncio.to_thread(file_handle.read, min(65536, remaining))
-                    if not chunk:
-                        break
-                    remaining -= len(chunk)
-                    yield chunk
-            finally:
-                await asyncio.to_thread(file_handle.close)
-
-        return StreamingResponse(
-            _stream_chunk(),
-            status_code=206,
-            media_type="application/octet-stream",
-            headers={
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                "Content-Length": str(content_length),
-                "Accept-Ranges": "bytes",
-            }
-        )
-    return FileResponse(file_path, headers={"Accept-Ranges": "bytes"})
 
 
 def _find_video_thumb_time(file_path: str, max_search: int = 30) -> float:
