@@ -525,7 +525,13 @@ class AuthService {
   Future<void> logout() async {
     final generation = _sessionGeneration;
     try {
-      await ApiClient.post('/logout', sessionGeneration: generation);
+      final refreshToken = await _secureStorage.read(key: _refreshTokenKey);
+      if (_sessionGeneration != generation) return;
+      final persistentKey = await _secureStorage.read(key: _persistentKeyKey);
+      if (_sessionGeneration != generation) return;
+      await ApiClient.post('/logout',
+          data: {'refresh_token': refreshToken, 'persistent_key': persistentKey},
+          sessionGeneration: generation);
     } catch (_) {}
     if (_sessionGeneration == generation) {
       await _removeActiveProfile(expectedGeneration: generation);

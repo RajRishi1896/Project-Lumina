@@ -22,6 +22,10 @@ class StudentLoginRequest(BaseModel):
     """Student login request payload."""
     username: str = Field(..., min_length=1, max_length=100, description="Scholar username.", json_schema_extra={"example": "student42"})
     password: str = Field(..., min_length=1, max_length=128, description="Scholar password.", json_schema_extra={"example": "mypassword"})
+class LogoutRequest(BaseModel):
+    """Renewal credentials proving ownership after an access token is pruned."""
+    refresh_token: Optional[str] = Field(default=None, max_length=128, description="Unexpired, unused refresh token.", json_schema_extra={"example": "LUMINA_REF-abc"})
+    persistent_key: Optional[str] = Field(default=None, max_length=128, description="Unexpired, unused persistent key.", json_schema_extra={"example": "LUMINA_PER-abc"})
 class StudentChangePasswordRequest(BaseModel):
     """Password change request for a student account."""
     scholar_id: Optional[str] = Field(default="", max_length=100, description="Scholar identifier. Leave empty for self-service.", json_schema_extra={"example": "42"})

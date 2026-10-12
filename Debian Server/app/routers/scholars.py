@@ -57,7 +57,7 @@ async def teacher_reset_student_password(scholar_id: str, data: PasswordResetReq
 
 @router.delete("/teacher/scholars/{scholar_id}", response_model=StatusResponse,
                summary="Delete a scholar",
-               description="Deletes a scholar and all associated activity logs and downloads. Admin-only: hard deletion of a student account is an admin action.",
+               description="Deletes a scholar and associated records, and decrements enrollment counts for courses they joined. Admin-only.",
                tags=["Teacher"],
                responses={400: {"description": "Failed to delete student"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}, 404: {"description": "Scholar not found"}})
 async def teacher_delete_student(scholar_id: str, request: Request = None, admin_user: str = Depends(verify_admin)):
@@ -78,6 +78,11 @@ async def teacher_delete_student(scholar_id: str, request: Request = None, admin
     try:
         def _delete_scholar(conn):
             """Delete the scholar and all dependent rows in one transaction."""
+            enrolled_courses = conn.execute(
+                "SELECT course_id, COUNT(*) FROM course_progress "
+                "WHERE student_id = ? GROUP BY course_id",
+                (scholar_id,),
+            ).fetchall()
             conn.execute("DELETE FROM scholars WHERE id = ?", (scholar_id,))
             conn.execute("DELETE FROM activity_logs WHERE scholar_id = ?", (scholar_id,))
             conn.execute("DELETE FROM scholar_downloads WHERE scholar_id = ?", (scholar_id,))
@@ -89,11 +94,12 @@ async def teacher_delete_student(scholar_id: str, request: Request = None, admin
             conn.execute("DELETE FROM quiz_attempts WHERE student_id = ?", (scholar_id,))
             conn.execute("DELETE FROM quiz_best_scores WHERE scholar_id = ?", (scholar_id,))
             conn.execute("DELETE FROM flashcard_submissions WHERE student_id = ?", (scholar_id,))
-            # Decrement enrollment counts for courses this student was enrolled in
-            enrolled_courses = conn.execute("SELECT course_id FROM course_progress WHERE student_id = ?", (scholar_id,)).fetchall()
-            for (cid,) in enrolled_courses:
-                conn.execute("UPDATE courses SET enrollment_count = MAX(0, enrollment_count - 1) WHERE id = ?", (cid,))
-            conn.execute("DELETE FROM course_progress WHERE student_id = ?", (scholar_id,))
+            for course_id, enrollment_count in enrolled_courses:
+                conn.execute(
+                    "UPDATE courses SET enrollment_count = "
+                    "MAX(0, enrollment_count - ?) WHERE id = ?",
+                    (enrollment_count, course_id),
+                )
             conn.execute("UPDATE users SET scholar_id = NULL WHERE scholar_id = ?", (scholar_id,))
             conn.commit()
         await db_run(_delete_scholar)

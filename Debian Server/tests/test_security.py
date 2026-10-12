@@ -5,6 +5,7 @@ detail ownership), admin-only scholar deletion and subject deletion,
 and session invalidation on student password reset.
 """
 import uuid
+import pytest
 
 from app.async_db import db_exec
 from app.dependencies import hash_password, verify_password
@@ -99,6 +100,34 @@ async def test_scholar_delete_requires_admin(client, admin_client):
     assert resp.status_code == 200
     rows = await _fetch_rows("SELECT id FROM scholars WHERE id = ?", (sid,))
     assert rows == []
+
+
+async def test_scholar_delete_decrements_enrolled_course_counts(admin_client):
+    """Admin deletion removes enrollment rows and corrects persisted counts."""
+    sid, _ = await _make_student("stud_delete_enrolled")
+    course_ids = [f"course-{uuid.uuid4().hex[:12]}" for _ in range(2)]
+    for course_id, count in zip(course_ids, (3, 1)):
+        await db_exec(
+            "INSERT INTO courses (id, title, enrollment_count) VALUES (?, 'Course', ?)",
+            (course_id, count),
+        )
+        await db_exec(
+            "INSERT INTO course_progress (student_id, course_id) VALUES (?, ?)",
+            (sid, course_id),
+        )
+
+    response = await admin_client.delete(f"/teacher/scholars/{sid}")
+
+    assert response.status_code == 200, response.text
+    counts = await _fetch_rows(
+        "SELECT id, enrollment_count FROM courses WHERE id IN (?, ?) ORDER BY id",
+        tuple(sorted(course_ids)),
+    )
+    assert {row[0]: row[1] for row in counts} == {
+        course_ids[0]: 2,
+        course_ids[1]: 0,
+    }
+    assert await _fetch_rows("SELECT 1 FROM course_progress WHERE student_id = ?", (sid,)) == []
 
 
 async def test_subject_delete_requires_admin(client, admin_client):
@@ -224,6 +253,61 @@ async def test_expired_zulu_session_and_one_time_tokens_are_rejected(client):
     assert (await client.post(
         "/student/renew-session", json={"persistent_key": persistent_key},
     )).status_code == 401
+
+
+@pytest.mark.parametrize("pruned_session", [False, True])
+async def test_logout_with_expired_session_revokes_renewal_tokens(client, pruned_session):
+    """Logout revokes renewal credentials even after access-token pruning."""
+    sid, session_token = await _make_student("stud_expired_logout")
+    refresh_token = f"refresh-{uuid.uuid4().hex}"
+    persistent_key = f"persistent-{uuid.uuid4().hex}"
+    await db_exec("UPDATE sessions SET expiry = '2000-01-01' WHERE token = ?", (session_token,))
+    await db_exec(
+        "INSERT INTO refresh_tokens (token, username, role, used, expires_at) "
+        "VALUES (?, ?, 'student', 0, datetime('now', '+6 days'))",
+        (refresh_token, sid),
+    )
+    await db_exec(
+        "INSERT INTO persistent_keys (token, username, role, used, expires_at) "
+        "VALUES (?, ?, 'student', 0, datetime('now', '+300 days'))",
+        (persistent_key, sid),
+    )
+
+    if pruned_session:
+        await db_exec("DELETE FROM sessions WHERE token = ?", (session_token,))
+    response = await client.post(
+        "/logout", headers=_auth(session_token),
+        json={"refresh_token": refresh_token, "persistent_key": persistent_key},
+    )
+
+    assert response.status_code == 303
+    assert await _fetch_rows("SELECT 1 FROM sessions WHERE username = ?", (sid,)) == []
+    assert await _fetch_rows("SELECT 1 FROM refresh_tokens WHERE token = ?", (refresh_token,)) == []
+    assert await _fetch_rows("SELECT 1 FROM persistent_keys WHERE token = ?", (persistent_key,)) == []
+    assert (await client.post(
+        "/student/refresh-token", json={"refresh_token": refresh_token},
+    )).status_code == 401
+    assert (await client.post(
+        "/student/renew-session", json={"persistent_key": persistent_key},
+    )).status_code == 401
+
+
+async def test_logout_does_not_revoke_tokens_from_username_alone(client):
+    """A username or expired access token cannot revoke live account credentials."""
+    sid, session_token = await _make_student("stud_logout_requires_token")
+
+    response = await client.post("/logout", json={"username": sid})
+
+    assert response.status_code == 303
+    assert await _fetch_rows("SELECT 1 FROM sessions WHERE token = ?", (session_token,))
+    await db_exec("UPDATE sessions SET expiry = '2000-01-01' WHERE token = ?", (session_token,))
+    active = await client.post("/student/token", json={
+        "username": "stud_logout_requires_token", "password": "TestPass123",
+    })
+    assert active.status_code == 200, active.text
+    client.cookies.clear()
+    assert (await client.post("/logout", headers=_auth(session_token))).status_code == 303
+    assert (await client.get("/whoami", headers=_auth(active.json()["token"]))).status_code == 200
 
 
 async def _fetch_rows(sql, params=()):

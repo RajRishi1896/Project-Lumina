@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, Form, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from app.async_db import db_exec, db_fetch_one, db_run
 from app.audit import audit, Action
-from app.models import ScholarReg, StudentLoginRequest, ScholarRegisterResponse, StudentLoginResponse, LoginTokenResponse, TokenResponse
+from app.models import ScholarReg, StudentLoginRequest, ScholarRegisterResponse, StudentLoginResponse, LoginTokenResponse, TokenResponse, LogoutRequest
 from app.dependencies import hash_password, verify_password, validate_password_strength, generate_session_token, invalidate_tokens_for_user
 
 router = APIRouter()
@@ -267,29 +267,31 @@ async def login(response: Response, request: Request, username: str = Form(...),
     }
 
 
-@router.api_route("/logout", methods=["GET", "POST"], summary="Log out current user", description="Deletes the session, refresh token, and persistent key from the database and clears the lumina_session cookie. Redirects to the welcome page.", tags=["Auth"])
-async def logout(request: Request):
-    """Log out the current user and clear session data.
-
-    Args:
-        request: The incoming HTTP request containing a session cookie or
-            Bearer session token.
-    Returns:
-        RedirectResponse to the welcome page.
-    """
+@router.api_route("/logout", methods=["GET", "POST"], summary="Log out current user", description="Revokes all account tokens using a valid session token or live renewal credential after access expiry or pruning, and clears the lumina_session cookie.", tags=["Auth"], responses={303: {"description": "Cookie cleared; redirect to welcome"}, 422: {"description": "Invalid renewal credential payload"}})
+async def logout(request: Request, credentials: LogoutRequest | None = None):
+    """Revoke account tokens proven by a live session or renewal credential."""
     auth = request.headers.get("Authorization")
     token = request.cookies.get("lumina_session") or (
         auth.removeprefix("Bearer ") if auth and auth.startswith("Bearer ") else None
     )
+    row = None
     if token:
-        # Extract username from the session to properly invalidate all tokens
         row = await db_fetch_one(
             "SELECT username FROM sessions WHERE token = ? AND used = 0 "
+            "AND role IN ('admin', 'teacher', 'student') "
             "AND julianday(expiry) > julianday('now')",
             (token,),
         )
-        if row:
-            await invalidate_tokens_for_user(row["username"])
+    if not row and credentials:
+        row = await db_fetch_one(
+            "SELECT username FROM refresh_tokens WHERE token = ? AND used = 0 "
+            "AND julianday(expires_at) > julianday('now') "
+            "UNION ALL SELECT username FROM persistent_keys WHERE token = ? AND used = 0 "
+            "AND julianday(expires_at) > julianday('now') LIMIT 1",
+            (credentials.refresh_token, credentials.persistent_key),
+        )
+    if row:
+        await invalidate_tokens_for_user(row["username"])
     redirect = RedirectResponse(url="/welcome", status_code=303)
     redirect.delete_cookie(key="lumina_session", path="/", httponly=True, samesite="lax")
     return redirect
