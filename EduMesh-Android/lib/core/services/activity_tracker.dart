@@ -5,6 +5,107 @@ import '../network/api_client.dart';
 import '../utils/profile_scoped_prefs.dart';
 import '../../shared/services/connectivity_service.dart';
 
+/// Retains one date and count after a profile's raw study events are pruned.
+class ActivityStreakSummary {
+  final String? lastActiveDate;
+  final int streakDays;
+
+  const ActivityStreakSummary({
+    required this.lastActiveDate,
+    required this.streakDays,
+  });
+
+  factory ActivityStreakSummary.decode(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return const ActivityStreakSummary(lastActiveDate: null, streakDays: 0);
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return const ActivityStreakSummary(lastActiveDate: null, streakDays: 0);
+      }
+      final rawDateKey = decoded['last_active_date'];
+      final dateKey = rawDateKey is String ? rawDateKey : null;
+      final date = _parseDateKey(dateKey);
+      final days = decoded['streak_days'];
+      if (date == null || days is! int || days < 0) {
+        return const ActivityStreakSummary(lastActiveDate: null, streakDays: 0);
+      }
+      return ActivityStreakSummary(
+        lastActiveDate: _dateKey(date),
+        streakDays: days,
+      );
+    } catch (_) {
+      return const ActivityStreakSummary(lastActiveDate: null, streakDays: 0);
+    }
+  }
+
+  ActivityStreakSummary mergeDays(
+      Iterable<String> recentDayKeys, DateTime today) {
+    final activeDays = <DateTime>{};
+    for (final key in recentDayKeys) {
+      final date = _parseDateKey(key);
+      if (date != null) activeDays.add(date);
+    }
+
+    final previousLastDay = _parseDateKey(lastActiveDate);
+    final todayDate = DateTime(today.year, today.month, today.day);
+    final latest = activeDays.fold<DateTime?>(
+      previousLastDay,
+      (mostRecent, date) =>
+          mostRecent == null || date.isAfter(mostRecent) ? date : mostRecent,
+    );
+    final start = activeDays.contains(todayDate) || previousLastDay == todayDate
+        ? todayDate
+        : _calendarDay(todayDate, -1);
+    var recentStreak = 0;
+    var day = start;
+    while (activeDays.contains(day)) {
+      recentStreak++;
+      day = _calendarDay(day, -1);
+    }
+
+    var currentStreak = recentStreak;
+    if (previousLastDay != null) {
+      // Compare UTC calendar midnights so DST changes do not shift this offset.
+      final priorOffset = DateTime.utc(start.year, start.month, start.day)
+          .difference(DateTime.utc(
+              previousLastDay.year, previousLastDay.month, previousLastDay.day))
+          .inDays;
+      if (priorOffset >= 0 && priorOffset <= recentStreak) {
+        final carriedStreak = streakDays + priorOffset;
+        if (carriedStreak > currentStreak) currentStreak = carriedStreak;
+      }
+    }
+    return ActivityStreakSummary(
+      lastActiveDate: latest == null ? null : _dateKey(latest),
+      streakDays: currentStreak,
+    );
+  }
+
+  String encode() => jsonEncode({
+        'last_active_date': lastActiveDate,
+        'streak_days': streakDays,
+      });
+
+  static DateTime? _parseDateKey(String? key) {
+    if (key == null || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(key)) {
+      return null;
+    }
+    final date = DateTime.tryParse(key);
+    if (date == null || _dateKey(date) != key) return null;
+    return DateTime(date.year, date.month, date.day);
+  }
+
+  static DateTime _calendarDay(DateTime date, int offset) =>
+      DateTime(date.year, date.month, date.day + offset);
+
+  static String _dateKey(DateTime date) =>
+      DateTime(date.year, date.month, date.day)
+          .toIso8601String()
+          .substring(0, 10);
+}
+
 /// Tracks study sessions and user actions, persists them locally, and
 /// auto-syncs to the hub via [ApiClient].
 class ActivityTracker {
@@ -15,6 +116,7 @@ class ActivityTracker {
   static const String _localEventsKey = 'local_events';
   static const String _activeStudySessionKey = 'active_study_session';
   static const String _cachedAnalyticsKey = 'cached_analytics';
+  static const String _streakSummaryKey = 'study_streak_summary';
   static const int _maxLocalEvents = 500;
 
   DateTime? _studyStartTime;
@@ -125,6 +227,19 @@ class ActivityTracker {
     }
     if (generation != ApiClient.sessionGeneration) return;
     await scope.setString(_localEventsKey, jsonEncode(list));
+    if (generation != ApiClient.sessionGeneration) return;
+    final timestamp = DateTime.tryParse(event['timestamp'] as String? ?? '');
+    if (timestamp != null) {
+      final day = timestamp.toIso8601String().split('T')[0];
+      final summary = ActivityStreakSummary.decode(
+        scope.getString(_streakSummaryKey),
+      ).mergeDays([day], DateTime.now());
+      if (generation != ApiClient.sessionGeneration) return;
+      final encodedSummary = summary.encode();
+      if (scope.getString(_streakSummaryKey) != encodedSummary) {
+        await scope.setString(_streakSummaryKey, encodedSummary);
+      }
+    }
   }
 
   List<Map<String, dynamic>> _decodeLocalEvents(String? raw) {
@@ -280,36 +395,23 @@ class ActivityTracker {
       }
     }
 
-    // Compute streak: consecutive days with activity ending today. Built
-    // from the FULL event history (pre-prune), otherwise the 7-day cutoff
-    // above would silently cap the streak at 7 despite the 365-day loop.
+    // Carry a bounded streak summary across successful syncs so pruning the
+    // raw event queue does not cap a long streak at the 7-day sync window.
     final activeDates = <String>{};
     for (final event in original) {
       final ts = DateTime.tryParse(event['timestamp'] as String? ?? '');
       if (ts != null) activeDates.add(ts.toIso8601String().split('T')[0]);
     }
-    int streak = 0;
     final today = DateTime.now();
-    final todayKey = today.toIso8601String().split('T')[0];
-    // If the student has not studied yet today, count from yesterday
-    // instead of breaking on today: posting streak=0 every morning would
-    // zero the stored streak before the first session of the day.
-    final int start = activeDates.contains(todayKey) ? 0 : 1;
-    for (int i = start; i < start + 365; i++) {
-      final d = today.subtract(Duration(days: i));
-      final key = d.toIso8601String().split('T')[0];
-      if (activeDates.contains(key)) {
-        streak++;
-      } else {
-        break;
-      }
-    }
+    final streakSummary = ActivityStreakSummary.decode(
+      scope.getString(_streakSummaryKey),
+    ).mergeDays(activeDates, today);
 
     try {
       await ApiClient.post('/student/sync-study-time',
           data: {
             'total_seconds': totalSeconds,
-            'streak_days': streak,
+            'streak_days': streakSummary.streakDays,
           },
           sessionGeneration: gen);
     } catch (_) {
@@ -317,6 +419,14 @@ class ActivityTracker {
     }
     // Profile switched mid-sync: everything from here on belongs to
     // another student. Abort silently; nothing is written back.
+    if (ApiClient.sessionGeneration != gen) return;
+    final persistedSummary = ActivityStreakSummary.decode(
+      scope.getString(_streakSummaryKey),
+    ).mergeDays(activeDates, today);
+    final encodedSummary = persistedSummary.encode();
+    if (scope.getString(_streakSummaryKey) != encodedSummary) {
+      await scope.setString(_streakSummaryKey, encodedSummary);
+    }
     if (ApiClient.sessionGeneration != gen) return;
 
     // Compute and sync per-subject minutes
