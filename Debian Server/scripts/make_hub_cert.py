@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
 from pathlib import Path
 import shutil
@@ -57,6 +58,21 @@ def _run(binary: str, *arguments: str) -> str:
 
 def _local_addresses() -> list[str]:
     """Return this machine's IPv4 addresses, best effort."""
+    ip = shutil.which("ip")
+    if ip:
+        try:
+            result = subprocess.run(
+                [ip, "-j", "-4", "addr", "show"],
+                capture_output=True, text=True, timeout=5, check=True,
+            )
+            return list(dict.fromkeys(
+                address["local"]
+                for interface in json.loads(result.stdout)
+                for address in interface.get("addr_info", [])
+                if address.get("family") == "inet"
+            ))
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            pass
     try:
         infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
     except OSError:
@@ -83,15 +99,19 @@ def _expiry(binary: str, certificate: Path) -> str:
 
 
 def _is_current(binary: str) -> bool:
-    """Whether complete, unexpired TLS material is already on disk."""
+    """Whether TLS material is unexpired and covers the current addresses."""
     paths = cert_paths()
     if not paths.all_exist():
         return False
-    return subprocess.run(
+    if subprocess.run(
         [binary, "x509", "-in", str(paths.cert), "-noout", "-checkend", str(RENEW_WINDOW_SECONDS)],
         capture_output=True,
         timeout=60,
-    ).returncode == 0
+    ).returncode != 0:
+        return False
+    names = _run(binary, "x509", "-in", str(paths.cert), "-noout", "-ext", "subjectAltName")
+    actual = {name.strip() for name in names.replace("IP Address:", "IP:").splitlines()[-1].split(",")}
+    return set(_subject_alt_names().split(",")).issubset(actual)
 
 
 def _generate(binary: str, *, rotate_ca: bool = False) -> None:

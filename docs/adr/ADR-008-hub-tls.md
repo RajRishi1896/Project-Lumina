@@ -19,6 +19,8 @@ require plain HTTP.
   secure storage. Later requests validate the certificate chain and hostname.
   Failed first contact can retry when connectivity returns; it never enables
   authenticated requests with an untrusted certificate.
+- Apply the same pinned CA and hostname checks to Android's native media client.
+  Trust the hub CA only for the pinned host; other hosts use platform roots.
 
 Without certificates, the launcher supports HTTP development and tests; the
 Android client requires HTTPS unless explicitly configured by the test harness.
@@ -33,6 +35,8 @@ into their trust stores.
 
 Normal certificate renewal preserves the pinned CA. Explicit `--force` rotates
 it; existing clients must establish trust in the replacement CA again.
+Setup checks expiry and current local IPv4 address coverage. Adding an address
+reissues the leaf certificate while preserving the CA, so clients keep their pin.
 Both listeners must start successfully. The plaintext listener must never mount
 application or authenticated routes.
 
