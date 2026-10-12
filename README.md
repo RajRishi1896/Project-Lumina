@@ -300,7 +300,7 @@ Local validation on Windows, 12 October 2026; times are approximate for this mac
 | Browser E2E | 6 passed in both orders; fresh data and context per journey | 25–30 s |
 | Flutter analysis | 0 errors, 0 warnings; 17 informational lints | About 3 s |
 | Android E2E and native SQLite | 3 UI journeys and the v18/v19 migration check passed on an API-37 emulator configured with temporary 3 GB RAM | Runtime not recorded |
-| Debug build and cold-launch smoke | Debug APK compiled; no-data-clear launch reached Android resumed state within 5 s | 126.8 s build; 5 s smoke observation |
+| Debug build and cold-launch smoke | Debug APK compiled; no-data-clear launch reached Android resumed state and stayed alive for 5 s | 126.8 s build; 5 s smoke observation |
 
 On 3 October, the installed Windows Dart CLI failed during performance-witness cleanup. The source passed `dart analyze lib/` on 12 October with isolated CLI app-data paths; errors and warnings remain fatal, and the 17 informational lints remain reported. A [Dart SDK report](https://github.com/dart-lang/sdk/issues/63343) describes a matching failure. The normal CI command remains `dart analyze lib/`.
 
