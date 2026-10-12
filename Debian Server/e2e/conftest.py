@@ -69,6 +69,16 @@ def admin_page(journey_page: Page, live_hub) -> Page:
 
 
 @pytest.fixture
+def student_api(chromium_browser: Browser):
+    """Keep student HTTP credentials separate from the teacher's browser cookies."""
+    context = chromium_browser.new_context(ignore_https_errors=True)
+    try:
+        yield context.request
+    finally:
+        context.close()
+
+
+@pytest.fixture
 def journey_scratch() -> Iterator[Path]:
     """Create one disposable upload-input directory in the OS temp area."""
     scratch = tempfile.TemporaryDirectory(prefix="lumina-browser-")

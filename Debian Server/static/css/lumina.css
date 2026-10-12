@@ -893,7 +893,7 @@ aside nav {
 #langDropdown { display: none; position: fixed; top: 3.75rem; right: 1rem; width: 220px; background: var(--bg-surface); border: 1px solid var(--outline); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.2); z-index: 1000; overflow: hidden; }
 #langSearch { width: 100%; padding: 0.4rem 0.6rem; font-size: 0.8rem; font-family: inherit; border: 1px solid var(--outline); border-radius: 6px; background: var(--bg-surface); color: var(--on-surface); outline: none; box-sizing: border-box; }
 #langList { overflow-y: auto; max-height: 220px; }
-.lang-option { padding: 0.5rem 0.75rem; cursor: pointer; font-size: 0.85rem; display: flex; justify-content: space-between; align-items: center; border-radius: 6px; }
+.lang-option { width: 100%; min-height: 3rem; border: 0; background: transparent; color: inherit; font-family: inherit; text-align: start; padding: 0.5rem 0.75rem; cursor: pointer; font-size: 0.85rem; display: flex; justify-content: space-between; align-items: center; border-radius: 6px; }
 .lang-option:hover { background: var(--outline) !important; }
 .lang-option.active-lang { background: var(--teal) !important; color: #fff !important; }
 
@@ -1135,7 +1135,7 @@ body > nav, #welcome-content nav {
 .pwd-toggle { position: absolute; right: 0.5rem; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 0.25rem; display: flex; }
 
 /* === Welcome Lang Option === */
-.welcome-lang-option { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.75rem; cursor: pointer; font-size: 0.875rem; color: var(--on-surface); transition: background 0.15s; }
+.welcome-lang-option { width: 100%; min-height: 3rem; border: 0; background: transparent; font-family: inherit; text-align: start; display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.75rem; cursor: pointer; font-size: 0.875rem; color: var(--on-surface); transition: background 0.15s; }
 .welcome-lang-option:hover { background: rgba(0,112,131,0.08); }
 .welcome-lang-option.active { background: var(--teal); color: #fff; }
 .welcome-lang-option .lang-code-label { font-size: 0.7rem; color: var(--text-muted); }

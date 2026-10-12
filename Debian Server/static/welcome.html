@@ -7,8 +7,8 @@
     <title data-i18n="welcome.page_title">Lumina Hub | Welcome</title>
     <link rel="icon" type="image/svg+xml" href="/static/assets/Favicon.svg">
     <script>document.documentElement.setAttribute('data-theme',localStorage.getItem('lumina-theme')||(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))</script>
-    <script src="/static/js/lumina.js?v=17"></script>
-    <link rel="stylesheet" href="/static/css/lumina.css?v=24">
+    <script src="/static/js/lumina.js?v=18"></script>
+    <link rel="stylesheet" href="/static/css/lumina.css?v=30">
 </head>
 <body>
     <a href="#welcome-content" class="skip-link" data-i18n="skip_to_content">Skip to main content</a>
@@ -452,9 +452,7 @@
             const filtered = q ? WELCOME_LANGS.filter(function(l){ return l.name.toLowerCase().indexOf(q) !== -1 || l.native.indexOf(q) !== -1 || l.code.indexOf(q) !== -1; }) : WELCOME_LANGS;
             list.innerHTML = filtered.map(function(l){
                 const active = l.code === welcomeLang;
-                const bg = active ? 'var(--teal)' : 'transparent';
-                const clr = active ? '#fff' : '';
-                return '<div class="welcome-lang-option' + (active ? ' active' : '') + '" data-lang="' + l.code + '"><span>' + l.native + '</span><span class="lang-code-label">' + l.name + '</span></div>';
+                return '<button type="button" class="welcome-lang-option' + (active ? ' active' : '') + '" data-lang="' + l.code + '"><span>' + l.native + '</span><span class="lang-code-label">' + l.name + '</span></button>';
             }).join('');
         }
 

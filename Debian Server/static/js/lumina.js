@@ -654,7 +654,7 @@ function renderLangList(query) {
     const filtered = query ? LANGUAGES.filter(function(l){ return l.name.toLowerCase().indexOf(query) !== -1 || l.native.indexOf(query) !== -1 || l.code.indexOf(query) !== -1; }) : LANGUAGES;
     list.innerHTML = filtered.map(function(l) {
         const active = l.code === currentLang;
-        return '<div class="lang-option' + (active ? ' active-lang' : '') + '" data-code="' + l.code + '" role="option" aria-selected="' + active + '" style="padding:0.5rem 0.75rem;cursor:pointer;font-size:0.85rem;display:flex;justify-content:space-between;align-items:center;border-radius:6px;"><span>' + esc(l.native) + '</span><span style="font-size:0.7rem;opacity:0.6;">' + esc(l.name) + '</span></div>';
+        return '<button type="button" class="lang-option' + (active ? ' active-lang' : '') + '" data-code="' + l.code + '" role="option" aria-selected="' + active + '"><span>' + esc(l.native) + '</span><span>' + esc(l.name) + '</span></button>';
     }).join('');
 }
 
@@ -764,9 +764,10 @@ function renderUserInfo(username, role) {
  * Traps focus within the given element, handles Escape key, and restores focus on exit.
  * @param {HTMLElement} modal - The modal element to trap focus within
  * @param {HTMLElement} triggerEl - The element that triggered the modal (for focus restoration)
+ * @param {Function} [onEscape] - Cancel dismissible dialogs; otherwise retain the trap.
  * @returns {Object} Object with activate(), deactivate() methods
  */
-function createFocusTrap(modal, triggerEl) {
+function createFocusTrap(modal, triggerEl, onEscape) {
     const focusableSelectors = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
     let focusableElements = [];
     let firstFocusable = null;
@@ -783,7 +784,7 @@ function createFocusTrap(modal, triggerEl) {
     function handleKeydown(e) {
         if (e.key === 'Escape') {
             e.preventDefault();
-            deactivate();
+            if (onEscape) onEscape();
             return;
         }
         if (e.key !== 'Tab') return;
@@ -880,7 +881,7 @@ function showConfirm(title, message, isDanger, confirmText, body, secondary) {
 
         modal.classList.remove('hidden');
 
-        const focusTrap = createFocusTrap(modal, triggerEl);
+        const focusTrap = createFocusTrap(modal, triggerEl, function() { cleanup(false); });
         focusTrap.activate();
 
         const _confirmHandler = function() { cleanup(true); };

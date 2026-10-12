@@ -27,6 +27,13 @@ def test_teacher_login_history_logout_and_protected_revisit(journey_page, live_h
     page = journey_page
     page.goto(_url(live_hub, "/welcome"))
 
+    page.locator("#btn-toggleWelcomeLang").click()
+    page.get_by_role("button", name=re.compile("Français.*French")).press("Enter")
+    expect(page.locator("html")).to_have_attribute("lang", "fr")
+    page.locator("#btn-toggleWelcomeLang").click()
+    page.get_by_role("button", name=re.compile("English.*English")).press("Space")
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+
     page.locator("#username").fill("absentteacher")
     page.locator("#password").fill("WrongPass123")
     page.get_by_role("button", name="Sign In").click()
@@ -36,6 +43,13 @@ def test_teacher_login_history_logout_and_protected_revisit(journey_page, live_h
     page.locator("#password").fill("lumina2026")
     page.get_by_role("button", name="Sign In").click()
     expect(page).to_have_url(re.compile(r".*/static/index(?:\.html)?$"))
+
+    page.locator("#langPickerBtn").click()
+    page.get_by_role("option", name=re.compile("Français.*French")).press("Enter")
+    expect(page.locator("#langPickerLabel")).to_have_text("Français")
+    page.locator("#langPickerBtn").click()
+    page.get_by_role("option", name=re.compile("English.*English")).press("Space")
+    expect(page.locator("#langPickerLabel")).to_have_text("English")
 
     page.locator("aside").get_by_role("link", name="Courses").click()
     expect(page.locator("#courseTable")).to_be_visible()
@@ -143,6 +157,10 @@ def test_resource_upload_edit_soft_delete_survives_reload(
     expect(resource_row).to_be_visible()
     resource_row.get_by_role("button", name="Delete").click()
     expect(page.get_by_role("dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_be_hidden()
+    expect(resource_row).to_be_visible()
+    resource_row.get_by_role("button", name="Delete").click()
     with page.expect_response(
         lambda response: response.url.endswith(f"/teacher/resources/{resource_id}")
         and response.request.method == "DELETE"
@@ -162,8 +180,51 @@ def test_resource_upload_edit_soft_delete_survives_reload(
     assert (live_hub.root / "uploads" / record[2]).is_file()
 
 
+def test_admin_updates_class_subject_and_removes_a_student(admin_page, live_hub):
+    """Administrator changes persist and destructive table actions reach the hub."""
+    page = admin_page
+    page.goto(_url(live_hub, "/static/manage-danger"))
+    page.locator("#btn-addGrade").click()
+    page.get_by_label("Grade Name", exact=True).filter(visible=True).fill("Browser class")
+    page.locator("#btn-confirmAddGrade").click()
+    _row(page, "gradeDangerTable", "Browser class").get_by_role("button", name="Edit").click()
+    page.locator("#editGradeName").fill("Updated class")
+    page.locator("#editGradeModal").get_by_role("button", name="Save", exact=True).click()
+    expect(_row(page, "gradeDangerTable", "Updated class")).to_be_visible()
+
+    page.locator("#btn-addDangerSubject").click()
+    page.locator("#addSubjectModal").get_by_label("Subject Name", exact=True).fill("Browser subject")
+    page.locator("#modalSubjectClass").select_option(label="Updated class")
+    page.locator("#btn-confirmAddSubject").click()
+    _row(page, "subjectDangerTable", "Browser subject").get_by_role("button", name="Edit").click()
+    page.locator("#editSubjectName").fill("Updated subject")
+    page.locator("#editSubjectModal").get_by_role("button", name="Save", exact=True).click()
+    expect(_row(page, "subjectDangerTable", "Updated subject")).to_be_visible()
+
+    page.locator("#btn-openCreateStudentModal").click()
+    page.locator("#modalStudentName").fill("Browser student")
+    page.locator("#modalStudentUsername").fill("browser-student")
+    page.locator("#modalStudentPwd").fill("StudentPassword!842")
+    page.locator("#modalStudentGrade").select_option(label="Updated class")
+    page.locator("#createModalConfirmBtn").click()
+    expect(_row(page, "studentDangerTable", "Browser student")).to_be_visible()
+    page.reload()
+    expect(_row(page, "gradeDangerTable", "Updated class")).to_be_visible()
+    expect(_row(page, "subjectDangerTable", "Updated subject")).to_be_visible()
+    student_row = _row(page, "studentDangerTable", "Browser student")
+    student_id = student_row.locator(".js-danger-delete-student").get_attribute("data-student-id")
+    assert student_id
+    student_row.get_by_role("button", name="Delete", exact=True).click()
+    with page.expect_response(lambda response:
+        response.url.endswith(f"/teacher/scholars/{student_id}") and response.request.method == "DELETE") as deleted:
+        page.get_by_role("dialog").get_by_role("button", name="Delete", exact=True).click()
+    assert deleted.value.status == 200, deleted.value.text()
+    page.reload()
+    expect(_row(page, "studentDangerTable", "Browser student")).to_have_count(0)
+
+
 def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
-    admin_page, live_hub, journey_scratch: Path
+    admin_page, live_hub, student_api, journey_scratch: Path
 ):
     """Exercise course drafts, related links, uploads, quiz normalization, and publish."""
     page = admin_page
@@ -248,13 +309,6 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
         page.locator("#btn-saveQuiz").click()
     assert quiz_response.value.status == 200, quiz_response.value.text()
     quiz_resource_id = quiz_response.value.json()["id"]
-    with closing(sqlite3.connect(live_hub.database)) as connection:
-        quiz_record = connection.execute(
-            "SELECT filename FROM course_resources WHERE id = ? AND course_id = ?",
-            (quiz_resource_id, course_id),
-        ).fetchone()
-    assert quiz_record is not None
-    quiz_path = live_hub.root / "uploads" / "courses" / course_id / quiz_record[0]
     expect(page.locator("#quizBuilderModal")).to_be_hidden()
     expect(_row(page, "courseResourceTable", quiz_title)).to_be_visible()
 
@@ -333,10 +387,6 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
         f'#linkedCourses .js-remove-similar[data-course-id="{related_course_id}"]'
     )
     expect(related_chip).to_be_visible()
-    stored_quiz = json.loads(quiz_path.read_text(encoding="utf-8"))["quiz"]
-    question = stored_quiz["questions"][0]
-    assert question["options"] == ["Red", "Blue"]
-    assert question["correct_answer"] == 1
 
     related_chip.click()
     with page.expect_response(
@@ -386,7 +436,7 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     assert persisted.json()["title"] == revised_title
     assert persisted.json()["published"] == 1
 
-    student = page.context.request.post(
+    student = student_api.post(
         _url(live_hub, "/register"),
         data={
             "username": "browser_e2e_course_student",
@@ -397,7 +447,7 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     )
     assert student.status == 200, student.text()
     student_headers = {"Authorization": f"Bearer {student.json()['token']}"}
-    student_catalog = page.context.request.get(
+    student_catalog = student_api.get(
         _url(live_hub, "/api/courses"), headers=student_headers
     )
     assert student_catalog.status == 200, student_catalog.text()
@@ -405,15 +455,99 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
         item["id"] == course_id and item["title"] == revised_title
         for item in student_catalog.json()["items"]
     )
+    enrolled = student_api.post(
+        _url(live_hub, f"/api/courses/{course_id}/enroll"), headers=student_headers
+    )
+    assert enrolled.ok, enrolled.text()
+    quiz = student_api.get(
+        _url(live_hub, f"/api/courses/{course_id}/quiz/{quiz_resource_id}"),
+        headers=student_headers,
+    ).json()["quiz"]
+    graded = student_api.post(
+        _url(live_hub, f"/api/courses/{course_id}/quiz/{quiz_resource_id}/submit"),
+        headers=student_headers,
+        data={"attempt_id": "browser-course-attempt", "answers_json": json.dumps({
+            "answers": {"0": {"question_id": quiz["questions"][0]["id"], "answer": "Blue"}}
+        })},
+    )
+    assert graded.ok, graded.text()
+    assert graded.json()["score"] == 1
+
+
+def test_standalone_quiz_edit_preserves_previous_attempt(admin_page, live_hub, student_api):
+    """Create and revise a quiz in the portal without rewriting a student's grade."""
+    page = admin_page
+    request = student_api
+    title = "Browser standalone quiz"
+    page.goto(_url(live_hub, "/static/manage-content"))
+    page.locator("#btn-openUploadModal").click()
+    page.locator("#title").fill(title)
+    page.get_by_label("Category", exact=True).click()
+    page.get_by_role("option", name="Quiz", exact=True).click()
+    page.get_by_role("button", name="Open Quiz Builder").click()
+    page.locator("#btn-addQuestion").click()
+    page.get_by_label("Question Text").fill("What is two plus two?")
+    page.get_by_label("Option 1", exact=True).fill("4")
+    page.get_by_label("Option 3", exact=True).fill("5")
+    page.locator('#qOptionsList .q-correct-opt[data-optindex="0"]').check()
+    page.locator("#btn-saveQuestion").click()
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/teacher/quiz-resource")
+        and response.request.method == "POST"
+    ) as created:
+        page.get_by_role("button", name="Save Quiz", exact=True).click()
+    assert created.value.ok, created.value.text()
+    resource_id = created.value.json()["id"]
+    expect(_row(page, "resourceTable", title)).to_be_visible()
+
+    student = request.post(_url(live_hub, "/register"), data={
+        "username": "browser-standalone-student", "password": "StudentPass123", "grade": "9",
+    })
+    assert student.ok, student.text()
+    auth = {"Authorization": f"Bearer {student.json()['token']}"}
+    quiz_url = _url(live_hub, f"/api/quiz-resource/{resource_id}")
+    original = request.get(quiz_url, headers=auth).json()["quiz"]
+    answer = json.dumps({"answers": {"0": {
+        "question_id": original["questions"][0]["id"], "answer": "4",
+    }}})
+    attempt = {"attempt_id": "browser-original-attempt", "quiz_version": original["quiz_version"],
+               "answers_json": answer}
+    submitted = request.post(quiz_url + "/submit", headers=auth, data=attempt)
+    assert submitted.ok, submitted.text()
+    assert submitted.json()["score"] == 1
+
+    page.reload()
+    _row(page, "resourceTable", title).get_by_role("button", name="Edit", exact=True).click()
+    page.get_by_role("button", name="Edit Quiz", exact=True).click()
+    expect(page.locator("#quizTitle")).to_have_value(title)
+    page.locator("#quizQuestionList").get_by_role("button", name="Edit", exact=True).click()
+    page.locator('#qOptionsList .q-correct-opt[data-optindex="1"]').check()
+    page.locator("#btn-saveQuestion").click()
+    with page.expect_response(
+        lambda response: response.url.endswith(f"/api/teacher/quiz-resource/{resource_id}")
+        and response.request.method == "PUT"
+    ) as edited:
+        page.get_by_role("button", name="Save Quiz", exact=True).click()
+    assert edited.value.ok, edited.value.text()
+    page.reload()
+    revised = request.get(quiz_url, headers=auth).json()["quiz"]
+    assert revised["quiz_version"] > original["quiz_version"]
+    replayed = request.post(quiz_url + "/submit", headers=auth, data=attempt)
+    assert replayed.ok, replayed.text()
+    assert replayed.json()["score"] == 1
+    updated_attempt = dict(attempt, attempt_id="browser-revised-attempt", quiz_version=revised["quiz_version"])
+    graded = request.post(quiz_url + "/submit", headers=auth, data=updated_attempt)
+    assert graded.ok, graded.text()
+    assert graded.json()["score"] == 0
 
 
 def test_flashcard_submission_approval_publishes_deck_after_reload(
-    admin_page, live_hub
+    admin_page, live_hub, student_api
 ):
     """Create a pending student submission over HTTP and approve it in the teacher UI."""
     page = admin_page
     title = "Browser E2E Student Deck"
-    request = page.context.request
+    request = student_api
     registered = request.post(
         _url(live_hub, "/register"),
         data={
@@ -435,11 +569,6 @@ def test_flashcard_submission_approval_publishes_deck_after_reload(
     )
     assert submitted.status == 200, submitted.text()
     submission_id = submitted.json()["id"]
-    admin_login = request.post(
-        _url(live_hub, "/token"),
-        form={"username": "admin", "password": "lumina2026"},
-    )
-    assert admin_login.status == 200
 
     page.goto(_url(live_hub, "/static/flashcards"))
     submission_row = _row(page, "submissionTable", title)

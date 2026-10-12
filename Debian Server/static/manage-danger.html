@@ -7,7 +7,7 @@
     <title data-i18n="danger.page_title">Lumina Hub | Danger Zone</title>
     <link rel="icon" type="image/svg+xml" href="/static/assets/Favicon.svg">
     <script>document.documentElement.setAttribute('data-theme',localStorage.getItem('lumina-theme')||(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))</script>
-<link rel="stylesheet" href="/static/css/lumina.css?v=25">
+<link rel="stylesheet" href="/static/css/lumina.css?v=30">
 </head>
 <body>
     <a href="#app-content" class="skip-link" data-i18n="skip_to_content">Skip to main content</a>
@@ -381,7 +381,7 @@
 
     <div id="bottomNav"></div>
 
-    <script src="/static/js/lumina.js?v=17"></script>
+    <script src="/static/js/lumina.js?v=18"></script>
     <script>
         let activeDangerScholars = [];
         let activeDangerTeachers = [];
@@ -1391,7 +1391,7 @@
             const studentTable = document.getElementById('studentDangerTable');
             if (studentTable) {
                 studentTable.addEventListener('click', function(e) {
-                    const btn = e.target.closest('.js-danger-reset-student');
+                    let btn = e.target.closest('.js-danger-reset-student');
                     if (btn) {
                         resetStudentPassword(btn.dataset.studentId, btn.dataset.studentName);
                         return;
@@ -1406,7 +1406,7 @@
             const teacherTable = document.getElementById('teacherDangerTable');
             if (teacherTable) {
                 teacherTable.addEventListener('click', function(e) {
-                    const btn = e.target.closest('.js-danger-reset-teacher');
+                    let btn = e.target.closest('.js-danger-reset-teacher');
                     if (btn) {
                         resetTeacherPassword(btn.dataset.teacherUsername);
                         return;
@@ -1421,7 +1421,7 @@
             const adminTable = document.getElementById('adminDangerTable');
             if (adminTable) {
                 adminTable.addEventListener('click', function(e) {
-                    const btn = e.target.closest('.js-danger-reset-admin');
+                    let btn = e.target.closest('.js-danger-reset-admin');
                     if (btn) {
                         resetAdminPassword(btn.dataset.adminUsername);
                         return;
@@ -1436,7 +1436,7 @@
             const gradeTable = document.getElementById('gradeDangerTable');
             if (gradeTable) {
                 gradeTable.addEventListener('click', function(e) {
-                    const btn = e.target.closest('.js-danger-delete-grade');
+                    let btn = e.target.closest('.js-danger-delete-grade');
                     if (btn) {
                         deleteGrade(btn.dataset.gradeName);
                         return;
@@ -1484,7 +1484,7 @@
             const subjectTable = document.getElementById('subjectDangerTable');
             if (subjectTable) {
                 subjectTable.addEventListener('click', function(e) {
-                    const btn = e.target.closest('.js-danger-delete-subject');
+                    let btn = e.target.closest('.js-danger-delete-subject');
                     if (btn) {
                         deleteDangerSubject(btn.dataset.subjectId, btn.dataset.subjectName);
                         return;
