@@ -5,7 +5,7 @@ import logging
 import asyncio
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from app.async_db import db_exec, db_fetch
+from app.async_db import db_exec, db_fetch, db_run
 from app.database import UPLOAD_DIR, gen_uid
 from app.dependencies import verify_teacher
 from app.models import StatusResponse
@@ -163,12 +163,26 @@ async def delete_resource_topic(topic_id: str,
                             logging.warning(f"Could not remove file {fp}: {e}")
                 await asyncio.to_thread(_remove_files, filepaths)
 
-            # Batch DB deletions instead of N+1
-            resource_ids = [r["id"] for r in resources]
-            placeholders = ",".join("?" for _ in resource_ids)
-            await db_exec(f"DELETE FROM student_bookmarks WHERE resource_id IN ({placeholders})", tuple(resource_ids))
-            await db_exec(f"DELETE FROM scholar_downloads WHERE resource_id IN ({placeholders})", tuple(resource_ids))
-            await db_exec(f"DELETE FROM resources WHERE id IN ({placeholders})", tuple(resource_ids))
+            def _delete_resource_rows(conn):
+                """Remove quiz history and dependent rows with the resources."""
+                conn.execute(
+                    "DELETE FROM quiz_versions WHERE course_id = '' "
+                    "AND resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
+                    (topic_id,),
+                )
+                conn.execute(
+                    "DELETE FROM student_bookmarks "
+                    "WHERE resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
+                    (topic_id,),
+                )
+                conn.execute(
+                    "DELETE FROM scholar_downloads "
+                    "WHERE resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
+                    (topic_id,),
+                )
+                conn.execute("DELETE FROM resources WHERE topic_id = ?", (topic_id,))
+                conn.commit()
+            await db_run(_delete_resource_rows)
         await db_exec("DELETE FROM resource_topics WHERE id = ?", (topic_id,))
         await audit(action=Action.DELETE_TOPIC, username=teacher_user, resource_type="topic",
                     resource_id=topic_id, context={"deleted_resources": len(resources)})

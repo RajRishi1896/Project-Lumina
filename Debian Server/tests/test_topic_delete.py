@@ -98,6 +98,44 @@ async def test_delete_resources_removes_quiz_file(admin_client):
     assert not os.path.exists(disk), f"leaked quiz file on disk: {disk}"
 
 
+@pytest.mark.asyncio
+async def test_course_quiz_hard_delete_removes_version_history(admin_client):
+    """Deleting a course topic removes its quiz snapshots with the quiz row."""
+    from app.async_db import db_fetch_one
+    cid, (topic_id, _other) = await _make_course(admin_client)
+    payload = {
+        "title": "Versioned course quiz",
+        "topic_id": topic_id,
+        "questions": [{
+            "id": "q1", "type": "mcq", "question": "1+1?",
+            "options": ["2", "3"], "correct_answer": 0,
+        }],
+    }
+    created = await admin_client.post(f"/api/teacher/courses/{cid}/quiz", json=payload)
+    assert created.status_code == 200, created.text
+    rid = created.json()["id"]
+    updated = await admin_client.put(
+        f"/api/teacher/courses/{cid}/quiz/{rid}",
+        json={"quiz": {**payload, "pass_threshold": 60, "max_attempts": 0}},
+    )
+    assert updated.status_code == 200, updated.text
+    history = await db_fetch_one(
+        "SELECT COUNT(*) AS n FROM quiz_versions WHERE course_id = ? AND resource_id = ?",
+        (cid, rid),
+    )
+    assert history["n"] == 1
+
+    deleted = await admin_client.delete(
+        f"/api/teacher/courses/{cid}/topics/{topic_id}?delete_resources=true",
+    )
+    assert deleted.status_code == 200, deleted.text
+    remaining = await db_fetch_one(
+        "SELECT COUNT(*) AS n FROM quiz_versions WHERE course_id = ? AND resource_id = ?",
+        (cid, rid),
+    )
+    assert remaining["n"] == 0
+
+
 async def _make_lib_topic(admin_client, subject, name):
     """Create a library topic (creating its subject first); return topic id."""
     import uuid as _uuid
@@ -149,6 +187,47 @@ async def test_lib_delete_resources_removes_files(admin_client):
     gone = await db_fetch_one("SELECT id FROM resources WHERE id = ?", (rid,))
     assert gone is None
     assert not os.path.exists(disk), f"leaked file on disk: {disk}"
+
+
+@pytest.mark.asyncio
+async def test_lib_hard_delete_removes_standalone_quiz_history(admin_client):
+    """Deleting a library topic removes snapshots for its standalone quizzes."""
+    from app.async_db import db_fetch_one
+    topic_id = await _make_lib_topic(admin_client, "QuizHistory", None)
+    created = await admin_client.post("/api/teacher/quiz-resource", json={
+        "title": "Library quiz",
+        "subject": "QuizHistory",
+        "topic_id": topic_id,
+        "questions": [{
+            "id": "q1", "type": "mcq", "question": "1+1?",
+            "options": ["2", "3"], "correct_answer": 0,
+        }],
+    })
+    assert created.status_code == 200, created.text
+    rid = created.json()["id"]
+    updated = await admin_client.put(
+        f"/api/teacher/quiz-resource/{rid}",
+        json={"title": "Updated library quiz", "questions": [{
+            "id": "q1", "type": "mcq", "question": "1+1?",
+            "options": ["2", "3"], "correct_answer": 0,
+        }]},
+    )
+    assert updated.status_code == 200, updated.text
+    history = await db_fetch_one(
+        "SELECT COUNT(*) AS n FROM quiz_versions WHERE course_id = '' AND resource_id = ?",
+        (rid,),
+    )
+    assert history["n"] == 1
+
+    deleted = await admin_client.delete(
+        f"/teacher/resource-topics/{topic_id}?delete_resources=true",
+    )
+    assert deleted.status_code == 200, deleted.text
+    remaining = await db_fetch_one(
+        "SELECT COUNT(*) AS n FROM quiz_versions WHERE course_id = '' AND resource_id = ?",
+        (rid,),
+    )
+    assert remaining["n"] == 0
 
 
 @pytest.mark.asyncio

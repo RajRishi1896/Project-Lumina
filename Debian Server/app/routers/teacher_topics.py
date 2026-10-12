@@ -5,7 +5,7 @@ import asyncio
 import os
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.database import gen_uid, THUMBNAILS_DIR
-from app.async_db import db_exec, db_exec_many, db_fetch, db_fetch_one
+from app.async_db import db_exec, db_exec_many, db_fetch, db_fetch_one, db_run
 from app.course_meta import bump_course_version, normalize_unlock_mode
 from app.dependencies import verify_teacher
 from app.routers.teacher_courses import _ensure_course_exists, COURSES_DIR
@@ -154,8 +154,17 @@ async def delete_topic(course_id: str, topic_id: str,  # noqa: PLR0913
 
         await asyncio.to_thread(_remove_files)
         count = len(resources)
-        await db_exec("DELETE FROM course_resources WHERE topic_id = ?", (topic_id,))
-        await db_exec("DELETE FROM topics WHERE id = ?", (topic_id,))
+        def _delete_topic_resources(conn):
+            """Drop snapshots in the same transaction as their quiz rows."""
+            conn.execute(
+                "DELETE FROM quiz_versions WHERE course_id = ? "
+                "AND resource_id IN (SELECT id FROM course_resources WHERE topic_id = ?)",
+                (course_id, topic_id),
+            )
+            conn.execute("DELETE FROM course_resources WHERE topic_id = ?", (topic_id,))
+            conn.execute("DELETE FROM topics WHERE id = ?", (topic_id,))
+            conn.commit()
+        await db_run(_delete_topic_resources)
         await bump_course_version(course_id)
         await audit(action=Action.DELETE_TOPIC, username=teacher_user, resource_type="topic",
                     resource_id=topic_id, context={"course_id": course_id, "deleted_resources": count})

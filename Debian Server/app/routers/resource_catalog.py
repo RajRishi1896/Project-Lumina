@@ -3,6 +3,7 @@ import os
 import time
 import shutil
 import asyncio
+from collections import OrderedDict
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.database import UPLOAD_DIR
@@ -16,8 +17,9 @@ router = APIRouter()
 # _CATALOG_CACHE_TTL seconds. invalidate_catalog_cache() is called from every
 # resource-mutating route so uploads appear instantly in a single-worker
 # deployment; the TTL bounds staleness across workers.
-_catalog_cache: dict = {}
+_catalog_cache: OrderedDict = OrderedDict()
 _CATALOG_CACHE_TTL = 30.0
+_CATALOG_CACHE_MAX_ENTRIES = 64
 
 
 def invalidate_catalog_cache():
@@ -78,7 +80,10 @@ async def list_resources(  # noqa: PLR0913
     now = time.time()
     hit = _catalog_cache.get(cache_key)
     if hit and now - hit[0] < _CATALOG_CACHE_TTL:
+        _catalog_cache.move_to_end(cache_key)
         return hit[1]
+    if hit:
+        _catalog_cache.pop(cache_key, None)
 
     conditions = []
     params = []
@@ -136,6 +141,9 @@ async def list_resources(  # noqa: PLR0913
     for r in rows:
         result.append(_catalog_item_dict(r, mtimes.get(r[0], 0.0)))
     _catalog_cache[cache_key] = (now, result)
+    _catalog_cache.move_to_end(cache_key)
+    while len(_catalog_cache) > _CATALOG_CACHE_MAX_ENTRIES:
+        _catalog_cache.popitem(last=False)
     return result
 
 

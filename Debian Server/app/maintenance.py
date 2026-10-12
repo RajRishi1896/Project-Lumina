@@ -65,6 +65,10 @@ async def purge_recycled_resources(days: int = 30) -> dict:
     def _cleanup(conn):
         """Delete dependent rows (downloads, bookmarks, ZIM) and the resource row."""
         ids = [(r[0],) for r in rows]
+        conn.executemany(
+            "DELETE FROM quiz_versions WHERE course_id = '' AND resource_id = ?",
+            ids,
+        )
         conn.executemany("DELETE FROM scholar_downloads WHERE resource_id = ?", ids)
         conn.executemany("DELETE FROM student_bookmarks WHERE resource_id = ?", ids)
         for rid, fname, rtype in rows:

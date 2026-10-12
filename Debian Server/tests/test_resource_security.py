@@ -1,7 +1,11 @@
 """Security tests: resource editing/deletion, course export ownership,
 and auth gating on quiz-resource endpoints."""
+import glob
+import io
 import os
+import tempfile
 import uuid
+import zipfile
 
 from app.async_db import db_exec, db_fetch_one
 from app.dependencies import hash_password
@@ -253,12 +257,51 @@ async def test_course_export_available_to_any_teacher(client):
     await db_exec(
         "INSERT INTO courses (id, title, teacher_username, published) VALUES (?, 'A course', ?, 1)",
         (cid, teacher_a))
+    from app.routers.teacher_courses import COURSES_DIR
+    resource_name = "export-test.bin"
+    resource_path = os.path.join(COURSES_DIR, cid, "resources", resource_name)
+    os.makedirs(os.path.dirname(resource_path), exist_ok=True)
+    resource_content = bytes(range(256)) * 256
+    with open(resource_path, "wb") as resource_file:
+        resource_file.write(resource_content)
+    await db_exec(
+        "INSERT INTO course_resources (id, course_id, filename, title, resource_type) "
+        "VALUES (?, ?, ?, 'Export test', 'textbook')",
+        (f"RES-{uuid.uuid4().hex[:12]}", cid, resource_name),
+    )
 
     # Any authenticated teacher may export any course (shared hub content).
-    resp = await client.get(f"/api/teacher/courses/{cid}/export", headers=_auth(token_b))
+    resp = await client.get(
+        f"/api/teacher/courses/{cid}/export",
+        headers={**_auth(token_b), "Accept-Encoding": "identity"},
+    )
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"].startswith("application/zip")
+    assert int(resp.headers["content-length"]) == len(resp.content)
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as archive:
+        assert archive.read(f"resources/{resource_name}") == resource_content
+        assert "course.json" in archive.namelist()
+    assert not glob.glob(os.path.join(
+        tempfile.gettempdir(), f"lumina-course-export-{cid}-*.zip",
+    ))
 
-    resp = await client.get(f"/api/teacher/courses/{cid}/export", headers=_auth(token_a))
+    resp = await client.get(
+        f"/api/teacher/courses/{cid}/export",
+        headers={**_auth(token_a), "Accept-Encoding": "identity"},
+    )
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("application/zip")
+
+
+async def test_catalog_cache_stays_bounded_for_distinct_searches(admin_client):
+    """Distinct user search strings cannot grow the process cache indefinitely."""
+    from app.routers.resource_catalog import _catalog_cache
+
+    _catalog_cache.clear()
+    for index in range(80):
+        response = await admin_client.get(
+            "/api/catalog", params={"search": f"unrepeatable-query-{index}"},
+        )
+        assert response.status_code == 200, response.text
+
+    assert len(_catalog_cache) <= 64
