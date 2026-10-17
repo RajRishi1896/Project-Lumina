@@ -905,8 +905,8 @@ function showConfirm(title, message, isDanger, confirmText, body, secondary) {
 /* ── Auth ─────────────────────────────────────────────────────────────────── */
 /** @type {string} Username of the currently logged-in user. Defaults to 'admin' until /whoami responds. */
 let loggedInUser = 'admin';
-/** @type {string} Role of the logged-in user ('admin' or 'teacher'). Defaults to 'admin'. */
-let userRole = 'admin';
+/** @type {string} Role of the logged-in user; default to the less-privileged role until /whoami confirms it. */
+let userRole = 'teacher';
 
 /**
  * ── Auth / Session Flow ──────────────────────────────────────────────────────
@@ -939,7 +939,7 @@ let userRole = 'admin';
     const cachedRole = sessionStorage.getItem('lumina-role');
     if (cached) {
         loggedInUser = cached;
-        userRole = cachedRole || 'admin';
+        userRole = cachedRole || 'teacher';
         renderUserInfo(cached, cachedRole);
     }
 })();
@@ -965,10 +965,12 @@ async function loadWhoAmI() {
         }
         const data = await res.json();
         loggedInUser = data.username;
+        const roleChanged = userRole !== data.role;
         userRole = data.role;
         sessionStorage.setItem('lumina-user', data.username);
         sessionStorage.setItem('lumina-role', data.role);
         renderLayout();
+        if (roleChanged) applyLanguage();
         renderUserInfo(data.username, data.role);
     } catch (e) {
         console.error('Error loading whoami info', e);
@@ -1079,8 +1081,8 @@ function highlightNav() {
 
 /**
  * Renders the sidebar (<aside>) and bottom nav (#bottomNav) into their container
- * elements. Called once on DOMContentLoaded. Eliminates identical sidebar/nav
- * HTML that was duplicated across all 8 dashboard pages.
+ * elements. Rebuilds only when the role or current page changes. Eliminates
+ * identical sidebar/nav HTML that was duplicated across dashboard pages.
  */
 function renderLayout() {
     if (document.getElementById('welcome-content')) return;
@@ -1101,15 +1103,14 @@ function renderLayout() {
 
     const key = NAV_MAP[location.pathname.replace(/\/+$/, '')] || '';
 
-    // If sidebar already has nav items, re-highlight (no flash)
+    const cacheKey = (userRole || '') + ':' + key;
     const existingNav = aside.querySelector('nav');
-    if (existingNav && existingNav.children.length > 0) {
+    if (existingNav && existingNav.children.length > 0 && renderLayout._last === cacheKey) {
         highlightNav();
         return;
     }
 
-    // First render: build full sidebar
-    const cacheKey = (userRole || '') + ':' + key;
+    // The authoritative role can change the admin-only navigation entry.
     renderLayout._last = cacheKey;
     const useAccount = key === 'settings' && location.pathname === '/static/manage-settings';
 
@@ -1161,18 +1162,24 @@ function renderLayout() {
 
     btmNav += '<a href="/logout" class="bottom-nav-item" id="bottom-nav-logout">' + LOGOUT_SVG + '<span data-i18n="sidebar.logout">Log out</span></a>';
     bottomNav.innerHTML = btmNav;
-    // Event delegation: clear sessionStorage on any logout link click
-    document.addEventListener('click', function(e) {
-        const link = e.target.closest('a[href="/logout"]');
-        if (link) sessionStorage.clear();
-    });
+    // Event delegation: clear sessionStorage on any logout link click.
+    if (!renderLayout._logoutListenerInstalled) {
+        document.addEventListener('click', function(e) {
+            const link = e.target.closest('a[href="/logout"]');
+            if (link) sessionStorage.clear();
+        });
+        renderLayout._logoutListenerInstalled = true;
+    }
     updateNavHeight();
 
     const savedScroll = parseInt(sessionStorage.getItem('bottomNavScroll') || '0', 10);
     setTimeout(function () { bottomNav.scrollLeft = savedScroll; }, 0);
-    bottomNav.addEventListener('scroll', function () {
-        sessionStorage.setItem('bottomNavScroll', String(bottomNav.scrollLeft));
-    }, { passive: true });
+    if (!bottomNav.dataset.scrollTracking) {
+        bottomNav.addEventListener('scroll', function () {
+            sessionStorage.setItem('bottomNavScroll', String(bottomNav.scrollLeft));
+        }, { passive: true });
+        bottomNav.dataset.scrollTracking = 'true';
+    }
 }
 
 /**
