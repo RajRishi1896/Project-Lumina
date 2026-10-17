@@ -4,7 +4,11 @@ Covers: teacher-only course operations (suggest-similar auth, course
 detail ownership), admin-only scholar deletion and subject deletion,
 and session invalidation on student password reset.
 """
+import base64
+import os
 import uuid
+from urllib.parse import quote
+
 import pytest
 
 from app.async_db import db_exec
@@ -88,18 +92,50 @@ async def test_course_detail_available_to_any_teacher(client, admin_client):
     assert resp.status_code == 200
 
 
-async def test_scholar_delete_requires_admin(client, admin_client):
+async def test_scholar_delete_requires_admin(client, admin_client, monkeypatch):
     """Only admins may hard-delete a student account."""
-    sid, _ = await _make_student("stud_delete")
+    from app.database import PROFILE_ICONS_DIR
+
+    sid, student_token = await _make_student("stud_delete")
+    icon_path = os.path.join(PROFILE_ICONS_DIR, f"{sid}_icon.png")
+    icon_bytes = b"\x89PNG\r\n\x1a\nstudent icon"
+    uploaded = await client.post(
+        "/student/profile/icon",
+        headers=_auth(student_token),
+        json={"image_data": base64.b64encode(icon_bytes).decode(), "image_ext": "png"},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    before_delete = await admin_client.get(f"/student/profile/icon/{sid}")
+    assert before_delete.status_code == 200
+    assert before_delete.content == icon_bytes
+    replacement = b"\xff\xd8\xffreplacement icon"
+    updated = await client.post(
+        "/student/profile/icon", headers=_auth(student_token),
+        json={"image_data": base64.b64encode(replacement).decode(), "image_ext": "jpg"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert (await admin_client.get(f"/student/profile/icon/{sid}")).content == replacement
     _, teacher_token = await _make_teacher("delete_teacher")
 
     resp = await client.delete(f"/teacher/scholars/{sid}", headers=_auth(teacher_token))
     assert resp.status_code == 403
 
+    remaining_icon = os.path.join(PROFILE_ICONS_DIR, f"{sid}_icon.jpg")
+    remove = os.remove
+
+    def fail_icon_cleanup(path):
+        if path == remaining_icon:
+            raise PermissionError("Profile image is temporarily locked")
+        return remove(path)
+
+    monkeypatch.setattr(os, "remove", fail_icon_cleanup)
     resp = await admin_client.delete(f"/teacher/scholars/{sid}")
     assert resp.status_code == 200
     rows = await _fetch_rows("SELECT id FROM scholars WHERE id = ?", (sid,))
     assert rows == []
+    assert not os.path.exists(icon_path)
+    assert os.path.exists(remaining_icon)
+    assert (await admin_client.get(f"/student/profile/icon/{sid}")).status_code == 404
 
 
 async def test_scholar_delete_decrements_enrolled_course_counts(admin_client):
@@ -132,10 +168,24 @@ async def test_scholar_delete_decrements_enrolled_course_counts(admin_client):
 
 async def test_subject_delete_requires_admin(client, admin_client):
     """Only admins may delete a subject from the shared taxonomy."""
+    from app.async_db import db_fetch_one
+
+    subject_name = f"SecurityTestSubject-{uuid.uuid4().hex[:8]}"
     resp = await admin_client.post("/teacher/subjects",
-                                   json={"name": "SecurityTestSubject", "symbol": "ST", "class_name": "9"})
+                                   json={"name": subject_name, "symbol": "ST", "class_name": "9"})
     assert resp.status_code == 200, resp.text
     subject_id = resp.json()["id"]
+    topic = await admin_client.post("/teacher/resource-topics", json={
+        "subject": subject_name, "name": "Security delete topic",
+    })
+    assert topic.status_code == 200, topic.text
+    topic_id = topic.json()["id"]
+    deck_id = f"DECK-{uuid.uuid4().hex[:12]}"
+    await db_exec(
+        "INSERT INTO flashcard_decks (id, title, topic_id, created_by) "
+        "VALUES (?, 'Security delete deck', ?, 'admin')",
+        (deck_id, topic_id),
+    )
 
     _, teacher_token = await _make_teacher("subject_teacher")
     resp = await client.delete(f"/teacher/subjects/{subject_id}", headers=_auth(teacher_token))
@@ -143,6 +193,117 @@ async def test_subject_delete_requires_admin(client, admin_client):
 
     resp = await admin_client.delete(f"/teacher/subjects/{subject_id}")
     assert resp.status_code == 200
+    deck = await db_fetch_one("SELECT topic_id FROM flashcard_decks WHERE id = ?", (deck_id,))
+    assert deck["topic_id"] is None
+
+
+async def test_deleting_teacher_profile_removes_only_its_synthetic_scholar(
+        client, admin_client):
+    """Profile deletion removes its paired roster row without touching courses."""
+    import os
+    from app.async_db import db_fetch_one
+    from app.database import PROFILE_ICONS_DIR, UPLOAD_DIR
+
+    username = f"profile-delete-{uuid.uuid4().hex[:8]}"
+    created = await admin_client.post("/teacher/profiles", json={
+        "username": username, "password": "TeacherPass123",
+        "name": "Temporary Teacher",
+    })
+    assert created.status_code == 200, created.text
+    scholar_id = created.json()["scholar_id"]
+    icon_path = os.path.join(PROFILE_ICONS_DIR, f"{scholar_id}_icon.png")
+    icon_bytes = b"profile icon bytes"
+    with open(icon_path, "wb") as icon:
+        icon.write(icon_bytes)
+    icon_route = f"/student/profile/icon/{scholar_id}"
+    before_delete = await admin_client.get(icon_route)
+    assert before_delete.status_code == 200, before_delete.text
+    assert before_delete.content == icon_bytes
+
+    course_id = f"CRS-{uuid.uuid4().hex[:12]}"
+    course_dir = os.path.join(UPLOAD_DIR, "courses", course_id, "assets")
+    os.makedirs(course_dir, exist_ok=True)
+    course_asset = os.path.join(course_dir, "lesson.bin")
+    with open(course_asset, "wb") as asset:
+        asset.write(b"course remains")
+    await db_exec(
+        "INSERT INTO courses (id, title, teacher_username, enrollment_count) "
+        "VALUES (?, 'Retained course', ?, 1)",
+        (course_id, username),
+    )
+    await db_exec(
+        "INSERT INTO course_progress (student_id, course_id) VALUES (?, ?)",
+        (scholar_id, course_id),
+    )
+    await db_exec(
+        "INSERT INTO activity_logs (scholar_id, action) VALUES (?, 'test')",
+        (scholar_id,),
+    )
+
+    old_login = await client.post("/token", data={
+        "username": username, "password": "TeacherPass123",
+    })
+    assert old_login.status_code == 200, old_login.text
+    teacher_token = old_login.json()["access_token"]
+
+    deleted = await admin_client.delete(f"/teacher/profiles/{username}")
+
+    assert deleted.status_code == 200, deleted.text
+    assert await db_fetch_one("SELECT id FROM scholars WHERE id = ?", (scholar_id,)) is None
+    assert await db_fetch_one("SELECT username FROM users WHERE username = ?", (username,)) is None
+    assert not os.path.exists(icon_path)
+    assert (await admin_client.get(icon_route)).status_code == 404
+    assert await db_fetch_one(
+        "SELECT id FROM activity_logs WHERE scholar_id = ?", (scholar_id,),
+    ) is None
+    roster = await admin_client.get("/teacher/students")
+    assert roster.status_code == 200, roster.text
+    assert all(student["id"] != scholar_id for student in roster.json()["students"])
+    assert await db_fetch_one("SELECT id FROM courses WHERE id = ?", (course_id,)) is not None
+    course = await db_fetch_one(
+        "SELECT enrollment_count FROM courses WHERE id = ?", (course_id,),
+    )
+    assert course["enrollment_count"] == 0
+    assert os.path.isfile(course_asset)
+    assert (await client.get("/teacher/me", headers=_auth(teacher_token))).status_code == 401
+
+
+async def test_reserved_username_can_be_reset_and_deleted_by_encoded_path(
+        client, admin_client):
+    """Encoded reserved identity characters survive reset and profile deletion."""
+    from app.async_db import db_fetch_one
+
+    username = f"teacher/{uuid.uuid4().hex[:8]}?#"
+    created = await admin_client.post("/teacher/profiles", json={
+        "username": username, "password": "TeacherPass123",
+        "name": "Path Character Teacher",
+    })
+    assert created.status_code == 200, created.text
+    scholar_id = created.json()["scholar_id"]
+    username_path = quote(username, safe="")
+
+    reset = await admin_client.post(
+        f"/teacher/reset-password/{username_path}",
+        json={"new_password": "ResetPass456"},
+    )
+    assert reset.status_code == 200, reset.text
+    assert (await client.post("/token", data={
+        "username": username, "password": "TeacherPass123",
+    })).status_code == 401
+    new_login = await client.post("/token", data={
+        "username": username, "password": "ResetPass456",
+    })
+    assert new_login.status_code == 200, new_login.text
+
+    deleted = await admin_client.delete(f"/teacher/profiles/{username_path}")
+
+    assert deleted.status_code == 200, deleted.text
+    assert await db_fetch_one(
+        "SELECT username FROM users WHERE username = ?", (username,),
+    ) is None
+    assert await db_fetch_one(
+        "SELECT id FROM scholars WHERE id = ?", (scholar_id,),
+    ) is None
 
 
 async def test_reset_password_uses_typed_value_and_kills_old_sessions(client):

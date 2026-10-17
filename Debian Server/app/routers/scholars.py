@@ -1,11 +1,20 @@
 """Scholar management routes: list, reset password, delete."""
 import asyncio
 import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
+
 from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
-from app.dependencies import hash_password, validate_password_strength, verify_teacher, verify_admin, invalidate_tokens_for_user
-from app.models import StatusResponse, ScholarListItem, PasswordResetRequest
-from app.audit import audit, Action
+from app.audit import Action, audit
+from app.dependencies import (
+    hash_password,
+    invalidate_tokens_for_user,
+    validate_password_strength,
+    verify_admin,
+    verify_teacher,
+)
+from app.models import PasswordResetRequest, ScholarListItem, StatusResponse
+from app.profile_icons import remove_profile_icons
 
 router = APIRouter()
 
@@ -103,16 +112,7 @@ async def teacher_delete_student(scholar_id: str, request: Request = None, admin
             conn.execute("UPDATE users SET scholar_id = NULL WHERE scholar_id = ?", (scholar_id,))
             conn.commit()
         await db_run(_delete_scholar)
-        # Remove profile icon files from disk
-        import os
-        from app.database import PROFILE_ICONS_DIR
-        for ext in ('png', 'jpg', 'jpeg', 'webp'):
-            icon_path = os.path.join(PROFILE_ICONS_DIR, f"{scholar_id}.{ext}")
-            try:
-                if os.path.exists(icon_path):
-                    os.remove(icon_path)
-            except OSError:
-                pass
+        await asyncio.to_thread(remove_profile_icons, scholar_id)
         await audit(action=Action.DELETE_ACCOUNT, username=admin_user, resource_type="account",
                     resource_id=scholar_id, target_user=scholar_id)
         return {"status": "success"}

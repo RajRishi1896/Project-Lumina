@@ -74,7 +74,7 @@ async def force_change_password(data: dict, teacher_user: str = Depends(verify_t
     return {"status": "success"}
 
 
-@router.post("/teacher/reset-password/{username}", response_model=StatusResponse,
+@router.post("/teacher/reset-password/{username:path}", response_model=StatusResponse,
              summary="Admin reset teacher password",
              description="Sets a teacher or admin password to the value the administrator supplies and marks reset_required. The password is never returned. Admin-only.",
              tags=["Admin"],

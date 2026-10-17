@@ -1,14 +1,32 @@
 """Student listing, analytics, and teacher profile management routes."""
 import asyncio
-import sqlite3
 import logging
+import sqlite3
 import uuid
 from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+
 from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
-from app.dependencies import hash_password, verify_teacher, verify_admin, invalidate_tokens_for_user
-from app.models import TeacherCreate, NameUpdate, DepartmentUpdate, StudentListResponse, StudentAnalyticsResponse, TeacherSummary, TeacherCreateResponse, StatusResponse, TeacherProfileResponse
-from app.audit import audit, Action
+from app.audit import Action, audit
+from app.dependencies import (
+    hash_password,
+    invalidate_tokens_for_user,
+    verify_admin,
+    verify_teacher,
+)
+from app.models import (
+    DepartmentUpdate,
+    NameUpdate,
+    StatusResponse,
+    StudentAnalyticsResponse,
+    StudentListResponse,
+    TeacherCreate,
+    TeacherCreateResponse,
+    TeacherProfileResponse,
+    TeacherSummary,
+)
+from app.profile_icons import remove_profile_icons
 
 router = APIRouter()
 
@@ -177,7 +195,7 @@ async def create_teacher_profile(teacher: TeacherCreate, request: Request = None
         raise HTTPException(status_code=400, detail="Failed to create teacher profile")  # i18n: user-facing error message
 
 
-@router.delete("/teacher/profiles/{username}", response_model=StatusResponse,
+@router.delete("/teacher/profiles/{username:path}", response_model=StatusResponse,
                summary="Delete a teacher profile",
                description="Deletes a teacher user by username. The default admin account cannot be deleted.",
                tags=["Teacher"],
@@ -195,10 +213,51 @@ async def delete_teacher_profile(username: str, request: Request = None, admin_u
     """
     if username == 'admin':
         raise HTTPException(status_code=400, detail="Cannot delete admin account.")  # i18n: user-facing error message
-    await db_exec("DELETE FROM users WHERE username = ?", (username,))
+    def _delete_teacher(conn):
+        """Delete the teacher and its paired synthetic scholar atomically."""
+        user = conn.execute(
+            "SELECT role, scholar_id FROM users WHERE username = ?", (username,),
+        ).fetchone()
+        if not user:
+            return None
+        scholar_id = user["scholar_id"]
+        paired_scholar_id = None
+        if user["role"] == "teacher" and scholar_id and scholar_id.startswith("LUMINA_01-T"):
+            paired_scholar_id = scholar_id
+            enrolled_courses = conn.execute(
+                "SELECT course_id, COUNT(*) FROM course_progress "
+                "WHERE student_id = ? GROUP BY course_id",
+                (scholar_id,),
+            ).fetchall()
+            conn.execute("DELETE FROM activity_logs WHERE scholar_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM scholar_downloads WHERE scholar_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM subject_minutes WHERE scholar_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM weekly_study WHERE scholar_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM study_sessions WHERE scholar_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM course_progress WHERE student_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM student_bookmarks WHERE scholar_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM quiz_attempts WHERE student_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM quiz_best_scores WHERE scholar_id = ?", (scholar_id,))
+            conn.execute("DELETE FROM flashcard_submissions WHERE student_id = ?", (scholar_id,))
+            for course_id, enrollment_count in enrolled_courses:
+                conn.execute(
+                    "UPDATE courses SET enrollment_count = "
+                    "MAX(0, enrollment_count - ?) WHERE id = ?",
+                    (enrollment_count, course_id),
+                )
+            conn.execute("DELETE FROM scholars WHERE id = ?", (scholar_id,))
+        conn.execute("DELETE FROM users WHERE username = ?", (username,))
+        conn.commit()
+        return paired_scholar_id
+
+    paired_scholar_id = await db_run(_delete_teacher)
+    if paired_scholar_id:
+        await asyncio.to_thread(remove_profile_icons, paired_scholar_id)
     # Purge the deleted teacher's sessions and in-memory cache entries so
     # their old tokens stop authenticating immediately.
     await invalidate_tokens_for_user(username)
+    if paired_scholar_id:
+        await invalidate_tokens_for_user(paired_scholar_id)
     await audit(action=Action.DELETE_ACCOUNT, username=admin_user, resource_type="account",
                 resource_id=username, role="teacher", request=request)
     return {"status": "success"}

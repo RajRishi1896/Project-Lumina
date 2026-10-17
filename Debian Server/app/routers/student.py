@@ -1,16 +1,39 @@
 """Student routes: sync, analytics, profile, password."""
-import os
-import re
-import base64
 import asyncio
+import base64
+import logging
+import os
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-import logging
-from app.database import PROFILE_ICONS_DIR
+
 from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
-from app.models import StudyTimeSync, SubjectTimeSync, StudentChangePasswordRequest, StatusResponse, StudentAnalyticsResponse, IconUploadResponse, StudentProfileResponse, BookmarkSync, QuizBestScoreResponse, QuizBestScoreUpdate
-from app.dependencies import verify_student, verify_user, hash_password, verify_password, validate_password_strength, invalidate_tokens_for_user
-from app.audit import audit, Action
+from app.audit import Action, audit
+from app.dependencies import (
+    hash_password,
+    invalidate_tokens_for_user,
+    validate_password_strength,
+    verify_password,
+    verify_student,
+    verify_user,
+)
+from app.models import (
+    BookmarkSync,
+    IconUploadResponse,
+    QuizBestScoreResponse,
+    QuizBestScoreUpdate,
+    StatusResponse,
+    StudentAnalyticsResponse,
+    StudentChangePasswordRequest,
+    StudentProfileResponse,
+    StudyTimeSync,
+    SubjectTimeSync,
+)
+from app.profile_icons import (
+    PROFILE_ICON_EXTENSIONS,
+    profile_icon_path,
+    save_profile_icon,
+)
 
 router = APIRouter()
 
@@ -170,14 +193,7 @@ async def upload_profile_icon(data: dict, student_id: str = Depends(verify_stude
         raise HTTPException(status_code=400, detail="Invalid image format")  # i18n: user-facing error message
     if ext not in ("png", "jpg", "gif", "webp"):
         ext = "png"
-    safe_id = re.sub(r'[^A-Za-z0-9_-]', '_', student_id)
-    filename = f"{safe_id}_icon.{ext}"
-    filepath = os.path.join(PROFILE_ICONS_DIR, filename)
-    def _write_icon():
-        """Persist the decoded icon bytes to the profile_icons directory."""
-        with open(filepath, "wb") as f:
-            f.write(raw)
-    await asyncio.to_thread(_write_icon)
+    filename = await asyncio.to_thread(save_profile_icon, student_id, ext, raw)
     await audit(action=Action.CHANGE_SETTINGS, username=student_id, resource_type="profile",
                 resource_name="icon", context={"filename": filename})
     return {"status": "ok", "filename": filename}
@@ -196,9 +212,10 @@ async def get_profile_icon(scholar_id: str, user: str = Depends(verify_user)):
     Raises:
         HTTPException 404: If no icon file exists for the given scholar ID.
     """
-    safe_id = re.sub(r'[^A-Za-z0-9_-]', '_', scholar_id)
-    for ext in ("png", "jpg", "jpeg", "gif", "webp"):
-        path = os.path.join(PROFILE_ICONS_DIR, f"{safe_id}_icon.{ext}")
+    if not await db_fetch_one("SELECT 1 FROM scholars WHERE id = ?", (scholar_id,)):
+        raise HTTPException(status_code=404, detail="No profile icon found.")
+    for ext in PROFILE_ICON_EXTENSIONS:
+        path = profile_icon_path(scholar_id, ext)
         if await asyncio.to_thread(os.path.exists, path):
             return FileResponse(path, media_type=f"image/{ext}")
     raise HTTPException(status_code=404, detail="No profile icon found.")  # i18n: user-facing error message
