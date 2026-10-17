@@ -319,21 +319,21 @@ app.mount("/static", StaticFiles(directory="static", html=True), name="static")
 
 
 from fastapi.responses import PlainTextResponse  # noqa: E402
-from app.quiz_payloads import is_quiz_file_path  # noqa: E402
+from app.quiz_payloads import is_private_resource_file_path  # noqa: E402
 
 
 class SecureUploadFiles(StaticFiles):
-    """StaticFiles mount that withholds stored and conventional quiz files.
+    """StaticFiles mount that withholds quiz and recycled resource files.
 
-    Quiz definitions embed answer keys. Clients fetch quizzes through the
-    filtered API routes; direct ``/files`` requests for quiz rows or
-    conventional quiz filenames get a 404. Other uploads remain public.
+    Quiz definitions embed answer keys and recycled resources cannot be
+    redownloaded. Direct ``/files`` requests for either private row type get
+    a 404. Other uploads remain public.
     """
 
     async def get_response(self, path: str, scope):
-        """Answer 404 for quiz definition paths; defer the rest unchanged."""
+        """Answer 404 for private resource paths; defer the rest unchanged."""
         # StaticFiles passes a decoded, normalized upload-relative path.
-        if await is_quiz_file_path(path):
+        if await is_private_resource_file_path(path):
             return PlainTextResponse("Not Found", status_code=404)
         return await super().get_response(path, scope)
 

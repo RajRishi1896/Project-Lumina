@@ -1,4 +1,4 @@
-"""Identify quiz files and shape student-facing quiz responses."""
+"""Protect private resource files and shape student-facing quiz responses."""
 
 import posixpath
 
@@ -7,8 +7,8 @@ from app.async_db import db_fetch_one
 SAFE_QUESTION_FIELDS = frozenset({"id", "question", "type", "options", "image"})
 
 
-async def is_quiz_file_path(path: str) -> bool:
-    """Match decoded upload paths to quiz rows, including legacy filenames."""
+async def is_private_resource_file_path(path: str) -> bool:
+    """Match quiz and recycled resource rows to decoded upload paths."""
     normalized = posixpath.normpath(path.replace("\\", "/"))
     basename = normalized.rsplit("/", 1)[-1].casefold()
     if basename.endswith(".quiz") or (
@@ -16,7 +16,7 @@ async def is_quiz_file_path(path: str) -> bool:
         return True
     found = await db_fetch_one(
         """SELECT 1 FROM resources
-           WHERE resource_type = 'quiz'
+           WHERE (resource_type = 'quiz' OR status = 'deleted')
              AND replace(filename, char(92), '/') = ?
            UNION ALL
            SELECT 1 FROM course_resources

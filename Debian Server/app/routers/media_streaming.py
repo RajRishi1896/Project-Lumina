@@ -6,21 +6,21 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app.database import UPLOAD_DIR
-from app.quiz_payloads import is_quiz_file_path
+from app.quiz_payloads import is_private_resource_file_path
 
 router = APIRouter()
 
 
 @router.get("/api/stream/{filename:path}",
             summary="Stream a file",
-            description="Streams files with HTTP Range support for partial content (206); quiz definitions are available only through their filtered quiz APIs.",
+            description="Streams files with HTTP Range support for partial content (206); quiz definitions and recycled resources are unavailable through raw file routes.",
             tags=["Resources"],
             responses={404: {"description": "File not found"}, 416: {"description": "Range not satisfiable"}})
 async def stream_file(filename: str, request: Request):
     """Stream a file with HTTP Range support."""
     if ".." in filename or filename.startswith("/"):
         raise HTTPException(status_code=400, detail="Invalid filename")  # i18n: user-facing error message
-    if await is_quiz_file_path(filename):
+    if await is_private_resource_file_path(filename):
         raise HTTPException(status_code=404, detail="File not found.")
     file_path = os.path.normpath(os.path.join(UPLOAD_DIR, filename))
     if not file_path.startswith(os.path.normpath(UPLOAD_DIR)):
