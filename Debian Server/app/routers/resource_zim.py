@@ -15,8 +15,8 @@ import shutil
 import asyncio
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, File, Request
 from app.database import UPLOAD_DIR
-from app.async_db import db_exec, db_fetch
-from app.dependencies import verify_teacher
+from app.async_db import db_fetch, db_run
+from app.dependencies import verify_teacher, can_manage_resource
 from zim_handler import invalidate_zim_cache, ZIM_THUMBS_DIR
 from app.audit import audit, Action
 from app.routers.zim_indexing import _process_zim_archive, _reindex_zim_articles
@@ -24,13 +24,14 @@ from app.routers.zim_indexing import _process_zim_archive, _reindex_zim_articles
 router = APIRouter()
 
 _MIN_FREE_GB = 2
+_local_import_lock = asyncio.Lock()
 
 
 def _check_zim_magic(path: str) -> bool:
-    """Return True when the file starts with the ZIM magic bytes (ZIM\\x00)."""
+    """Check the ZIM file signature."""
     try:
         with open(path, "rb") as f:
-            return f.read(4) == b'ZIM\x00'
+            return f.read(4) == b'ZIM\x04'
     except Exception:
         return False
 
@@ -58,7 +59,6 @@ async def upload_zim(file: UploadFile = File(...), title: str = Form(""), teache
     safe_filename = re.sub(r'[^A-Za-z0-9_.-]', '_', file.filename or 'archive.zim')
     archive_path = os.path.join(tmp_dir, safe_filename)
     part_path = f"{archive_path}.part"
-    await asyncio.to_thread(os.makedirs, tmp_dir, exist_ok=True)
 
     chunk_size = 64 * 1024
     total_size = 0
@@ -70,28 +70,28 @@ async def upload_zim(file: UploadFile = File(...), title: str = Form(""), teache
             for c in chunks:
                 f.write(c)
 
-    buf = []
-    while True:
-        chunk = await file.read(chunk_size)
-        if not chunk:
-            break
-        buf.append(chunk)
-        total_size += len(chunk)
-        if total_size > max_size:
-            await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
-            raise HTTPException(status_code=413, detail=f"Upload too large.")
-        if len(buf) >= 64:
-            await asyncio.to_thread(_flush_chunks, buf)
-            buf = []
-    if buf:
-        await asyncio.to_thread(_flush_chunks, buf)
-    if request and await request.is_disconnected():
-        raise HTTPException(status_code=499, detail="Client disconnected")
-
-    await asyncio.to_thread(os.rename, part_path, archive_path)
-
     try:
+        await asyncio.to_thread(os.makedirs, tmp_dir, exist_ok=True)
+        buf = []
+        while True:
+            chunk = await file.read(chunk_size)
+            if not chunk:
+                break
+            buf.append(chunk)
+            total_size += len(chunk)
+            if total_size > max_size:
+                raise HTTPException(status_code=413, detail="Upload too large.")
+            if len(buf) >= 64:
+                await asyncio.to_thread(_flush_chunks, buf)
+                buf = []
+        if buf:
+            await asyncio.to_thread(_flush_chunks, buf)
+        if request and await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="Client disconnected")
+
+        await asyncio.to_thread(os.rename, part_path, archive_path)
         result = await asyncio.to_thread(_process_zim_archive, archive_path, safe_filename, teacher_user, tmp_dir, title, file.filename)
+        invalidate_zim_cache(result["archive_id"])
         await audit(action=Action.UPLOAD_ZIM, username=teacher_user, resource_type="zim_archive",
                     resource_name=file.filename, context={"article_count": result["article_count"]})
         return {"status": "success", "article_count": result["article_count"], "archive_id": result["archive_id"]}
@@ -102,7 +102,7 @@ async def upload_zim(file: UploadFile = File(...), title: str = Form(""), teache
 @router.post("/teacher/import-local-zim", response_model=dict,
              summary="Import a ZIM file already on disk", tags=["Resources"],
              description="Imports and indexes a .zim file that already exists in uploads/; avoids uploading large archives over HTTP.",
-             responses={400: {"description": "Not a valid ZIM archive or processing failed"}, 401: {"description": "Unauthorized"}, 404: {"description": "File not found in uploads/"}})
+             responses={400: {"description": "Not a valid ZIM archive or processing failed"}, 401: {"description": "Unauthorized"}, 404: {"description": "File not found in uploads/"}, 409: {"description": "File already indexed"}})
 async def import_local_zim(
     filename: str,
     teacher_user: str = Depends(verify_teacher),
@@ -112,15 +112,22 @@ async def import_local_zim(
     The file must be in the uploads/ directory. This avoids uploading
     100GB+ files through HTTP.
     """
-    safe_filename = re.sub(r'[^A-Za-z0-9_.-]', '_', filename)
-    archive_path = os.path.join(UPLOAD_DIR, safe_filename)
-    if not await asyncio.to_thread(os.path.isfile, archive_path):
-        raise HTTPException(status_code=404, detail=f"File not found: {safe_filename}")
+    # Indexing consumes the source file, so local imports must not share it.
+    async with _local_import_lock:
+        safe_filename = re.sub(r'[^A-Za-z0-9_.-]', '_', filename)
+        archive_path = os.path.join(UPLOAD_DIR, safe_filename)
+        if not await asyncio.to_thread(os.path.isfile, archive_path):
+            raise HTTPException(status_code=404, detail=f"File not found: {safe_filename}")
 
-    if not await asyncio.to_thread(_check_zim_magic, archive_path):
-        raise HTTPException(status_code=400, detail="Not a valid ZIM archive.")
+        if not await asyncio.to_thread(_check_zim_magic, archive_path):
+            raise HTTPException(status_code=400, detail="Not a valid ZIM archive.")
 
-    result = await asyncio.to_thread(_process_zim_archive, archive_path, safe_filename, teacher_user, UPLOAD_DIR)
+        registered = await db_fetch("SELECT zim_path FROM zim_archives")
+        if any(os.path.normcase(os.path.abspath(row["zim_path"])) ==
+               os.path.normcase(os.path.abspath(archive_path)) for row in registered if row["zim_path"]):
+            raise HTTPException(status_code=409, detail="This ZIM file is already indexed.")
+        result = await asyncio.to_thread(_process_zim_archive, archive_path, safe_filename, teacher_user, UPLOAD_DIR)
+    invalidate_zim_cache(result["archive_id"])
     await audit(action=Action.UPLOAD_ZIM, username=teacher_user, resource_type="zim_archive",
                 resource_name=safe_filename, context={"article_count": result["article_count"]})
     return {"status": "success", "article_count": result["article_count"], "archive_id": result["archive_id"]}
@@ -128,26 +135,29 @@ async def import_local_zim(
 
 @router.post("/teacher/reindex-zim", response_model=dict,
              summary="Re-index articles for an already-registered ZIM archive", tags=["Resources"],
-             description="Rebuilds the zim_articles index and FTS5 table for an archive whose articles are missing (e.g. after a manual DB insert or a lost FTS index).",
-             responses={401: {"description": "Unauthorized"}, 404: {"description": "Archive or ZIM file not found"}})
+             description="Owners and admins can rebuild an archive's article index and FTS5 table.",
+             responses={401: {"description": "Unauthorized"}, 403: {"description": "Not the owner or an admin"}, 404: {"description": "Archive or ZIM file not found"}})
 async def reindex_zim(
     archive_id: str = Form(...),
     teacher_user: str = Depends(verify_teacher),
 ):
-    """Re-index articles from a ZIM file that's already in zim_archives.
+    """Re-index an existing ZIM archive for its owner or an admin.
 
     Use this when articles weren't indexed (e.g. manual DB insert) or when
     the FTS5 index was lost. The ZIM file must already exist on disk.
     """
-    archive = await db_fetch("SELECT id, filename, zim_path, title FROM zim_archives WHERE id = ?", (archive_id,))
+    archive = await db_fetch("SELECT id, filename, zim_path, title, uploaded_by FROM zim_archives WHERE id = ?", (archive_id,))
     if not archive:
         raise HTTPException(status_code=404, detail="Archive not found.")
     arch = dict(archive[0])
+    if not await can_manage_resource(teacher_user, arch["uploaded_by"]):
+        raise HTTPException(status_code=403, detail="You can only reindex your own archives.")
     zim_path = arch.get("zim_path", "")
     if not zim_path or not await asyncio.to_thread(os.path.isfile, zim_path):
         raise HTTPException(status_code=404, detail="ZIM file not found on disk.")
 
     result = await asyncio.to_thread(_reindex_zim_articles, zim_path, archive_id, arch.get("title", ""))
+    invalidate_zim_cache(archive_id)
     return {"status": "success", "article_count": result["article_count"]}
 
 
@@ -157,8 +167,8 @@ async def reindex_zim(
             responses={401: {"description": "Unauthorized"}})
 async def list_server_zim_files(teacher_user: str = Depends(verify_teacher)):
     """Scan uploads/ for .zim files and show which ones are already indexed."""
-    existing = await db_fetch("SELECT id, filename FROM zim_archives")
-    indexed = {r["filename"] for r in existing}
+    existing = await db_fetch("SELECT id, filename, zim_path FROM zim_archives")
+    indexed = {os.path.basename(r["zim_path"] or r["filename"]): r["id"] for r in existing}
 
     def _scan_dir():
         out = []
@@ -177,7 +187,7 @@ async def list_server_zim_files(teacher_user: str = Depends(verify_teacher)):
             "filename": f,
             "size_bytes": size,
             "indexed": f in indexed,
-            "archive_id": next((r["id"] for r in existing if r["filename"] == f), None),
+            "archive_id": indexed.get(f),
         })
 
     files.sort(key=lambda x: (-x["indexed"], x["filename"].lower()))
@@ -186,14 +196,16 @@ async def list_server_zim_files(teacher_user: str = Depends(verify_teacher)):
 
 @router.delete("/teacher/zim/{archive_id}", response_model=dict,
                summary="Delete a ZIM archive", tags=["Resources"],
-               description="Deletes a ZIM archive: its articles, thumbnails, kiwix resource row, the .zim file on disk, and the ZIM cache entry.",
-               responses={401: {"description": "Unauthorized"}, 404: {"description": "Archive not found"}})
+               description="Owners and admins can delete an archive, its index and thumbnails. File deletion failures retain database records for retry.",
+               responses={401: {"description": "Unauthorized"}, 403: {"description": "Not the owner or an admin"}, 404: {"description": "Archive not found"}, 500: {"description": "Archive file could not be removed; retry deletion"}})
 async def delete_zim_archive(archive_id: str, teacher_user: str = Depends(verify_teacher)):
-    """Delete a ZIM archive and all its indexed data."""
+    """Delete an owned archive, retaining records if its file cannot be removed."""
     archive = await db_fetch("SELECT * FROM zim_archives WHERE id = ?", (archive_id,))
     if not archive:
         raise HTTPException(status_code=404, detail="Archive not found.")
     archive = dict(archive[0])
+    if not await can_manage_resource(teacher_user, archive["uploaded_by"]):
+        raise HTTPException(status_code=403, detail="You can only delete your own archives.")
 
     thumbs_dir = ZIM_THUMBS_DIR
 
@@ -245,18 +257,31 @@ async def delete_zim_archive(archive_id: str, teacher_user: str = Depends(verify
 
             await asyncio.to_thread(_remove_legacy_paths)
 
-    await db_exec("DELETE FROM zim_articles WHERE archive_id = ?", (archive_id,))
-    await db_exec("DELETE FROM zim_archives WHERE id = ?", (archive_id,))
-    await db_exec("DELETE FROM resources WHERE resource_type = 'kiwix' AND filename = ?", (archive["filename"],))
+    invalidate_zim_cache(archive_id)
+    zim_path = archive.get("zim_path", "")
+    if zim_path:
+        try:
+            await asyncio.to_thread(os.remove, zim_path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise HTTPException(status_code=500, detail="Could not remove archive file. Retry deletion.") from error
+
+    def _delete_records(conn):
+        conn.execute("DELETE FROM zim_articles WHERE archive_id = ?", (archive_id,))
+        conn.execute("DELETE FROM zim_archives WHERE id = ?", (archive_id,))
+        # Legacy archives can share a display filename and resource row.
+        conn.execute(
+            "DELETE FROM resources WHERE resource_type = 'kiwix' AND filename = ? "
+            "AND NOT EXISTS (SELECT 1 FROM zim_archives WHERE filename = ?)",
+            (archive["filename"], archive["filename"]),
+        )
+        conn.commit()
+
+    await db_run(_delete_records)
     from app.routers.resources import invalidate_catalog_cache
     invalidate_catalog_cache()
 
-    # Delete the ZIM file from disk
-    zim_path = archive.get("zim_path", "")
-    if zim_path and await asyncio.to_thread(os.path.isfile, zim_path):
-        await asyncio.to_thread(os.remove, zim_path)
-
-    invalidate_zim_cache(archive_id)
     await audit(action=Action.DELETE_ZIM, username=teacher_user, resource_type="zim_archive",
                 resource_id=archive_id, resource_name=archive.get("title", ""))
     return {"status": "success"}

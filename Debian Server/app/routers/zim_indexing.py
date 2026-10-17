@@ -9,6 +9,43 @@ from fastapi import HTTPException
 from app.database import UPLOAD_DIR, DB_PATH, gen_composite_uid
 
 
+def _metadata(archive, key: str, fallback: str) -> str:
+    try:
+        return archive.get_metadata(key).decode("utf-8", errors="replace") or fallback
+    except KeyError:
+        return fallback
+
+
+def _index_articles(conn, archive, archive_id: str) -> int:
+    statement = (
+        "INSERT OR IGNORE INTO zim_articles "
+        "(archive_id, article_id, title, path, namespace, has_thumbnail) "
+        "VALUES (?, ?, ?, ?, 'A', 0)"
+    )
+    batch = []
+    total = 0
+    # Entry IDs include assets and metadata; article_count is not an ID bound.
+    for index in range(archive.all_entry_count):
+        entry = archive._get_entry_by_id(index)
+        item = (entry.get_redirect_entry() if entry.is_redirect else entry).get_item()
+        if item.mimetype not in ("text/html", "application/xhtml+xml"):
+            continue
+        path = entry.path
+        title = (entry.title or path).replace("_", " ")
+        article_id = hashlib.sha256(path.encode()).hexdigest()[:16].upper()
+        batch.append((archive_id, article_id, title, path))
+        if len(batch) == 5000:
+            conn.executemany(statement, batch)
+            total += len(batch)
+            batch.clear()
+            if total % 100000 == 0:
+                logging.info("ZIM indexing: %s articles in %s", total, archive_id)
+    if batch:
+        conn.executemany(statement, batch)
+        total += len(batch)
+    return total
+
+
 def _process_zim_archive(archive_path: str, filename: str, teacher_user: str, tmp_dir: str, title: str = "", original_name: str = ""):  # noqa: PLR0913
     """Index ZIM archive in DB. No HTML extraction."""
     try:
@@ -34,9 +71,8 @@ def _process_with_libzim(archive_path: str, filename: str, teacher_user: str, ti
 
     archive = libzim.Archive(archive_path)
 
-    archive_title = getattr(archive, 'title', None) or os.path.splitext(filename)[0]
-    archive_lang = getattr(archive, 'language', 'en') or 'en'
-    article_count = getattr(archive, 'article_count', 0)
+    archive_title = _metadata(archive, "Title", os.path.splitext(filename)[0])
+    archive_lang = _metadata(archive, "Language", "en")
 
     try:
         conn = sqlite3.connect(DB_PATH)
@@ -56,52 +92,13 @@ def _process_with_libzim(archive_path: str, filename: str, teacher_user: str, ti
         conn.execute("DROP INDEX IF EXISTS idx_zim_articles_title")
         conn.execute(
             "INSERT INTO zim_archives (id, filename, title, article_count, language, uploaded_by, file_size, zim_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (archive_id, filename, archive_title, article_count, archive_lang, teacher_user, file_size, zim_stored_path))
+            (archive_id, os.path.basename(zim_stored_path), archive_title, 0, archive_lang, teacher_user, file_size, zim_stored_path))
 
-        batch = []
-        total_indexed = 0
-        try:
-            entries_iter = archive.iter()
-        except AttributeError:
-            entries_iter = None
-        if entries_iter is not None:
-            for entry in entries_iter:
-                article_path = entry.path
-                raw_title = entry.title or article_path
-                article_title = raw_title.replace('_', ' ') if raw_title else article_path
-                article_id = hashlib.sha256(article_path.encode()).hexdigest()[:16].upper()
-                batch.append((archive_id, article_id, article_title, article_path, 'A', 0))
-                if len(batch) >= 5000:
-                    conn.executemany(
-                        "INSERT OR IGNORE INTO zim_articles (archive_id, article_id, title, path, namespace, has_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
-                        batch)
-                    total_indexed += len(batch)
-                    if total_indexed % 100000 < 5000:
-                        logging.info(f"ZIM indexing progress: {total_indexed} articles indexed from '{filename}'")
-                    batch = []
-        else:
-            # Fallback for older libzim builds without iter()
-            for i in range(archive.article_count):
-                entry = archive._get_entry_by_id(i)
-                article_path = entry.path
-                raw_title = entry.title or article_path
-                article_title = raw_title.replace('_', ' ') if raw_title else article_path
-                article_id = hashlib.sha256(article_path.encode()).hexdigest()[:16].upper()
-                batch.append((archive_id, article_id, article_title, article_path, 'A', 0))
-                if len(batch) >= 5000:
-                    conn.executemany(
-                        "INSERT OR IGNORE INTO zim_articles (archive_id, article_id, title, path, namespace, has_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
-                        batch)
-                    total_indexed += len(batch)
-                    if total_indexed % 100000 < 5000:
-                        logging.info(f"ZIM indexing progress: {total_indexed} articles indexed from '{filename}'")
-                    batch = []
-
-        if batch:
-            conn.executemany(
-                "INSERT OR IGNORE INTO zim_articles (archive_id, article_id, title, path, namespace, has_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
-                batch)
-            total_indexed += len(batch)
+        article_count = _index_articles(conn, archive, archive_id)
+        conn.execute("UPDATE zim_archives SET article_count = ? WHERE id = ?",
+                     (article_count, archive_id))
+        # Release libzim's native file handle before moving the archive.
+        del archive
 
         # IF NOT EXISTS: a concurrent uploader that recreated the indexes
         # between our DROP and CREATE must not crash this run.
@@ -115,7 +112,7 @@ def _process_with_libzim(archive_path: str, filename: str, teacher_user: str, ti
         conn.execute("""INSERT INTO resources
             (id, title, subject, grade, language, resource_type, filename, original_name, source, license, uploaded_by, uploaded_at, status)
             VALUES (?, ?, 'General', 0, ?, 'kiwix', ?, ?, 'Kiwix', 'CC BY-SA 4.0', ?, ?, 'approved')""",
-            (resource_id, resource_title, archive_lang, filename,
+            (resource_id, resource_title, archive_lang, os.path.basename(zim_stored_path),
              original_name or filename, teacher_user, datetime.utcnow().isoformat()))
 
         conn.commit()
@@ -166,10 +163,8 @@ def _process_with_libzim(archive_path: str, filename: str, teacher_user: str, ti
 def _reindex_zim_articles(zim_path: str, archive_id: str, archive_title: str):
     """Re-index articles for an existing archive and rebuild FTS5."""
     import libzim
-    import hashlib
 
     archive = libzim.Archive(zim_path)
-    article_count = getattr(archive, 'article_count', 0)
 
     conn = sqlite3.connect(DB_PATH)
     try:
@@ -183,50 +178,7 @@ def _reindex_zim_articles(zim_path: str, archive_id: str, archive_title: str):
 
         conn.execute("DELETE FROM zim_articles WHERE archive_id = ?", (archive_id,))
 
-        batch = []
-        total_indexed = 0
-        try:
-            entries_iter = archive.iter()
-        except AttributeError:
-            entries_iter = None
-        if entries_iter is not None:
-            for entry in entries_iter:
-                article_path = entry.path
-                raw_title = entry.title or article_path
-                article_title = raw_title.replace('_', ' ') if raw_title else article_path
-                article_id = hashlib.sha256(article_path.encode()).hexdigest()[:16].upper()
-                batch.append((archive_id, article_id, article_title, article_path, 'A', 0))
-                if len(batch) >= 5000:
-                    conn.executemany(
-                        "INSERT OR IGNORE INTO zim_articles (archive_id, article_id, title, path, namespace, has_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
-                        batch)
-                    total_indexed += len(batch)
-                    if total_indexed % 100000 < 5000:
-                        logging.info(f"ZIM reindex progress: {total_indexed} articles from '{archive_id}'")
-                    batch = []
-        else:
-            # Fallback for older libzim builds without iter()
-            for i in range(archive.article_count):
-                entry = archive._get_entry_by_id(i)
-                article_path = entry.path
-                raw_title = entry.title or article_path
-                article_title = raw_title.replace('_', ' ') if raw_title else article_path
-                article_id = hashlib.sha256(article_path.encode()).hexdigest()[:16].upper()
-                batch.append((archive_id, article_id, article_title, article_path, 'A', 0))
-                if len(batch) >= 5000:
-                    conn.executemany(
-                        "INSERT OR IGNORE INTO zim_articles (archive_id, article_id, title, path, namespace, has_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
-                        batch)
-                    total_indexed += len(batch)
-                    if total_indexed % 100000 < 5000:
-                        logging.info(f"ZIM reindex progress: {total_indexed} articles from '{archive_id}'")
-                    batch = []
-
-        if batch:
-            conn.executemany(
-                "INSERT OR IGNORE INTO zim_articles (archive_id, article_id, title, path, namespace, has_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
-                batch)
-            total_indexed += len(batch)
+        total_indexed = _index_articles(conn, archive, archive_id)
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_zim_articles_archive ON zim_articles(archive_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_zim_articles_title ON zim_articles(title)")

@@ -87,6 +87,8 @@ def _cleanup_test_workspace() -> None:
         executor = async_db._DB_EXECUTOR
         workers = tuple(thread for thread in executor._threads if thread.is_alive())
         if workers:
+            # Every existing worker must participate; new workers have no handle.
+            executor._max_workers = len(workers)
             barrier = threading.Barrier(len(workers))
 
             def _close_worker_connection():
@@ -161,6 +163,7 @@ async def setup_db(database_template):
     """Restore an independent DB snapshot and clear per-process caches."""
     from app.dependencies import _session_cache
     from app.routers.resource_catalog import invalidate_catalog_cache
+    import zim_handler
 
     os.chdir(_tmp)
     try:
@@ -183,6 +186,10 @@ async def setup_db(database_template):
             target.close()
         yield
     finally:
+        zim_handler._archive_cache.clear()
+        zim_handler._article_count_cache.clear()
+        zim_handler._article_count_ts.clear()
+        zim_handler._fts_available = None
         os.chdir(_ORIGINAL_CWD)
 
 
