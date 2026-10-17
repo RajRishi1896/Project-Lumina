@@ -18,7 +18,7 @@ class ZimDownloadHelper {
   ZimDownloadHelper._();
 
   static final _assetPattern = RegExp(
-    r"""(/zim/asset\?archive_id=[^"'&]+&path=([^"'&]+)(?:&h=[^"'&]+)?)""");
+    r"""(/zim/asset\?archive_id=[^"'&\s<>]+&path=([^"'&\s,()#<>]+)(?:&h=[^"'&\s,()#<>]+)?)""");
 
   /// Directory name prefix for saved articles.
   static const _dirPrefix = 'zim_';
@@ -89,7 +89,9 @@ class ZimDownloadHelper {
     try {
       final assetsDir = Directory(p.join(stagingPath, 'assets'));
       await assetsDir.create(recursive: true);
-      final matches = _assetPattern.allMatches(html).toList();
+      final matches = {
+        for (final match in _assetPattern.allMatches(html)) match.group(1)!: match,
+      }.values.toList();
 
       // Keep the established bounded parallelism, but do not publish an
       // article until every referenced ZIM asset has been saved successfully.

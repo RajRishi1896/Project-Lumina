@@ -1285,6 +1285,10 @@ Future<void> _exerciseLocalQueueAndZimFailures(
       sessionGeneration: generation,
     );
     final savedHtml = await File(savedPath).readAsString();
+    expect(savedHtml, isNot(contains('/zim/asset')));
+    expect(savedHtml,
+        matches(RegExp(r'srcset="assets/[^ ]+ 1x, assets/[^ ]+ 2x"')));
+    expect(fixture.assetRequests, 3);
     await ZimSyncService.instance.markDownloaded(
       articleId,
       archiveId: archiveId,
@@ -1301,7 +1305,7 @@ Future<void> _exerciseLocalQueueAndZimFailures(
       throwsA(anything),
     );
 
-    expect(fixture.assetRequests, 2);
+    expect(fixture.assetRequests, 6);
     expect(
       await ZimDownloadHelper.findSavedArticle(
           articleId: articleId, archiveId: archiveId),
@@ -1416,15 +1420,21 @@ class _LocalProtocolFixture {
         break;
       case '/zim/page':
         response.headers.contentType = ContentType.json;
+        const assetUrl =
+            '/zim/asset?archive_id=integration_http_fixture_archive&path=';
         response.write(jsonEncode({
-          'html': '<html><body><img src="/zim/asset?archive_id='
-              'integration_http_fixture_archive&path=asset.png"></body></html>',
+          'html': '<html><body><img src="${assetUrl}asset.png" '
+              'srcset="${assetUrl}asset.png 1x, ${assetUrl}wide%20%26%20image.png 2x">'
+              '<div style="background:url(${assetUrl}background.svg)"></div>'
+              '</body></html>',
         }));
         break;
       case '/zim/asset':
         assetRequests++;
         response.headers.contentType = ContentType('image', 'png');
-        if (failAsset) {
+        if (failAsset ||
+            !{'asset.png', 'wide & image.png', 'background.svg'}
+                .contains(request.uri.queryParameters['path'])) {
           response.statusCode = HttpStatus.notFound;
         } else {
           response.add(const [0x89, 0x50, 0x4e, 0x47]);
