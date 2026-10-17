@@ -1,10 +1,8 @@
 """Student course enrollment routes."""
-import sqlite3
-
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.audit import audit, Action
-from app.async_db import db_exec, db_fetch, db_fetch_one
+from app.async_db import db_fetch, db_run
 from app.dependencies import verify_student
 from app.models import EnrollResponse, EnrolledCourseItem, EnrolledCoursesResponse
 
@@ -18,34 +16,40 @@ router = APIRouter()
              responses={404: {"description": "Course not found"}, 409: {"description": "Already enrolled"}})
 async def enroll_course(course_id: str, student_id: str = Depends(verify_student)):
     """Enroll the current student in a published course."""
-    course = await db_fetch_one(
-        "SELECT id, title FROM courses WHERE id = ? AND published = 1", (course_id,),
-    )
-    if not course:
-        raise HTTPException(status_code=404, detail="Course not found or not published.")  # i18n: user-facing error message
-
-    existing = await db_fetch_one(
-        "SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?",
-        (student_id, course_id),
-    )
-    if existing:
-        raise HTTPException(status_code=409, detail="Already enrolled in this course.")  # i18n: user-facing error message
-
-    try:
-        await db_exec(
+    def _enroll(conn):
+        """Check eligibility and update enrollment plus count atomically."""
+        conn.execute("BEGIN IMMEDIATE")
+        course = conn.execute(
+            "SELECT id, title FROM courses WHERE id = ? AND published = 1",
+            (course_id,),
+        ).fetchone()
+        if not course:
+            return None, None
+        existing = conn.execute(
+            "SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?",
+            (student_id, course_id),
+        ).fetchone()
+        if existing:
+            return False, course["title"]
+        conn.execute(
             "INSERT INTO course_progress (student_id, course_id, current_position, completed_count, enrolled_at) VALUES (?, ?, 0, 0, datetime('now'))",
             (student_id, course_id),
         )
-    except sqlite3.IntegrityError:
-        # Another request may insert the student's enrollment after the check.
+        conn.execute(
+            "UPDATE courses SET enrollment_count = enrollment_count + 1 WHERE id = ?",
+            (course_id,),
+        )
+        conn.commit()
+        return True, course["title"]
+
+    enrolled, course_title = await db_run(_enroll)
+    if enrolled is None:
+        raise HTTPException(status_code=404, detail="Course not found or not published.")  # i18n: user-facing error message
+    if not enrolled:
         raise HTTPException(status_code=409, detail="Already enrolled in this course.")  # i18n: user-facing error message
-    await db_exec(
-        "UPDATE courses SET enrollment_count = enrollment_count + 1 WHERE id = ?",
-        (course_id,),
-    )
     await audit(action=Action.ENROLL_COURSE, username=student_id,
                 resource_type="course", resource_id=course_id,
-                resource_name=course["title"])
+                resource_name=course_title)
     return EnrollResponse(
         status="ok", course_id=course_id, message="Successfully enrolled.",
     )  # i18n: user-facing success message
@@ -58,24 +62,34 @@ async def enroll_course(course_id: str, student_id: str = Depends(verify_student
                responses={404: {"description": "Not enrolled in this course"}})
 async def unenroll_course(course_id: str, student_id: str = Depends(verify_student)):
     """Remove this student's enrollment while retaining their quiz history."""
-    existing = await db_fetch_one(
-        "SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?",
-        (student_id, course_id),
-    )
-    if not existing:
+    def _unenroll(conn):
+        """Remove the enrollment and decrement its course count atomically."""
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT c.title FROM course_progress cp "
+            "LEFT JOIN courses c ON c.id = cp.course_id "
+            "WHERE cp.student_id = ? AND cp.course_id = ?",
+            (student_id, course_id),
+        ).fetchone()
+        if not existing:
+            return None
+        conn.execute(
+            "DELETE FROM course_progress WHERE student_id = ? AND course_id = ?",
+            (student_id, course_id),
+        )
+        conn.execute(
+            "UPDATE courses SET enrollment_count = MAX(0, enrollment_count - 1) WHERE id = ?",
+            (course_id,),
+        )
+        conn.commit()
+        return existing["title"]
+
+    course_title = await db_run(_unenroll)
+    if course_title is None:
         raise HTTPException(status_code=404, detail="Not enrolled in this course.")  # i18n: user-facing error message
-    await db_exec(
-        "DELETE FROM course_progress WHERE student_id = ? AND course_id = ?",
-        (student_id, course_id),
-    )
-    await db_exec(
-        "UPDATE courses SET enrollment_count = MAX(0, enrollment_count - 1) WHERE id = ?",
-        (course_id,),
-    )
-    course = await db_fetch_one("SELECT title FROM courses WHERE id = ?", (course_id,))
     await audit(action=Action.UNENROLL_COURSE, username=student_id,
                 resource_type="course", resource_id=course_id,
-                resource_name=course["title"] if course else course_id)
+                resource_name=course_title or course_id)
     return {"status": "ok", "course_id": course_id}
 
 
