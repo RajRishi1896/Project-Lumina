@@ -6,6 +6,7 @@ import '../storage/db_helper.dart';
 import '../utils/profile_scoped_prefs.dart';
 import 'bookmark_sync.dart';
 import '../../features/auth/data/auth_service.dart';
+import '../../shared/services/connectivity_service.dart';
 import '../../shared/services/download_queue.dart';
 import 'mutation_queue.dart';
 
@@ -102,8 +103,6 @@ class CourseService extends ChangeNotifier {
           }, conflictAlgorithm: ConflictAlgorithm.replace);
         }
       });
-      // Purge progress/quiz/resource rows for courses that vanished server-side.
-      await DBHelper().deleteOrphanedCourseData();
       // Auto-update: a higher served version means changed content. Refresh
       // the cached detail so stale quiz rows are dropped and changed
       // downloads re-enqueued (handled inside fetchCourseDetail).
@@ -413,38 +412,34 @@ class CourseService extends ChangeNotifier {
     return succeeded == resources.length;
   }
 
-  /// Removes the current student's enrollment in [courseId].
-  ///
-  /// Issues `DELETE /api/courses/{courseId}/enroll` but tolerates a 404 or an
-  /// unreachable hub: local state is cleared regardless. Drops the student's
-  /// `course_progress` row, the cached `course_resources` rows, and the
-  /// per-resource completion prefs for the course; quiz-attempt history and
-  /// the shared `courses` catalog row stay.
+  /// Removes enrollment and queues its replay while retaining saved study data.
   Future<bool> unenroll(String courseId) async {
-    try {
-      await ApiClient.ensureInitialized();
-      await ApiClient.dio.delete('/api/courses/$courseId/enroll');
-    } catch (e) {
-      debugPrint('CourseService: unenroll server call failed (tolerated); $e');
-    }
+    final generation = ApiClient.sessionGeneration;
     try {
       final db = await DBHelper().database;
+      if (generation != ApiClient.sessionGeneration) return false;
       final studentId = await _getStudentId();
-      await db.delete('course_progress',
-          where: 'student_id = ? AND course_id = ?',
-          whereArgs: [studentId, courseId]);
-      await db.delete('course_resources',
-          where: 'course_id = ?', whereArgs: [courseId]);
-      await db.delete('course_topics',
-          where: 'course_id = ?', whereArgs: [courseId]);
-      try {
-        await ProfileScopedPrefs.remove(courseDonePrefsKey(courseId));
-      } catch (_) {}
+      if (studentId.isEmpty || generation != ApiClient.sessionGeneration) {
+        return false;
+      }
+      await MutationQueue().enqueuePersistFirst(
+        '/api/courses/$courseId/enroll',
+        method: 'DELETE',
+        database: db,
+        sessionGeneration: generation,
+        prepareBody: (txn) async {
+          await txn.delete('course_progress',
+              where: 'student_id = ? AND course_id = ?',
+              whereArgs: [studentId, courseId]);
+          return <String, dynamic>{};
+        },
+      );
+      if (generation != ApiClient.sessionGeneration) return false;
       _enrolledCourses.removeWhere((e) => e.course.id == courseId);
       notifyListeners();
       return true;
     } catch (e) {
-      debugPrint('CourseService: unenroll local clear failed; $e');
+      debugPrint('CourseService: unenroll failed; $e');
       return false;
     }
   }
@@ -687,6 +682,15 @@ class CourseService extends ChangeNotifier {
       if (generation != ApiClient.sessionGeneration) return;
       final studentId = await _getStudentId();
       if (generation != ApiClient.sessionGeneration) return;
+      final pendingLeaves = await db.query('pending_mutations',
+          columns: ['endpoint'], where: 'method = ?', whereArgs: ['DELETE']);
+      if (generation != ApiClient.sessionGeneration) return;
+      final leaving = pendingLeaves.map((row) => row['endpoint']).toSet();
+      if (leaving.isNotEmpty) {
+        if (!ConnectivityService().isOnline) return;
+        await MutationQueue().flush();
+        if (generation != ApiClient.sessionGeneration) return;
+      }
       final resp = await ApiClient.get('/student/enrolled-courses',
           sessionGeneration: generation);
       if (generation != ApiClient.sessionGeneration) return;
@@ -697,8 +701,12 @@ class CourseService extends ChangeNotifier {
       final lastSynced = DateTime.now().toIso8601String();
       final syncedAt = DateTime.now().millisecondsSinceEpoch;
       await db.transaction((txn) async {
+        final pending = await txn.query('pending_mutations',
+            columns: ['endpoint'], where: 'method = ?', whereArgs: ['DELETE']);
+        leaving.addAll(pending.map((row) => row['endpoint']));
         for (final item in items) {
           final m = item as Map<String, dynamic>;
+          if (leaving.contains('/api/courses/${m['course_id']}/enroll')) continue;
           await txn.insert('courses', {
             'id': m['course_id'] ?? '',
             'title': m['title'] ?? '',
@@ -763,7 +771,7 @@ class CourseService extends ChangeNotifier {
       'resource_id': attempt['resource_id'],
       'attempt_number': attempt['attempt_number'],
       'score': attempt['score'],
-      'passed': attempt['passed'] ? 1 : 0,
+      'passed': attempt['passed'] == true || attempt['passed'] == 1 ? 1 : 0,
       'answers_json': attempt['answers_json'] ?? '',
       'started_at': attempt['started_at'] ?? '',
       'submitted_at': attempt['submitted_at'] ?? '',

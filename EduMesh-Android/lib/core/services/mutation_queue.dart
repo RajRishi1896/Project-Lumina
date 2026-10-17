@@ -299,6 +299,10 @@ class MutationQueue {
         final response = await ApiClient.put(endpoint,
             data: body, sessionGeneration: sessionGeneration);
         return response.data;
+      case 'DELETE':
+        final response = await ApiClient.delete(endpoint,
+            sessionGeneration: sessionGeneration);
+        return response.data;
       default:
         throw ArgumentError('Unsupported HTTP method: $method');
     }

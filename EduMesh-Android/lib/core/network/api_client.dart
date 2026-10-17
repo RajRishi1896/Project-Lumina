@@ -552,6 +552,21 @@ class ApiClient {
         options: Options(extra: {'lumina_gen': generation}));
   }
 
+  /// Sends a DELETE request under the caller's session generation.
+  static Future<Response<T>> delete<T>(String path,
+      {int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? AuthService.sessionGeneration;
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before DELETE $path');
+    }
+    await _ensureInitialized();
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before DELETE $path');
+    }
+    return _dio.delete<T>(path,
+        options: Options(extra: {'lumina_gen': generation}));
+  }
+
   /// The underlying [Dio] instance used for all HTTP requests.
   /// Does NOT resolve the server base URL: call [ensureInitialized] first if needed.
   static Dio get dio {
