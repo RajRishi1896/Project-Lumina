@@ -14,7 +14,7 @@ class DBHelper {
   static Map<String, Database> _databases = {};
   static String _activeProfileId = 'anonymous';
   static const _downloadedQuizHasPayload =
-      '''(COALESCE(downloads.type, '') != 'quiz' OR EXISTS (
+      '''(COALESCE(downloads.type, '') != 'quiz' OR COALESCE(downloads.local_path, '') != 'quiz_cache' OR EXISTS (
       SELECT 1 FROM quiz_cache WHERE quiz_cache.cache_key =
       downloads.resource_id || '_' || downloads.resource_id))''';
 

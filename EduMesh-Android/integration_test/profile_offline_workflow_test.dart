@@ -1310,6 +1310,10 @@ Future<void> _exerciseQuizCacheRetention() async {
   const fixturePrefix = 'round3-offline-quiz';
   const staleMarkerId = '$fixturePrefix-stale-marker';
   const attemptId = '$fixturePrefix-attempt';
+  const courseQuizId = '$fixturePrefix-course-file';
+  const courseQuizCourseId = '$fixturePrefix-course';
+  const uncachedFileQuizId = '$fixturePrefix-uncached-file';
+  const lessonFileId = '$fixturePrefix-lesson-file';
   final pinnedIds = List.generate(
     31,
     (index) => '$fixturePrefix-pinned-$index',
@@ -1373,6 +1377,37 @@ Future<void> _exerciseQuizCacheRetention() async {
       'type': 'quiz',
       'downloaded_at': DateTime.now().millisecondsSinceEpoch,
     });
+    // File-backed quizzes carry a real local file: only 'quiz_cache' markers
+    // require a standalone payload, so these stay visible without one.
+    await dbHelper.insertDownload(
+      courseQuizId,
+      '/preserved/$fixturePrefix/course-quiz.pdf',
+      'Course quiz file',
+      'General',
+      '9',
+      'quiz',
+    );
+    await db.insert('quiz_cache', {
+      'cache_key': '${courseQuizCourseId}_$courseQuizId',
+      'quiz_json': jsonEncode(ordinaryPayload),
+      'cached_at': 999,
+    });
+    await dbHelper.insertDownload(
+      uncachedFileQuizId,
+      '/preserved/$fixturePrefix/uncached-quiz.pdf',
+      'Uncached quiz file',
+      'General',
+      '9',
+      'quiz',
+    );
+    await dbHelper.insertDownload(
+      lessonFileId,
+      '/preserved/$fixturePrefix/lesson.pdf',
+      'Offline lesson file',
+      'General',
+      '9',
+      'textbook',
+    );
 
     final firstKey = '${pinnedIds.first}_${pinnedIds.first}';
     expect(await dbHelper.getCachedQuiz(firstKey), isNotNull);
@@ -1387,6 +1422,28 @@ Future<void> _exerciseQuizCacheRetention() async {
     );
     expect(await dbHelper.getDownloadedResource(staleMarkerId), isNull);
     expect(await dbHelper.getDownloadedIds(), isNot(contains(staleMarkerId)));
+    expect(
+      (await dbHelper.getDownloadedResources())
+          .map((row) => row['resource_id']),
+      isNot(contains(staleMarkerId)),
+    );
+
+    // File-backed quizzes stay visible without a standalone payload, as does
+    // an ordinary non-quiz file, across all three public lookups.
+    const fileBackedIds = [courseQuizId, uncachedFileQuizId, lessonFileId];
+    for (final id in fileBackedIds) {
+      expect(await dbHelper.getDownloadedResource(id), isNotNull);
+    }
+    expect(await dbHelper.getDownloadedIds(), containsAll(fileBackedIds));
+    expect(
+      (await dbHelper.getDownloadedResources())
+          .map((row) => row['resource_id']),
+      containsAll(fileBackedIds),
+    );
+
+    // Existing deletion still clears a visible file-backed quiz row.
+    await DownloadService().deleteDownload(uncachedFileQuizId);
+    expect(await dbHelper.getDownloadedResource(uncachedFileQuizId), isNull);
 
     await DownloadService().deleteDownload(pinnedIds.first);
     expect(await dbHelper.getDownloadedResource(pinnedIds.first), isNull);
@@ -1401,6 +1458,14 @@ Future<void> _exerciseQuizCacheRetention() async {
     }
     for (final key in [...ordinaryKeys, newOrdinaryKey]) {
       await dbHelper.removeCachedQuiz(key);
+    }
+    await dbHelper.removeCachedQuiz('${courseQuizCourseId}_$courseQuizId');
+    for (final id in [courseQuizId, uncachedFileQuizId, lessonFileId]) {
+      await db.delete(
+        'downloads',
+        where: 'resource_id = ?',
+        whereArgs: [id],
+      );
     }
     await db.delete(
       'downloads',
