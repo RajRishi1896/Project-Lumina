@@ -20,8 +20,16 @@ class FlashcardStudyPage extends StatefulWidget {
   /// Whether every card is reviewed instead of only today's due cards.
   final bool studyAll;
 
+  /// Persists a grade; the default stores it in the profile's local database.
+  final Future<void> Function(String cardId, ReviewGrade grade)? reviewCard;
+
   /// Creates the flashcard study page for [deckId].
-  const FlashcardStudyPage({super.key, required this.deckId, this.studyAll = true});
+  const FlashcardStudyPage({
+    super.key,
+    required this.deckId,
+    this.studyAll = true,
+    this.reviewCard,
+  });
 
   @override
   State<FlashcardStudyPage> createState() => _FlashcardStudyPageState();
@@ -33,6 +41,7 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
   List<FlashcardCard> _session = const [];
   int _index = 0;
   bool _loading = true;
+  bool _grading = false;
 
   // Tracks the target face while the flip is still moving.
   bool _flipped = false;
@@ -40,7 +49,8 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
   /// Keeps flip timing aligned with the grading controls.
   late final AnimationController _flipController;
 
-  bool get _finished => !_loading && (_session.isEmpty || _index >= _session.length);
+  bool get _finished =>
+      !_loading && (_session.isEmpty || _index >= _session.length);
 
   @override
   void initState() {
@@ -92,14 +102,26 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
   }
 
   Future<void> _grade(ReviewGrade grade) async {
+    if (_grading || _finished) return;
     final card = _session[_index];
-    await FlashcardService().reviewCard(card.id, grade);
-    if (!mounted) return;
-    setState(() {
-      _index += 1;
-      _flipped = false;
-    });
-    _flipController.value = 0;
+    setState(() => _grading = true);
+    var saved = false;
+    try {
+      await (widget.reviewCard?.call(card.id, grade) ??
+          FlashcardService().reviewCard(card.id, grade));
+      saved = true;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _grading = false;
+          if (saved) {
+            _index += 1;
+            _flipped = false;
+          }
+        });
+        if (saved) _flipController.value = 0;
+      }
+    }
   }
 
   @override
@@ -142,7 +164,8 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
     if (_finished) {
       return Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+          constraints:
+              const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -175,7 +198,8 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
                   children: [
                     Text(
                       l10n.flashcardFocusMode,
-                      style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                      style:
+                          tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                     ),
                     const Spacer(),
                     Text(
@@ -227,7 +251,10 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
                       padding: EdgeInsets.only(bottom: AppSpacing.lg.h),
                       child: showBack
                           ? _SrsControls(
-                              card: _session[_index], onGrade: _grade)
+                              card: _session[_index],
+                              onGrade: _grade,
+                              enabled: !_grading,
+                            )
                           : Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -257,15 +284,19 @@ class _FlashcardStudyPageState extends State<FlashcardStudyPage>
 /// The four SM-2 self-grading buttons shown after the reveal, each with the
 /// concrete next interval computed by [scheduleNext].
 class _SrsControls extends StatelessWidget {
-  const _SrsControls({required this.card, required this.onGrade});
+  const _SrsControls({
+    required this.card,
+    required this.onGrade,
+    required this.enabled,
+  });
 
   final FlashcardCard card;
   final ValueChanged<ReviewGrade> onGrade;
+  final bool enabled;
 
-  int _nextDays(ReviewGrade grade) =>
-      scheduleNext(grade, card.ease, card.intervalDays,
-              DateTime.now().millisecondsSinceEpoch)
-          .intervalDays;
+  int _nextDays(ReviewGrade grade) => scheduleNext(grade, card.ease,
+          card.intervalDays, DateTime.now().millisecondsSinceEpoch)
+      .intervalDays;
 
   String _label(ReviewGrade grade, AppLocalizations l10n) {
     switch (grade) {
@@ -292,7 +323,7 @@ class _SrsControls extends StatelessWidget {
           if (i > 0) SizedBox(width: AppSpacing.xs.w),
           Expanded(
             child: InkWell(
-              onTap: () => onGrade(grades[i]),
+              onTap: enabled ? () => onGrade(grades[i]) : null,
               borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
               child: Container(
                 constraints:
@@ -312,7 +343,7 @@ class _SrsControls extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: tt.labelSmall?.copyWith(
-                        color: cs.onSurface,
+                        color: enabled ? cs.onSurface : cs.onSurfaceVariant,
                         fontWeight: AppSpacing.weightStrong,
                       ),
                     ),
@@ -321,8 +352,8 @@ class _SrsControls extends StatelessWidget {
                       l10n.flashcardNextInDays(_nextDays(grades[i])),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: tt.labelSmall
-                          ?.copyWith(color: cs.onSurfaceVariant),
+                      style:
+                          tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -357,7 +388,8 @@ class _EmptyNote extends StatelessWidget {
         children: [
           Icon(icon, size: 64.sp, color: cs.onSurfaceVariant),
           SizedBox(height: AppSpacing.md.h),
-          Text(message, style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant)),
+          Text(message,
+              style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant)),
         ],
       ),
     );
