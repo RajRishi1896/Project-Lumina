@@ -321,16 +321,23 @@
             const formData = new FormData();
             formData.append('username', document.getElementById('username').value);
             formData.append('password', document.getElementById('password').value);
-            const res = await fetch('/token', { method: 'POST', body: formData });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.name === data.username) {
-                    document.getElementById('namePromptModal').style.display = 'flex';
+            const error = document.getElementById('loginError');
+            try {
+                const res = await fetch('/token', { method: 'POST', body: formData });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.name === data.username) {
+                        document.getElementById('namePromptModal').style.display = 'flex';
+                    } else {
+                        window.location.href = '/static/index';
+                    }
                 } else {
-                    window.location.href = '/static/index';
+                    error.textContent = __('welcome.invalid_creds');
+                    error.classList.remove('hidden');
                 }
-            } else {
-                document.getElementById('loginError').classList.remove('hidden');
+            } catch (e) {
+                error.textContent = __('students_connection_error');
+                error.classList.remove('hidden');
             }
         });
 
