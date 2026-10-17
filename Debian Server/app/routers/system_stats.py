@@ -51,6 +51,11 @@ def _parse_nm_band(raw: str) -> str:
     return ""
 
 
+def _is_battery_charging(statuses: list[str]) -> bool:
+    """Report true only when sysfs says the battery is actively charging."""
+    return "Charging" in statuses
+
+
 async def _read_nm_band() -> str:
     """Read the live hotspot band via nmcli; '' when it cannot be told."""
     try:
@@ -135,7 +140,7 @@ async def get_stats():
                 pct = int(round(sum(caps) / len(caps)))
             else:
                 return None, False
-            charging = any(s in ("Charging", "Full", "Not charging") for s in statuses)
+            charging = _is_battery_charging(statuses)
             return max(0, min(100, pct)), charging
         battery_percent, battery_charging = await asyncio.to_thread(_read_battery)
     except Exception:

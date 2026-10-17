@@ -11,6 +11,13 @@ def test_parse_nm_band():
     assert ws._parse_nm_band("whatever") == ""
 
 
+def test_battery_charging_flag_matches_the_kernel_status():
+    """Only an actively Charging sysfs state is reported as charging."""
+    assert ws._is_battery_charging(["Charging"])
+    assert not ws._is_battery_charging(["Not charging"])
+    assert not ws._is_battery_charging(["Full"])
+
+
 async def test_rejects_unsupported_band(admin_client, monkeypatch):
     """Requesting a band the adapter lacks is a 400 naming support."""
     monkeypatch.setattr(ws, "_wifi_caps", ["bg"])
