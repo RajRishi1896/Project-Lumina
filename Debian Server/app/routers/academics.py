@@ -8,10 +8,63 @@ from app.database import UPLOAD_DIR, gen_uid
 from app.dependencies import verify_teacher, verify_user, verify_admin
 from app.models import SubjectCreate, SubjectResponse, SubjectCreateResponse, StatusResponse
 from app.audit import audit, Action
+from app.routers.resource_catalog import invalidate_catalog_cache
 
 from app.routers.grades import router as grades_router
 
 router = APIRouter()
+
+
+def _retarget_resource_topics(conn, subject_id, source_name, target_name,
+                              preserve_source):
+    """Move one subject's resource topics, cloning them when the name is shared."""
+    if source_name == target_name:
+        return
+
+    topics = conn.execute(
+        "SELECT id, name, position FROM resource_topics WHERE subject = ?",
+        (source_name,),
+    ).fetchall()
+    for topic_id, topic_name, position in topics:
+        target = conn.execute(
+            "SELECT id FROM resource_topics WHERE subject = ? AND name = ?",
+            (target_name, topic_name),
+        ).fetchone()
+        if target:
+            target_id = target[0]
+        elif preserve_source:
+            target_id = gen_uid("RTOP")
+            conn.execute(
+                "INSERT INTO resource_topics (id, subject, name, position) VALUES (?, ?, ?, ?)",
+                (target_id, target_name, topic_name, position),
+            )
+        else:
+            # Keep the ID when this subject is the last owner of the old name.
+            conn.execute(
+                "UPDATE resource_topics SET subject = ? WHERE id = ?",
+                (target_name, topic_id),
+            )
+            continue
+
+        if target_id != topic_id:
+            conn.execute(
+                "UPDATE resources SET topic_id = ? WHERE subject_id = ? AND topic_id = ?",
+                (target_id, subject_id, topic_id),
+            )
+            if not preserve_source:
+                conn.execute(
+                    "UPDATE flashcard_decks SET topic_id = ? WHERE topic_id = ?",
+                    (target_id, topic_id),
+                )
+                conn.execute("DELETE FROM resource_topics WHERE id = ?", (topic_id,))
+
+
+def _has_other_subject_with_name(conn, name, subject_id):
+    """Whether a peer class still uses a subject's globally shared topic key."""
+    return conn.execute(
+        "SELECT 1 FROM subjects WHERE name = ? AND id != ? LIMIT 1",
+        (name, subject_id),
+    ).fetchone() is not None
 
 
 @router.get("/student/subjects", response_model=list[SubjectResponse],
@@ -67,6 +120,7 @@ async def create_subject(subject: SubjectCreate, teacher_user: str = Depends(ver
         subj_id = gen_uid("SUBJ")
         await db_exec("INSERT INTO subjects (id, name, symbol, class_name) VALUES (?, ?, ?, ?)",
                       (subj_id, subject.name, subject.symbol, class_val))
+        invalidate_catalog_cache()
         await audit(action=Action.CREATE_SUBJECT, username=teacher_user, resource_type="subject",
                     resource_id=subj_id, resource_name=subject.name)
         return {"status": "success", "id": subj_id, "name": subject.name, "symbol": subject.symbol, "class_name": class_val}
@@ -77,16 +131,15 @@ async def create_subject(subject: SubjectCreate, teacher_user: str = Depends(ver
 
 @router.put("/teacher/subjects/{subject_id}", response_model=StatusResponse,
             summary="Edit a subject", tags=["Subjects"],
-            description="Admin-only: update a subject's name, symbol, or class_name. A rename propagates to all resources, resource topics, and courses.",
-            responses={400: {"description": "No fields given or duplicate name"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}, 404: {"description": "Subject not found"}})
+            description="Admin-only: update a subject's name, symbol, or class_name. A rename updates that subject's resources and courses while preserving topic rows shared with other classes. Names may repeat across classes.",
+            responses={400: {"description": "No fields given or duplicate name in the resulting class"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}, 404: {"description": "Subject not found"}})
 async def update_subject(subject_id: str, data: dict, admin_user: str = Depends(verify_admin),
                          request: Request = None):
     """Update a subject's name, symbol, or class_name.
 
-    Admin-only: a rename propagates to all resources, resource_topics,
-    and courses across every teacher. Renames are propagated to all
-    resources and resource_topics referencing the old name. Duplicate
-    name check is enforced.
+    Admin-only: a rename updates resources and courses linked to this subject.
+    Topic IDs stay stable for sole-name subjects and are split when another
+    class shares the old name. Duplicate names are allowed across classes.
 
     Raises:
         HTTPException: 400 on duplicate name, 404 if subject not found.
@@ -97,12 +150,19 @@ async def update_subject(subject_id: str, data: dict, admin_user: str = Depends(
         raise HTTPException(status_code=400, detail="No fields to update.")  # i18n: user-facing error message
     def _update_subject(conn):
         """Apply the rename/update inside one transaction; returns the old subject name."""
-        row = conn.execute("SELECT id, name FROM subjects WHERE id = ?", (subject_id,)).fetchone()
+        row = conn.execute(
+            "SELECT id, name, class_name FROM subjects WHERE id = ?", (subject_id,),
+        ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Subject not found.")  # i18n: user-facing error message
         old_name = row[1]
-        if "name" in fields:
-            dup = conn.execute("SELECT id FROM subjects WHERE name = ? AND id != ?", (fields["name"], subject_id)).fetchone()
+        if "name" in fields or "class_name" in fields:
+            resulting_name = fields.get("name", old_name)
+            resulting_class = fields.get("class_name", row[2])
+            dup = conn.execute(
+                "SELECT id FROM subjects WHERE name = ? AND class_name IS ? AND id != ?",
+                (resulting_name, resulting_class, subject_id),
+            ).fetchone()
             if dup:
                 raise HTTPException(status_code=400, detail="A subject with that name already exists.")  # i18n: user-facing error message
         set_parts = []
@@ -120,12 +180,16 @@ async def update_subject(subject_id: str, data: dict, admin_user: str = Depends(
             params.append(subject_id)
             conn.execute(f"UPDATE subjects SET {', '.join(set_parts)} WHERE id = ?", tuple(params))
         if "name" in fields and fields["name"] != old_name:
+            preserve_old_topics = _has_other_subject_with_name(conn, old_name, subject_id)
+            _retarget_resource_topics(
+                conn, subject_id, old_name, fields["name"], preserve_old_topics,
+            )
             conn.execute("UPDATE resources SET subject = ?, subject_id = ? WHERE subject_id = ?", (fields["name"], subject_id, subject_id))
-            conn.execute("UPDATE resource_topics SET subject = ? WHERE subject = ?", (fields["name"], old_name))
             conn.execute("UPDATE courses SET subject = ?, subject_id = ? WHERE subject_id = ?", (fields["name"], subject_id, subject_id))
         conn.commit()
         return old_name
     old_name = await db_run(_update_subject)
+    invalidate_catalog_cache()
     await audit(action=Action.UPDATE_SUBJECT, username=admin_user, resource_type="subject",
                 resource_id=subject_id, resource_name=fields.get("name", old_name), changes=fields)
     return {"status": "ok"}
@@ -133,22 +197,27 @@ async def update_subject(subject_id: str, data: dict, admin_user: str = Depends(
 
 @router.delete("/teacher/subjects/{subject_id}", response_model=StatusResponse,
                summary="Delete a subject",
-               description="Deletes a subject by id, optionally transferring resources to another subject. Admin-only: subject deletion removes resources and courses for every teacher.",
+               description="Deletes a subject by id, optionally transferring resources to another subject by ID. An unambiguous subject name is accepted for legacy callers. Admin-only: subject deletion removes resources and courses for every teacher.",
                tags=["Subjects"],
-               responses={400: {"description": "Invalid request or target subject missing"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}, 404: {"description": "Subject not found"}})
-async def delete_subject(subject_id: str, transfer_to: str = Query(None), admin_user: str = Depends(verify_admin),
+               responses={400: {"description": "Invalid request, missing target, or ambiguous legacy target name"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}, 404: {"description": "Subject not found"}, 500: {"description": "File deletion failed; database records retained for retry"}})
+async def delete_subject(subject_id: str, transfer_to: str = Query(
+                             None,
+                             description="Target subject ID; an unambiguous subject name is accepted for legacy callers.",
+                         ), admin_user: str = Depends(verify_admin),
                          request: Request = None):
     """Delete a subject, optionally transferring its resources first.
 
     Admin-only: without ``transfer_to`` this deletes physical files and
     DB rows for resources and courses belonging to every teacher.
 
-    If ``transfer_to`` is provided, all resources with the old subject are
-    reassigned.  Otherwise their files are removed from disk and DB rows
-    deleted before the subject is removed.
+    If ``transfer_to`` is provided, it identifies the target by subject ID.
+    An unambiguous subject name remains accepted for legacy callers. All
+    resources with the old subject are reassigned. Otherwise their files are
+    removed from disk and DB rows deleted before the subject is removed.
 
     Raises:
-        HTTPException: 400 if target subject missing, 404 if not found.
+        HTTPException: 400 if target is missing/ambiguous or is this subject;
+            404 if the source subject is not found.
     """
     try:
         def _delete_subject(conn):
@@ -157,15 +226,34 @@ async def delete_subject(subject_id: str, transfer_to: str = Query(None), admin_
             if not row:
                 raise HTTPException(status_code=404, detail="Subject not found.")  # i18n: user-facing error message
             subject_name = row[0]
+            target_name = None
 
             if transfer_to:
-                if conn.execute("SELECT COUNT(*) FROM subjects WHERE name = ?", (transfer_to,)).fetchone()[0] == 0:
+                target = conn.execute(
+                    "SELECT id, name, class_name FROM subjects WHERE id = ?", (transfer_to,),
+                ).fetchone()
+                if target:
+                    target_id, target_name, _target_class_name = target
+                else:
+                    matches = conn.execute(
+                        "SELECT id, name FROM subjects WHERE name = ? ORDER BY class_name, id",
+                        (transfer_to,),
+                    ).fetchall()
+                    if not matches:
+                        raise HTTPException(status_code=400, detail="Target subject does not exist.")  # i18n: user-facing error message
+                    if len(matches) > 1:
+                        raise HTTPException(status_code=400, detail="Target subject name is ambiguous; use its ID.")  # i18n: user-facing error message
+                    target_id, target_name = matches[0]
+                if not target_id:
                     raise HTTPException(status_code=400, detail="Target subject does not exist.")  # i18n: user-facing error message
-                target_row = conn.execute("SELECT id FROM subjects WHERE name = ?", (transfer_to,)).fetchone()
-                target_id = target_row[0] if target_row else ""
-                conn.execute("UPDATE resources SET subject = ?, subject_id = ? WHERE subject_id = ?", (transfer_to, target_id, subject_id))
-                conn.execute("UPDATE resource_topics SET subject = ? WHERE subject = ?", (transfer_to, subject_name))
-                conn.execute("UPDATE courses SET subject = ?, subject_id = ? WHERE subject_id = ?", (transfer_to, target_id, subject_id))
+                if target_id == subject_id:
+                    raise HTTPException(status_code=400, detail="Cannot transfer a subject to itself.")  # i18n: user-facing error message
+                preserve_old_topics = _has_other_subject_with_name(conn, subject_name, subject_id)
+                _retarget_resource_topics(
+                    conn, subject_id, subject_name, target_name, preserve_old_topics,
+                )
+                conn.execute("UPDATE resources SET subject = ?, subject_id = ? WHERE subject_id = ?", (target_name, target_id, subject_id))
+                conn.execute("UPDATE courses SET subject = ?, subject_id = ? WHERE subject_id = ?", (target_name, target_id, subject_id))
             else:
                 conn.execute(
                     "DELETE FROM quiz_versions WHERE course_id IN "
@@ -177,36 +265,47 @@ async def delete_subject(subject_id: str, transfer_to: str = Query(None), admin_
                     "(SELECT id FROM resources WHERE subject_id = ?)",
                     (subject_id,),
                 )
-                files = [r[0] for r in conn.execute("SELECT filename FROM resources WHERE subject = ?", (subject_name,)).fetchall()]
+                files = [r[0] for r in conn.execute("SELECT filename FROM resources WHERE subject_id = ?", (subject_id,)).fetchall()]
                 for fname in files:
-                    fp = os.path.join(UPLOAD_DIR, fname) if fname else None
-                    if fp and os.path.exists(fp):
-                        try:
-                            os.remove(fp)
-                        except Exception as e:
-                            logging.warning(f"Could not remove physical file {fp}: {e}")
+                    if not fname:
+                        continue
+                    try:
+                        os.remove(os.path.join(UPLOAD_DIR, fname))
+                    except FileNotFoundError:
+                        pass
                 conn.execute("DELETE FROM student_bookmarks WHERE resource_id IN (SELECT id FROM resources WHERE subject_id = ?)", (subject_id,))
                 conn.execute("DELETE FROM resources WHERE subject_id = ?", (subject_id,))
-                conn.execute("DELETE FROM resource_topics WHERE subject = ?", (subject_name,))
+                if not _has_other_subject_with_name(conn, subject_name, subject_id):
+                    conn.execute(
+                        "UPDATE flashcard_decks SET topic_id = NULL WHERE topic_id IN "
+                        "(SELECT id FROM resource_topics WHERE subject = ?)",
+                        (subject_name,),
+                    )
+                    conn.execute("DELETE FROM resource_topics WHERE subject = ?", (subject_name,))
                 # Remove orphaned course directories for this subject
                 course_ids = [r[0] for r in conn.execute("SELECT id FROM courses WHERE subject_id = ?", (subject_id,)).fetchall()]
                 for cid in course_ids:
                     course_dir = os.path.join(UPLOAD_DIR, "courses", cid)
-                    if os.path.isdir(course_dir):
-                        shutil.rmtree(course_dir, ignore_errors=True)
+                    try:
+                        shutil.rmtree(course_dir)
+                    except FileNotFoundError:
+                        pass
                 conn.execute("DELETE FROM courses WHERE subject_id = ?", (subject_id,))
 
             conn.execute("DELETE FROM subjects WHERE id = ?", (subject_id,))
             conn.commit()
-            return subject_name
+            return subject_name, target_name
 
-        subject_name = await db_run(_delete_subject)
+        subject_name, target_name = await db_run(_delete_subject)
+        invalidate_catalog_cache()
         await audit(action=Action.DELETE_SUBJECT, username=admin_user, resource_type="subject",
                     resource_id=subject_id, resource_name=subject_name,
-                    context={"transferred_to": transfer_to})
+                    context={"transferred_to": target_name})
         return {"status": "success"}
     except HTTPException:
         raise
+    except OSError as error:
+        raise HTTPException(status_code=500, detail="Could not delete resource files; retry the deletion.") from error
     except Exception as e:
         logging.error(f"delete_subject: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail="Failed to delete subject.")  # i18n: user-facing error message

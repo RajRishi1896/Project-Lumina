@@ -4,9 +4,9 @@ import uuid
 import asyncio
 import logging
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, Query
-from app.database import UPLOAD_DIR, gen_composite_uid
+from app.database import UPLOAD_DIR, gen_composite_uid, resolve_subject_id
 from app.audit import audit, Action
-from app.async_db import db_exec, db_fetch_one, db_run
+from app.async_db import db_fetch, db_fetch_one, db_run
 from app.dependencies import verify_teacher, can_manage_resource
 from app.models import UploadResponse, DeleteResourceResponse
 from app.routers.resource_catalog import invalidate_catalog_cache
@@ -37,7 +37,7 @@ _TYPE_ALIASES = {"khan": "videos", "video": "videos", "textbooks": "textbook",
 
 @router.post("/teacher/upload", response_model=UploadResponse,
              summary="Upload a resource", tags=["Resources"],
-             description="Uploads a resource file with metadata. Validates extension, subject, grade, language, and type; enforces duplicate detection unless force_upload is set.",
+             description="Uploads a resource file with metadata. Validates extension, subject, grade, language, type, and chapter ownership by subject; enforces duplicate detection unless force_upload is set.",
              responses={400: {"description": "Validation or upload failure"}, 401: {"description": "Unauthorized"}, 409: {"description": "Duplicate resource (use force_upload to override)"}, 499: {"description": "Client disconnected"}, 507: {"description": "Hub storage full"}})
 async def upload_resource(title: str = Query(..., description="Display title"),  # noqa: PLR0913
                           type: str = Query(..., description="Resource type"),
@@ -84,10 +84,20 @@ async def upload_resource(title: str = Query(..., description="Display title"), 
     if type not in ALLOWED_RESOURCE_TYPES:
         raise HTTPException(status_code=400, detail=f"Resource type '{type}' is not supported.")  # i18n: user-facing validation message
 
-    subj_row = await db_fetch_one("SELECT name, id FROM subjects WHERE name = ?", (subject,))
-    if not subj_row:
-        raise HTTPException(status_code=400, detail=f"Subject '{subject}' not found in the system.")  # i18n: user-facing error message
-    subject_id = subj_row["id"]
+    def _validate_subject_and_topic(conn):
+        subject_id = resolve_subject_id(conn, subject, grade)
+        if not subject_id:
+            raise HTTPException(status_code=400, detail=f"Subject '{subject}' not found in the system.")
+        if topic_id:
+            topic = conn.execute("SELECT subject FROM resource_topics WHERE id = ?", (topic_id,)).fetchone()
+            if not topic or topic["subject"] != subject:
+                raise HTTPException(status_code=400, detail="Topic does not belong to the selected subject.")
+        return subject_id
+
+    try:
+        await db_run(_validate_subject_and_topic)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
     if not force_upload:
         existing = await db_fetch_one("""SELECT id FROM resources
@@ -111,6 +121,8 @@ async def upload_resource(title: str = Query(..., description="Display title"), 
         raise HTTPException(status_code=499, detail="Client disconnected")  # i18n: user-facing error message
     def _insert_resource(conn):
         """Insert the approved resource row and return its composite id."""
+        conn.execute("BEGIN IMMEDIATE")
+        subject_id = _validate_subject_and_topic(conn)
         resource_id = gen_composite_uid(conn, grade, subject, 'RES')
         conn.execute("""INSERT INTO resources
             (id, title, subject, subject_id, grade, language, resource_type, filename, original_name, source, license, uploaded_by, status, topic_id)
@@ -118,7 +130,13 @@ async def upload_resource(title: str = Query(..., description="Display title"), 
             (resource_id, title, subject, subject_id, grade, language, type, uuid_name, original_filename, source, license, teacher_user, topic_id))
         conn.commit()
         return resource_id
-    resource_id = await db_run(_insert_resource)
+    try:
+        resource_id = await db_run(_insert_resource)
+    except Exception as error:
+        await asyncio.to_thread(os.remove, file_path)
+        if isinstance(error, ValueError):
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        raise
     invalidate_catalog_cache()
     await audit(action=Action.UPLOAD_RESOURCE, username=teacher_user, resource_type="resource",
                 resource_id=resource_id, resource_name=title,
@@ -140,7 +158,11 @@ async def update_resource(resource_id: str, data: dict, teacher_user: str = Depe
             404 if resource does not exist.
     """
     allowed = {"title", "subject", "grade", "type", "language", "topic_id"}
-    fields = {k: v for k, v in data.items() if k in allowed and v is not None}
+    fields = {
+        k: ("" if k == "topic_id" and v is None else v)
+        for k, v in data.items()
+        if k in allowed and (v is not None or k == "topic_id")
+    }
     if not fields:
         raise HTTPException(status_code=400, detail="No fields to update.")  # i18n: user-facing error message
     row = await db_fetch_one("SELECT id, uploaded_by FROM resources WHERE id = ?", (resource_id,))
@@ -148,18 +170,53 @@ async def update_resource(resource_id: str, data: dict, teacher_user: str = Depe
         raise HTTPException(status_code=404, detail="Resource not found.")  # i18n: user-facing error message
     if not await can_manage_resource(teacher_user, row["uploaded_by"]):
         raise HTTPException(status_code=403, detail="You can only edit your own resources.")  # i18n: user-facing auth error
-    if "subject" in fields:
-        subj = await db_fetch_one("SELECT name FROM subjects WHERE name = ?", (fields["subject"],))
-        if not subj:
-            raise HTTPException(status_code=400, detail=f"Subject '{fields['subject']}' not found.")  # i18n: user-facing error message
-    set_parts = []
-    params = []
-    col_map = {"title": "title", "subject": "subject", "grade": "grade", "type": "resource_type", "language": "language", "topic_id": "topic_id"}
-    for k, v in fields.items():
-        set_parts.append(f"{col_map[k]} = ?")
-        params.append(v)
-    params.append(resource_id)
-    await db_exec(f"UPDATE resources SET {', '.join(set_parts)} WHERE id = ?", tuple(params))
+    update_fields = dict(fields)
+
+    def _update_resource(conn):
+        """Keep subject and topic references coherent in the same write."""
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT subject, subject_id, grade, topic_id FROM resources WHERE id = ?",
+            (resource_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Resource not found.")  # i18n: user-facing error message
+
+        subject_name = fields.get("subject", row["subject"])
+        if "subject" in fields or "grade" in fields:
+            subject_id = resolve_subject_id(conn, subject_name, fields.get("grade", row["grade"]))
+            if not subject_id:
+                raise HTTPException(status_code=400, detail=f"Subject '{subject_name}' not found.")  # i18n: user-facing error message
+            update_fields["subject_id"] = subject_id
+
+        topic_id = update_fields.get("topic_id", row["topic_id"] or "")
+        if topic_id:
+            topic = conn.execute(
+                "SELECT subject FROM resource_topics WHERE id = ?", (topic_id,),
+            ).fetchone()
+            if not topic or topic["subject"] != subject_name:
+                if "topic_id" in update_fields:
+                    raise HTTPException(status_code=400, detail="Topic does not belong to the selected subject.")  # i18n: user-facing validation message
+                update_fields["topic_id"] = ""
+
+        col_map = {
+            "title": "title", "subject": "subject", "subject_id": "subject_id",
+            "grade": "grade", "type": "resource_type", "language": "language",
+            "topic_id": "topic_id",
+        }
+        set_parts = []
+        params = []
+        for key, value in update_fields.items():
+            set_parts.append(f"{col_map[key]} = ?")
+            params.append(value)
+        params.append(resource_id)
+        conn.execute(f"UPDATE resources SET {', '.join(set_parts)} WHERE id = ?", tuple(params))
+        conn.commit()
+
+    try:
+        await db_run(_update_resource)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
     invalidate_catalog_cache()
     await audit(action=Action.UPDATE_RESOURCE, username=teacher_user, resource_type="resource",
                 resource_id=resource_id, resource_name=fields.get("title", ""), changes=fields)
@@ -191,7 +248,7 @@ async def delete_resource(resource_id: str, teacher_user: str = Depends(verify_t
         HTTPException: 404 if resource not found, 400 on failure.
     """
     try:
-        owner_row = await db_fetch_one("SELECT uploaded_by FROM resources WHERE id = ?", (resource_id,))
+        owner_row = await db_fetch_one("SELECT uploaded_by, filename, resource_type FROM resources WHERE id = ?", (resource_id,))
         if not owner_row:
             raise HTTPException(status_code=404, detail="Resource not found.")  # i18n: user-facing error message
         if not await can_manage_resource(teacher_user, owner_row["uploaded_by"]):
@@ -211,6 +268,11 @@ async def delete_resource(resource_id: str, teacher_user: str = Depends(verify_t
         if db_title is None:
             raise HTTPException(status_code=404, detail="Resource not found.")  # i18n: user-facing error message
         invalidate_catalog_cache()
+        if owner_row["resource_type"] == "kiwix":
+            from zim_handler import invalidate_zim_cache
+            archives = await db_fetch("SELECT id FROM zim_archives WHERE filename = ?", (owner_row["filename"],))
+            for archive in archives:
+                invalidate_zim_cache(archive["id"])
         await audit(action=Action.DELETE_RESOURCE, username=teacher_user, resource_type="resource",
                     resource_id=resource_id, resource_name=db_title,
                     context={"soft_delete": True, "purge_days": 30})

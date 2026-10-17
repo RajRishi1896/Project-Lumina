@@ -3,14 +3,88 @@ import os
 import re
 import shutil
 import sqlite3
+
 from fastapi import APIRouter, Depends, HTTPException, Request
-from app.async_db import db_exec, db_fetch, db_run
+
+from app.async_db import db_fetch, db_run
+from app.audit import Action, audit
 from app.database import UPLOAD_DIR, gen_uid
-from app.dependencies import verify_teacher, verify_user, verify_admin
-from app.models import StatusResponse, GradeInfo
-from app.audit import audit, Action
+from app.dependencies import verify_admin, verify_teacher, verify_user
+from app.models import GradeInfo, StatusResponse
+from app.routers.resource_catalog import invalidate_catalog_cache
 
 router = APIRouter()
+
+
+def _numeric_grade_identity(name: str) -> int | None:
+    """Recognize only the supported numeric labels, never digits in custom names."""
+    if name == "General":
+        return 0
+    match = re.fullmatch(r"(?:Grade )?(0|[1-9]\d*)", name)
+    return int(match.group(1)) if match else None
+
+
+def _grade_values(
+        conn, name: str, *, allowed_existing: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Return stored aliases for one grade, rejecting duplicate numeric labels."""
+    number = _numeric_grade_identity(name)
+    if number is None:
+        return (name,)
+    values = ("General", "0") if number == 0 else (f"Grade {number}", str(number))
+    placeholders = ", ".join("?" for _ in values)
+    rows = conn.execute(
+        f"SELECT name FROM grades WHERE name IN ({placeholders})", values,
+    ).fetchall()
+    existing = {row[0] for row in rows}
+    if len(existing) > 1 or existing - {name, *allowed_existing}:
+        raise HTTPException(
+            status_code=400,
+            detail="This numeric grade label conflicts with another grade.",
+        )
+    return values
+
+
+def _move_grade_rows(conn, source_name: str, target_name: str) -> None:
+    """Move grade rows by exact identity, preserving canonical/raw resource labels."""
+    source_values = _grade_values(conn, source_name)
+    source_number = _numeric_grade_identity(source_name)
+    target_number = _numeric_grade_identity(target_name)
+    _grade_values(conn, target_name, allowed_existing=(source_name,))
+    target_course_grade = str(target_number) if target_number is not None else target_name
+
+    if target_number is None or not 0 <= target_number <= 13:
+        placeholders = ", ".join("?" for _ in source_values)
+        if conn.execute(
+                f"SELECT 1 FROM courses WHERE grade IN ({placeholders}) LIMIT 1",
+                source_values,
+        ).fetchone():
+            raise HTTPException(
+                status_code=400,
+                detail="Courses require a supported numeric grade from 0 to 13.",
+            )
+
+    for source_value in source_values:
+        if source_number is None or target_number is None:
+            resource_grade = target_name
+        elif source_value == "General" or source_value.startswith("Grade "):
+            resource_grade = (
+                target_name
+                if target_name == "General" or target_name.startswith("Grade ")
+                else str(target_number)
+            )
+        else:
+            resource_grade = str(target_number)
+        conn.execute(
+            "UPDATE resources SET grade = ? WHERE grade = ?",
+            (resource_grade, source_value),
+        )
+
+    placeholders = ", ".join("?" for _ in source_values)
+    conn.execute(
+        f"UPDATE courses SET grade = ? WHERE grade IN ({placeholders})",
+        (target_course_grade, *source_values),
+    )
 
 
 @router.get("/grades", response_model=list[GradeInfo],
@@ -76,7 +150,15 @@ async def create_grade(data: dict, teacher_user: str = Depends(verify_teacher),
     if len(name) > 50:
         raise HTTPException(status_code=400, detail="Grade name too long (max 50 characters).")  # i18n: user-facing error message
     try:
-        await db_exec("INSERT INTO grades (id, name) VALUES (?, ?)", (gen_uid("GRD"), name))
+        def _create_grade(conn):
+            """Create a grade without introducing an ambiguous numeric alias."""
+            conn.execute("BEGIN IMMEDIATE")
+            _grade_values(conn, name)
+            conn.execute("INSERT INTO grades (id, name) VALUES (?, ?)", (gen_uid("GRD"), name))
+            conn.commit()
+
+        await db_run(_create_grade)
+        invalidate_catalog_cache()
         await audit(action=Action.CREATE_GRADE, username=teacher_user, resource_type="grade",
                     resource_id=name, resource_name=name)
         return {"status": "success", "name": name}
@@ -92,9 +174,8 @@ async def update_grade(grade_name: str, data: dict, admin_user: str = Depends(ve
                        request: Request = None):
     """Rename a grade level.
 
-    Admin-only: a rename updates grade references on resources and courses
-    for every teacher. Extracts numeric grade from old and new names to
-    update resource references.  Enforces uniqueness.
+    Admin-only: a rename updates exact grade references on resources and
+    courses for every teacher, preserving the separate course integer contract.
 
     Raises:
         HTTPException: 400 if new name exists, 404 if grade not found.
@@ -104,23 +185,17 @@ async def update_grade(grade_name: str, data: dict, admin_user: str = Depends(ve
         raise HTTPException(status_code=400, detail="new_name is required.")  # i18n: user-facing error message
     def _rename_grade(conn):
         """Rename the grade row and update numeric grade references in one transaction."""
+        conn.execute("BEGIN IMMEDIATE")
         if not conn.execute("SELECT id FROM grades WHERE name = ?", (grade_name,)).fetchone():
             raise HTTPException(status_code=404, detail="Grade not found.")  # i18n: user-facing error message
         if conn.execute("SELECT id FROM grades WHERE name = ? AND name != ?", (new_name, grade_name)).fetchone():
             raise HTTPException(status_code=400, detail="A grade with that name already exists.")  # i18n: user-facing error message
-        old_num = re.search(r'\d+', grade_name)
-        new_num = re.search(r'\d+', new_name)
-        if old_num and new_num:
-            old_int = int(old_num.group())
-            new_int = int(new_num.group())
-            conn.execute("UPDATE resources SET grade = ? WHERE grade = ?", (new_int, old_int))
-            conn.execute("UPDATE courses SET grade = ? WHERE grade = ?", (new_int, old_int))
-        else:
-            conn.execute("UPDATE resources SET grade = ? WHERE grade = ?", (new_name, grade_name))
-            conn.execute("UPDATE courses SET grade = ? WHERE grade = ?", (new_name, grade_name))
+        _grade_values(conn, new_name, allowed_existing=(grade_name,))
+        _move_grade_rows(conn, grade_name, new_name)
         conn.execute("UPDATE grades SET name = ? WHERE name = ?", (new_name, grade_name))
         conn.commit()
     await db_run(_rename_grade)
+    invalidate_catalog_cache()
     await audit(action=Action.UPDATE_GRADE, username=admin_user, resource_type="grade",
                 resource_id=grade_name, resource_name=new_name,
                 changes={"name": {"old": grade_name, "new": new_name}})
@@ -132,7 +207,7 @@ async def update_grade(grade_name: str, data: dict, admin_user: str = Depends(ve
                description="Deletes a grade level, optionally transferring resources to another grade first. Admin-only: grade deletion removes assets for every teacher.",
                tags=["Subjects"],
                responses={400: {"description": "Target grade not found"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
-async def delete_grade(name: str, transfer_to: str = None, admin_user: str = Depends(verify_admin),
+async def delete_grade(name: str, transfer_to: str | None = None, admin_user: str = Depends(verify_admin),
                        request: Request = None):
     """Delete a grade level.
 
@@ -150,64 +225,60 @@ async def delete_grade(name: str, transfer_to: str = None, admin_user: str = Dep
     """
     def _delete_grade(conn):
         """Transfer or hard-delete grade resources/courses, then drop the grade."""
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM grades WHERE name = ?", (name,)).fetchone() is None:
+            raise HTTPException(status_code=404, detail="Grade not found.")  # i18n: user-facing error message
+        source_values = _grade_values(conn, name)
         if transfer_to:
             if conn.execute("SELECT COUNT(*) FROM grades WHERE name = ?", (transfer_to,)).fetchone()[0] == 0:
                 raise HTTPException(status_code=400, detail="Target grade does not exist.")  # i18n: user-facing error message
-            target_num = re.search(r'\d+', transfer_to)
-            src_num = re.search(r'\d+', name)
-            if target_num and src_num:
-                conn.execute("UPDATE resources SET grade = ? WHERE grade = ?", (int(target_num.group()), int(src_num.group())))
-                conn.execute("UPDATE courses SET grade = ? WHERE grade = ?", (target_num.group(), src_num.group()))
-            else:
-                conn.execute("UPDATE resources SET grade = ? WHERE grade = ?", (transfer_to, name))
-                conn.execute("UPDATE courses SET grade = ? WHERE grade = ?", (transfer_to, name))
+            _grade_values(conn, transfer_to, allowed_existing=(name,))
+            _move_grade_rows(conn, name, transfer_to)
         else:
-            src_num = re.search(r'\d+', name)
-            grade_filter = int(src_num.group()) if src_num else name
+            placeholders = ", ".join("?" for _ in source_values)
             conn.execute(
                 "DELETE FROM quiz_versions WHERE course_id IN "
-                "(SELECT id FROM courses WHERE grade = ?)",
-                (grade_filter,),
+                f"(SELECT id FROM courses WHERE grade IN ({placeholders}))",
+                source_values,
             )
             conn.execute(
                 "DELETE FROM quiz_versions WHERE course_id = '' AND resource_id IN "
-                "(SELECT id FROM resources WHERE grade = ?)",
-                (grade_filter,),
+                f"(SELECT id FROM resources WHERE grade IN ({placeholders}))",
+                source_values,
             )
-            if src_num:
-                grade_int = grade_filter
-                files = conn.execute("SELECT filename FROM resources WHERE grade = ?", (grade_int,)).fetchall()
-                for (fname,) in files:
-                    fp = os.path.join(UPLOAD_DIR, fname) if fname else None
-                    if fp and os.path.exists(fp):
-                        os.remove(fp)
-                conn.execute("DELETE FROM student_bookmarks WHERE resource_id IN (SELECT id FROM resources WHERE grade = ?)", (grade_int,))
-                conn.execute("DELETE FROM resources WHERE grade = ?", (grade_int,))
-                # Remove orphaned course directories for this grade
-                course_ids = [r[0] for r in conn.execute("SELECT id FROM courses WHERE grade = ?", (grade_int,)).fetchall()]
-                for cid in course_ids:
-                    course_dir = os.path.join(UPLOAD_DIR, "courses", cid)
-                    if os.path.isdir(course_dir):
-                        shutil.rmtree(course_dir, ignore_errors=True)
-            else:
-                files = conn.execute("SELECT filename FROM resources WHERE grade = ?", (name,)).fetchall()
-                for (fname,) in files:
-                    fp = os.path.join(UPLOAD_DIR, fname) if fname else None
-                    if fp and os.path.exists(fp):
-                        os.remove(fp)
-                conn.execute("DELETE FROM student_bookmarks WHERE resource_id IN (SELECT id FROM resources WHERE grade = ?)", (name,))
-                conn.execute("DELETE FROM resources WHERE grade = ?", (name,))
-                course_ids = [r[0] for r in conn.execute("SELECT id FROM courses WHERE grade = ?", (name,)).fetchall()]
-                for cid in course_ids:
-                    course_dir = os.path.join(UPLOAD_DIR, "courses", cid)
-                    if os.path.isdir(course_dir):
-                        shutil.rmtree(course_dir, ignore_errors=True)
-            conn.execute("DELETE FROM courses WHERE grade = ?", (src_num.group() if src_num else name,))
-        if conn.execute("SELECT COUNT(*) FROM grades WHERE name = ?", (name,)).fetchone()[0] == 0:
-            raise HTTPException(status_code=404, detail="Grade not found.")  # i18n: user-facing error message
+            files = conn.execute(
+                f"SELECT filename FROM resources WHERE grade IN ({placeholders})",
+                source_values,
+            ).fetchall()
+            for (fname,) in files:
+                fp = os.path.join(UPLOAD_DIR, fname) if fname else None
+                if fp and os.path.exists(fp):
+                    os.remove(fp)
+            conn.execute(
+                "DELETE FROM student_bookmarks WHERE resource_id IN "
+                f"(SELECT id FROM resources WHERE grade IN ({placeholders}))",
+                source_values,
+            )
+            course_ids = [row[0] for row in conn.execute(
+                f"SELECT id FROM courses WHERE grade IN ({placeholders})",
+                source_values,
+            ).fetchall()]
+            for course_id in course_ids:
+                course_dir = os.path.join(UPLOAD_DIR, "courses", course_id)
+                if os.path.isdir(course_dir):
+                    shutil.rmtree(course_dir, ignore_errors=True)
+            conn.execute(
+                f"DELETE FROM resources WHERE grade IN ({placeholders})",
+                source_values,
+            )
+            conn.execute(
+                f"DELETE FROM courses WHERE grade IN ({placeholders})",
+                source_values,
+            )
         conn.execute("DELETE FROM grades WHERE name = ?", (name,))
         conn.commit()
     await db_run(_delete_grade)
+    invalidate_catalog_cache()
     await audit(action=Action.DELETE_GRADE, username=admin_user, resource_type="grade",
                 resource_id=name, resource_name=name,
                 context={"transferred_to": transfer_to})

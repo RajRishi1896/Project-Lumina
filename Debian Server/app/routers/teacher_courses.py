@@ -3,7 +3,7 @@ import os
 import asyncio
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, Query
-from app.database import UPLOAD_DIR, gen_composite_uid
+from app.database import UPLOAD_DIR, gen_composite_uid, resolve_subject_id
 from app.audit import audit, Action
 from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
 from app.course_cover import save_course_cover
@@ -166,12 +166,11 @@ async def create_course(data: CourseCreate, teacher_user: str = Depends(verify_t
         201 with the created course metadata.
     """
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    subj_row = await db_fetch_one("SELECT id FROM subjects WHERE name = ?", (data.subject,))
-    subject_id = subj_row["id"] if subj_row else ""
 
     def _insert_course(conn):
         """Generate the composite course ID and insert the course row within the caller's transaction."""
         course_id = gen_composite_uid(conn, data.grade, data.subject, 'CRS')
+        subject_id = resolve_subject_id(conn, data.subject, data.grade)
         conn.execute(
             """INSERT INTO courses (id, title, description, subject, subject_id, grade, language, teacher_username, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -180,7 +179,10 @@ async def create_course(data: CourseCreate, teacher_user: str = Depends(verify_t
         conn.commit()
         return course_id
 
-    course_id = await db_run(_insert_course)
+    try:
+        course_id = await db_run(_insert_course)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
     cover_rel = await save_course_cover(COURSES_DIR, course_id, data.cover_image)
     if cover_rel is not None:
         await db_exec("UPDATE courses SET cover_image = ? WHERE id = ?", (cover_rel, course_id))

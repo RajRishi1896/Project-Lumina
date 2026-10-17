@@ -19,6 +19,26 @@ def gen_uid(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
+def resolve_subject_id(conn: sqlite3.Connection, subject: str, grade: str | int) -> str:
+    """Resolve class-specific names without guessing between duplicate subjects."""
+    rows = conn.execute("SELECT id, class_name FROM subjects WHERE name = ?", (subject,)).fetchall()
+    if len(rows) <= 1:
+        return rows[0][0] if rows else ""
+    matches = [row for row in rows if row[1] == str(grade)]
+    if not matches:
+        grade_name = str(grade)
+        if grade_name.isdigit():
+            grade_name = f"Grade {grade_name}" if int(grade_name) else "General"
+        elif grade_name.startswith("Grade ") and grade_name[6:].isdigit():
+            grade_name = grade_name[6:]
+        matches = [row for row in rows if row[1] == grade_name]
+    if not matches:
+        matches = [row for row in rows if row[1] in (None, "", "All Classes")]
+    if len(matches) != 1:
+        raise ValueError("Subject is ambiguous for the selected grade.")
+    return matches[0][0]
+
+
 def gen_composite_uid(conn, grade: int, subject: str, prefix: str) -> str:
     """Generate a composite UID like CRS-GRD-xxxx-SUBJ-xxxx-8hex.
 
@@ -29,15 +49,16 @@ def gen_composite_uid(conn, grade: int, subject: str, prefix: str) -> str:
         prefix: Item prefix (CRS or RES).
     """
     grade_uid = "GRD-00000000"
-    row = conn.execute("SELECT id FROM grades WHERE name = ?", (f"Grade {grade}" if grade else "General",)).fetchone()
-    if not row and grade:
-        row = conn.execute("SELECT id FROM grades WHERE name LIKE ?", (f"%{grade}%",)).fetchone()
+    grade_name = str(grade)
+    if grade_name.isdigit():
+        grade_name = f"Grade {grade_name}" if int(grade_name) else "General"
+    row = conn.execute("SELECT id FROM grades WHERE name = ?", (grade_name,)).fetchone()
+    if not row and str(grade).isdigit():
+        row = conn.execute("SELECT id FROM grades WHERE name = ?", (str(grade),)).fetchone()
     if row:
         grade_uid = row[0]
     subject_uid = "SUBJ-00000000"
-    row = conn.execute("SELECT id FROM subjects WHERE name = ?", (subject or "General",)).fetchone()
-    if row:
-        subject_uid = row[0]
+    subject_uid = resolve_subject_id(conn, subject or "General", grade) or subject_uid
     return f"{prefix}-{grade_uid}-{subject_uid}-{uuid.uuid4().hex[:8]}"
 
 

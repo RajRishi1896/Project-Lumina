@@ -8,7 +8,7 @@ import zipfile
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse
-from app.database import DB_PATH, gen_composite_uid
+from app.database import DB_PATH, gen_composite_uid, resolve_subject_id
 from app.audit import audit, Action
 from app.async_db import db_fetch, db_fetch_one
 from app.course_meta import bump_course_version
@@ -235,8 +235,7 @@ async def import_course_zip(
 
                 conn_sql = sqlite3.connect(DB_PATH, timeout=5.0)
                 conn_sql.row_factory = sqlite3.Row
-                subj_row = conn_sql.execute("SELECT id FROM subjects WHERE name = ?", (subject,)).fetchone()
-                subject_id = subj_row["id"] if subj_row else ""
+                subject_id = resolve_subject_id(conn_sql, subject, grade)
                 course_id = gen_composite_uid(conn_sql, grade, subject, 'CRS')
                 conn_sql.execute(
                     """INSERT INTO courses (id, title, description, subject, subject_id, grade, language, teacher_username, created_at, updated_at)
