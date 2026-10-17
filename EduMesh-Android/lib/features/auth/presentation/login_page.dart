@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:edumesh_android/core/navigation/lumina_transitions.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../shared/widgets/lumina_stepper.dart';
 import '../../../core/constants/app_spacing.dart';
@@ -10,6 +11,7 @@ import '../data/auth_service.dart';
 import '../../../shared/services/connectivity_service.dart';
 import '../../../core/services/bookmark_sync.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/providers/locale_provider.dart';
 import '../../../widgets/connection_gate.dart';
 import 'profile_setup_page.dart';
 import 'profile_picker_page.dart';
@@ -27,26 +29,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Connection state is tracked via the [ConnectivityService] singleton --
 /// inputs and buttons are disabled when the Hub is unreachable, and a
 /// guidance message is shown prompting the user to connect.
-class LoginPage extends StatefulWidget {
+class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
 
   @override
-  State<LoginPage> createState() => _LoginPageState();
+  ConsumerState<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> {
+class _LoginPageState extends ConsumerState<LoginPage> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _connectivity = ConnectivityService();
-  
+
   bool _isLoading = false;
   bool _isRegisterMode = true;
   bool _obscurePassword = true;
   String? _errorMessage;
-  
+
   // Gatekeeper state
   bool _isConnected = false;
-  
+
   @override
   void initState() {
     super.initState();
@@ -85,11 +87,13 @@ class _LoginPageState extends State<LoginPage> {
     if (_isLoading) return;
 
     if (_usernameController.text.isEmpty || _passwordController.text.isEmpty) {
-      setState(() => _errorMessage = AppLocalizations.of(context)!.errorFillAllFields);
+      setState(() =>
+          _errorMessage = AppLocalizations.of(context)!.errorFillAllFields);
       return;
     }
     if (_isRegisterMode && !_isStrongPassword(_passwordController.text)) {
-      setState(() => _errorMessage = AppLocalizations.of(context)!.errorPasswordStrength);
+      setState(() =>
+          _errorMessage = AppLocalizations.of(context)!.errorPasswordStrength);
       return;
     }
 
@@ -107,6 +111,8 @@ class _LoginPageState extends State<LoginPage> {
       );
       if (mounted) {
         if (error == null) {
+          await ref.read(localeProvider.notifier).reload();
+          if (!mounted) return;
           setState(() => _isLoading = false);
           if (!mounted) return;
           unawaited(Navigator.of(context).pushReplacement(
@@ -132,6 +138,12 @@ class _LoginPageState extends State<LoginPage> {
     );
 
     if (mounted) {
+      if (result == 'ok' ||
+          result == 'local_only' ||
+          result == 'reset_required') {
+        await ref.read(localeProvider.notifier).reload();
+        if (!mounted) return;
+      }
       if (result == 'reset_required') {
         setState(() => _isLoading = false);
         unawaited(_showResetPasswordDialog());
@@ -143,7 +155,8 @@ class _LoginPageState extends State<LoginPage> {
         // offline-created ids the server did not return.
         if (_isConnected) {
           try {
-            await BookmarkSync.convergeAfterLogin().timeout(const Duration(seconds: 15));
+            await BookmarkSync.convergeAfterLogin()
+                .timeout(const Duration(seconds: 15));
           } catch (_) {}
           if (!mounted) return;
         }
@@ -214,8 +227,10 @@ class _LoginPageState extends State<LoginPage> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              insetPadding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 24.h),
-              title: Text(AppLocalizations.of(context)!.dialogPasswordResetTitle),
+              insetPadding:
+                  EdgeInsets.symmetric(horizontal: 24.w, vertical: 24.h),
+              title:
+                  Text(AppLocalizations.of(context)!.dialogPasswordResetTitle),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -226,19 +241,25 @@ class _LoginPageState extends State<LoginPage> {
                       controller: newPwdController,
                       obscureText: obscureNew,
                       decoration: InputDecoration(
-                        labelText: AppLocalizations.of(context)!.labelNewPassword,
+                        labelText:
+                            AppLocalizations.of(context)!.labelNewPassword,
                         border: const OutlineInputBorder(),
                         suffixIcon: IconButton(
-                          icon: Icon(obscureNew ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                          onPressed: () => setDialogState(() => obscureNew = !obscureNew),
-                          tooltip: obscureNew ? AppLocalizations.of(context)!.showPassword : AppLocalizations.of(context)!.hidePassword,
+                          icon: Icon(obscureNew
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined),
+                          onPressed: () =>
+                              setDialogState(() => obscureNew = !obscureNew),
+                          tooltip: obscureNew
+                              ? AppLocalizations.of(context)!.showPassword
+                              : AppLocalizations.of(context)!.hidePassword,
                         ),
                       ),
                     ),
                     Padding(
                       padding: EdgeInsets.only(top: AppSpacing.xs.h),
                       child: Text(
-                            AppLocalizations.of(context)!.hintPasswordRequirements,
+                        AppLocalizations.of(context)!.hintPasswordRequirements,
                         style: tt.labelSmall?.copyWith(color: cs.outline),
                       ),
                     ),
@@ -247,19 +268,26 @@ class _LoginPageState extends State<LoginPage> {
                       controller: confirmPwdController,
                       obscureText: obscureConfirm,
                       decoration: InputDecoration(
-                        labelText: AppLocalizations.of(context)!.labelConfirmPassword,
+                        labelText:
+                            AppLocalizations.of(context)!.labelConfirmPassword,
                         border: const OutlineInputBorder(),
                         suffixIcon: IconButton(
-                          icon: Icon(obscureConfirm ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                          onPressed: () => setDialogState(() => obscureConfirm = !obscureConfirm),
-                          tooltip: obscureConfirm ? AppLocalizations.of(context)!.showPassword : AppLocalizations.of(context)!.hidePassword,
+                          icon: Icon(obscureConfirm
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined),
+                          onPressed: () => setDialogState(
+                              () => obscureConfirm = !obscureConfirm),
+                          tooltip: obscureConfirm
+                              ? AppLocalizations.of(context)!.showPassword
+                              : AppLocalizations.of(context)!.hidePassword,
                         ),
                       ),
                     ),
                     if (dialogError != null)
                       Padding(
                         padding: EdgeInsets.only(top: AppSpacing.sm.h),
-                        child: Text(dialogError!, style: tt.bodySmall?.copyWith(color: cs.error)),
+                        child: Text(dialogError!,
+                            style: tt.bodySmall?.copyWith(color: cs.error)),
                       ),
                   ],
                 ),
@@ -273,15 +301,20 @@ class _LoginPageState extends State<LoginPage> {
                   onPressed: () {
                     final pwd = newPwdController.text;
                     if (pwd.length < 8) {
-                      setDialogState(() => dialogError = AppLocalizations.of(context)!.errorPasswordMinLength);
+                      setDialogState(() => dialogError =
+                          AppLocalizations.of(context)!.errorPasswordMinLength);
                       return;
                     }
                     if (pwd != confirmPwdController.text) {
-                      setDialogState(() => dialogError = AppLocalizations.of(context)!.errorPasswordsDoNotMatch);
+                      setDialogState(() => dialogError =
+                          AppLocalizations.of(context)!
+                              .errorPasswordsDoNotMatch);
                       return;
                     }
                     if (!_isStrongPassword(pwd)) {
-                      setDialogState(() => dialogError = AppLocalizations.of(context)!.errorPasswordComplexity);
+                      setDialogState(() => dialogError =
+                          AppLocalizations.of(context)!
+                              .errorPasswordComplexity);
                       return;
                     }
                     Navigator.of(ctx).pop(pwd);
@@ -338,106 +371,118 @@ class _LoginPageState extends State<LoginPage> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+            constraints:
+                const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
             child: SingleChildScrollView(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: AppSpacing.xxl.w),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const LuminaStepper(currentStep: 1),
-                SizedBox(height: AppSpacing.section.h),
-                Text(
-                  _isRegisterMode ? AppLocalizations.of(context)!.titleRegisterMode : AppLocalizations.of(context)!.titleLoginMode,
-                  style: tt.displaySmall?.copyWith(
-                    color: cs.primary,
-                    height: 1.1,
-                  ),
-                ),
-                SizedBox(height: AppSpacing.sm.h),
-                Text(
-                  _isRegisterMode ? AppLocalizations.of(context)!.subtitleRegisterMode : AppLocalizations.of(context)!.subtitleLoginMode,
-                  style: tt.bodyLarge?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                SizedBox(height: AppSpacing.touchTarget.h),
-                Column(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: AppSpacing.xxl.w),
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _buildTextField(
-                        controller: _usernameController,
-                        label: AppLocalizations.of(context)!.labelUsername,
-                        hint: AppLocalizations.of(context)!.hintUsername,
-                        icon: Icons.person_outline,
-                        enabled: _isConnected,
-                      ),
-                      SizedBox(height: AppSpacing.xl.h),
-                      _buildTextField(
-                        controller: _passwordController,
-                        label: AppLocalizations.of(context)!.labelPassword,
-                        hint: AppLocalizations.of(context)!.labelPassword,
-                        icon: Icons.lock_outline,
-                        isPassword: true,
-                        obscureText: _obscurePassword,
-                        onToggleObscure: () => setState(() => _obscurePassword = !_obscurePassword),
-                        enabled: _isConnected,
-                      ),
-                      if (_isRegisterMode) ...[
-                        SizedBox(height: AppSpacing.xs.h),
-                        Text(
-                      AppLocalizations.of(context)!.hintPasswordRequirements,
-                          style: tt.labelSmall?.copyWith(color: cs.outline),
-                        ),
-                      ],
-                      if (_errorMessage != null) ...[
-                        SizedBox(height: AppSpacing.lg.h),
-                        Text(
-                          _errorMessage!,
-                          style: tt.bodySmall?.copyWith(color: cs.error),
-                        ),
-                      ],
-                      SizedBox(height: AppSpacing.section.h),
-                      if (_isLoading)
-                        Center(child: CircularProgressIndicator(color: cs.tertiary))
-                      else
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton(
-                            onPressed: _isConnected ? _handleAuth : () {},
-                            child: Text(_isRegisterMode ? AppLocalizations.of(context)!.buttonRegister : AppLocalizations.of(context)!.buttonLogin),
-                          ),
-                        ),
-                      if (!_isConnected)
-                        Padding(
-                          padding: EdgeInsets.only(top: AppSpacing.md.h),
-                          child: Text(
-                            AppLocalizations.of(context)!.loginConnectToHub,
-                            textAlign: TextAlign.center,
-                            style: tt.bodySmall?.copyWith(color: cs.outline),
-                          ),
-                        ),
-                  ],
-                ),
-                SizedBox(height: AppSpacing.xxl.h),
-                Center(
-                  child: TextButton(
-                    onPressed: _isConnected 
-                      ? () => setState(() => _isRegisterMode = !_isRegisterMode) 
-                      : null,
-                    child: Text(
+                    const LuminaStepper(currentStep: 1),
+                    SizedBox(height: AppSpacing.section.h),
+                    Text(
                       _isRegisterMode
-                          ? AppLocalizations.of(context)!.toggleToLogin
-                          : AppLocalizations.of(context)!.toggleToRegister,
-                      style: tt.titleSmall?.copyWith(
-                        color: _isConnected ? cs.secondary : cs.outline,
+                          ? AppLocalizations.of(context)!.titleRegisterMode
+                          : AppLocalizations.of(context)!.titleLoginMode,
+                      style: tt.displaySmall?.copyWith(
+                        color: cs.primary,
+                        height: 1.1,
                       ),
                     ),
-                  ),
+                    SizedBox(height: AppSpacing.sm.h),
+                    Text(
+                      _isRegisterMode
+                          ? AppLocalizations.of(context)!.subtitleRegisterMode
+                          : AppLocalizations.of(context)!.subtitleLoginMode,
+                      style: tt.bodyLarge?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    SizedBox(height: AppSpacing.touchTarget.h),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildTextField(
+                          controller: _usernameController,
+                          label: AppLocalizations.of(context)!.labelUsername,
+                          hint: AppLocalizations.of(context)!.hintUsername,
+                          icon: Icons.person_outline,
+                          enabled: _isConnected,
+                        ),
+                        SizedBox(height: AppSpacing.xl.h),
+                        _buildTextField(
+                          controller: _passwordController,
+                          label: AppLocalizations.of(context)!.labelPassword,
+                          hint: AppLocalizations.of(context)!.labelPassword,
+                          icon: Icons.lock_outline,
+                          isPassword: true,
+                          obscureText: _obscurePassword,
+                          onToggleObscure: () => setState(
+                              () => _obscurePassword = !_obscurePassword),
+                          enabled: _isConnected,
+                        ),
+                        if (_isRegisterMode) ...[
+                          SizedBox(height: AppSpacing.xs.h),
+                          Text(
+                            AppLocalizations.of(context)!
+                                .hintPasswordRequirements,
+                            style: tt.labelSmall?.copyWith(color: cs.outline),
+                          ),
+                        ],
+                        if (_errorMessage != null) ...[
+                          SizedBox(height: AppSpacing.lg.h),
+                          Text(
+                            _errorMessage!,
+                            style: tt.bodySmall?.copyWith(color: cs.error),
+                          ),
+                        ],
+                        SizedBox(height: AppSpacing.section.h),
+                        if (_isLoading)
+                          Center(
+                              child:
+                                  CircularProgressIndicator(color: cs.tertiary))
+                        else
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: _isConnected ? _handleAuth : () {},
+                              child: Text(_isRegisterMode
+                                  ? AppLocalizations.of(context)!.buttonRegister
+                                  : AppLocalizations.of(context)!.buttonLogin),
+                            ),
+                          ),
+                        if (!_isConnected)
+                          Padding(
+                            padding: EdgeInsets.only(top: AppSpacing.md.h),
+                            child: Text(
+                              AppLocalizations.of(context)!.loginConnectToHub,
+                              textAlign: TextAlign.center,
+                              style: tt.bodySmall?.copyWith(color: cs.outline),
+                            ),
+                          ),
+                      ],
+                    ),
+                    SizedBox(height: AppSpacing.xxl.h),
+                    Center(
+                      child: TextButton(
+                        onPressed: _isConnected
+                            ? () => setState(
+                                () => _isRegisterMode = !_isRegisterMode)
+                            : null,
+                        child: Text(
+                          _isRegisterMode
+                              ? AppLocalizations.of(context)!.toggleToLogin
+                              : AppLocalizations.of(context)!.toggleToRegister,
+                          style: tt.titleSmall?.copyWith(
+                            color: _isConnected ? cs.secondary : cs.outline,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
             ),
           ),
         ),
@@ -451,16 +496,21 @@ class _LoginPageState extends State<LoginPage> {
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: 200.w),
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: AppSpacing.md.w, vertical: AppSpacing.xs.h),
+        padding: EdgeInsets.symmetric(
+            horizontal: AppSpacing.md.w, vertical: AppSpacing.xs.h),
         decoration: BoxDecoration(
-          color: _isConnected ? cs.tertiaryContainer.withValues(alpha: 0.1) : cs.errorContainer.withValues(alpha: 0.1),
+          color: _isConnected
+              ? cs.tertiaryContainer.withValues(alpha: 0.1)
+              : cs.errorContainer.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(AppSpacing.radiusLg.r),
           border: Border.all(
             color: _isConnected ? cs.tertiary : cs.error,
           ),
         ),
         child: Text(
-          _isConnected ? AppLocalizations.of(context)!.badgeHubConnected : AppLocalizations.of(context)!.badgeWaitingForHub,
+          _isConnected
+              ? AppLocalizations.of(context)!.badgeHubConnected
+              : AppLocalizations.of(context)!.badgeWaitingForHub,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: tt.bodySmall?.copyWith(
@@ -499,12 +549,17 @@ class _LoginPageState extends State<LoginPage> {
           enabled: enabled,
           decoration: InputDecoration(
             hintText: hint,
-            prefixIcon: Icon(icon, color: enabled ? cs.primary : cs.outline, size: 20.sp),
+            prefixIcon: Icon(icon,
+                color: enabled ? cs.primary : cs.outline, size: 20.sp),
             suffixIcon: isPassword && onToggleObscure != null
                 ? IconButton(
-                    icon: Icon(obscureText ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                    icon: Icon(obscureText
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined),
                     onPressed: onToggleObscure,
-                    tooltip: obscureText ? AppLocalizations.of(context)!.showPassword : AppLocalizations.of(context)!.hidePassword,
+                    tooltip: obscureText
+                        ? AppLocalizations.of(context)!.showPassword
+                        : AppLocalizations.of(context)!.hidePassword,
                   )
                 : null,
             filled: true,

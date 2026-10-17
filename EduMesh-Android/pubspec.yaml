@@ -48,6 +48,7 @@ dev_dependencies:
   integration_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  shared_preferences_platform_interface: ^2.4.2
   video_player_platform_interface: ^6.7.0
 
 flutter:

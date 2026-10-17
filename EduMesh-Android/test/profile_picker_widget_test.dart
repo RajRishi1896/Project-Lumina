@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:edumesh_android/features/auth/presentation/login_page.dart';
 import 'package:edumesh_android/features/auth/presentation/profile_picker_page.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
@@ -13,17 +15,23 @@ void main() {
   const usersKey = 'lumina_users_list_secure';
 
   Widget wrap() {
-    return const ScreenUtilInit(
-      designSize: Size(360, 800),
-      minTextAdapt: true,
-      splitScreenMode: true,
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: ProfilePickerPage(),
+    return const ProviderScope(
+      child: ScreenUtilInit(
+        designSize: Size(360, 800),
+        minTextAdapt: true,
+        splitScreenMode: true,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProfilePickerPage(),
+        ),
       ),
     );
   }
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
 
   testWidgets('picker lists known profiles and badges the active one', (tester) async {
     FlutterSecureStorage.setMockInitialValues({

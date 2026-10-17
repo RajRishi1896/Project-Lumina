@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:edumesh_android/core/navigation/lumina_transitions.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../core/constants/app_spacing.dart';
+import '../../../core/providers/locale_provider.dart';
 import '../../../widgets/connection_gate.dart';
 import '../../../pages/app_shell.dart';
 import '../../../l10n/app_localizations.dart';
@@ -16,7 +18,8 @@ import 'welcome_page.dart';
 /// sheet, the password-change flow, and [ApiClient.onForceLogout].
 Future<void> routeAfterLogout(NavigatorState navigator) async {
   final profiles = await AuthService().getKnownProfiles();
-  final target = profiles.isNotEmpty ? const ProfilePickerPage() : const WelcomePage();
+  final target =
+      profiles.isNotEmpty ? const ProfilePickerPage() : const WelcomePage();
   unawaited(navigator.pushAndRemoveUntil(
     luminaRoute(builder: (_) => target),
     (route) => false,
@@ -29,14 +32,14 @@ Future<void> routeAfterLogout(NavigatorState navigator) async {
 /// it without a password (fully offline) and rebuilds the [AppShell] so the
 /// new student's dashboard, progress, and quiz data load fresh. An "Add
 /// profile" action hands off to the normal [LoginPage] register flow.
-class ProfilePickerPage extends StatefulWidget {
+class ProfilePickerPage extends ConsumerStatefulWidget {
   const ProfilePickerPage({super.key});
 
   @override
-  State<ProfilePickerPage> createState() => _ProfilePickerPageState();
+  ConsumerState<ProfilePickerPage> createState() => _ProfilePickerPageState();
 }
 
-class _ProfilePickerPageState extends State<ProfilePickerPage> {
+class _ProfilePickerPageState extends ConsumerState<ProfilePickerPage> {
   static final RegExp _whitespaceRE = RegExp(r'\s+');
 
   List<Map<String, dynamic>> _profiles = [];
@@ -46,6 +49,7 @@ class _ProfilePickerPageState extends State<ProfilePickerPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(ref.read(localeProvider.notifier).reload());
     unawaited(_load());
   }
 
@@ -69,7 +73,8 @@ class _ProfilePickerPageState extends State<ProfilePickerPage> {
   }
 
   Future<void> _switchTo(Map<String, dynamic> profile) async {
-    final ok = await AuthService().switchToProfile(profile['userId']?.toString() ?? '');
+    final ok = await AuthService()
+        .switchToProfile(profile['userId']?.toString() ?? '');
     if (!mounted) return;
     if (!ok) {
       final l10n = AppLocalizations.of(context)!;
@@ -78,6 +83,8 @@ class _ProfilePickerPageState extends State<ProfilePickerPage> {
         ..showSnackBar(SnackBar(content: Text(l10n.profileSwitchFailed)));
       return;
     }
+    await ref.read(localeProvider.notifier).reload();
+    if (!mounted) return;
     unawaited(Navigator.of(context).pushAndRemoveUntil(
       luminaRoute(builder: (_) => const ConnectionGate(child: AppShell())),
       (route) => false,
@@ -114,20 +121,25 @@ class _ProfilePickerPageState extends State<ProfilePickerPage> {
                       leading: CircleAvatar(
                         radius: 20.r,
                         backgroundColor: cs.surfaceContainerHighest,
-                        child: Icon(Icons.person_add_rounded, color: cs.primary, size: 20.sp),
+                        child: Icon(Icons.person_add_rounded,
+                            color: cs.primary, size: 20.sp),
                       ),
                       title: Text(
                         l10n.profilePickerAddProfile,
-                        style: tt.bodyMedium?.copyWith(color: cs.primary, fontWeight: AppSpacing.weightStrong),
+                        style: tt.bodyMedium?.copyWith(
+                            color: cs.primary,
+                            fontWeight: AppSpacing.weightStrong),
                       ),
                       subtitle: Text(
                         l10n.profilePickerAddProfileSubtitle,
-                        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                        style:
+                            tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ),
                   );
               return ListView.builder(
-                padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg.w, vertical: AppSpacing.md.h),
+                padding: EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg.w, vertical: AppSpacing.md.h),
                 itemCount: itemCount,
                 itemBuilder: (context, index) {
                   if (!isEmpty && index >= _profiles.length) {
@@ -139,11 +151,13 @@ class _ProfilePickerPageState extends State<ProfilePickerPage> {
                     switch (index) {
                       case 0:
                         return Padding(
-                          padding: EdgeInsets.symmetric(vertical: AppSpacing.xxl.h),
+                          padding:
+                              EdgeInsets.symmetric(vertical: AppSpacing.xxl.h),
                           child: Text(
                             l10n.profilePickerEmpty,
                             textAlign: TextAlign.center,
-                            style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                            style: tt.bodyMedium
+                                ?.copyWith(color: cs.onSurfaceVariant),
                           ),
                         );
                       case 1:
@@ -179,21 +193,27 @@ class _ProfilePickerPageState extends State<ProfilePickerPage> {
                         overflow: TextOverflow.ellipsis,
                         style: tt.bodyMedium?.copyWith(
                           color: cs.onSurface,
-                          fontWeight: isActive ? AppSpacing.weightStrong : AppSpacing.weightBody,
+                          fontWeight: isActive
+                              ? AppSpacing.weightStrong
+                              : AppSpacing.weightBody,
                         ),
                       ),
                       subtitle: username.isNotEmpty
                           ? Text('@$username',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant))
+                              style: tt.bodySmall
+                                  ?.copyWith(color: cs.onSurfaceVariant))
                           : null,
                       trailing: isActive
                           ? Container(
-                              padding: EdgeInsets.symmetric(horizontal: AppSpacing.sm.w, vertical: AppSpacing.xs.h),
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm.w,
+                                  vertical: AppSpacing.xs.h),
                               decoration: BoxDecoration(
                                 color: cs.primaryContainer,
-                                borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+                                borderRadius: BorderRadius.circular(
+                                    AppSpacing.radiusFull),
                               ),
                               child: Text(
                                 l10n.profilePickerCurrent,
@@ -203,7 +223,8 @@ class _ProfilePickerPageState extends State<ProfilePickerPage> {
                                 ),
                               ),
                             )
-                          : Icon(Icons.chevron_right_rounded, color: cs.outline),
+                          : Icon(Icons.chevron_right_rounded,
+                              color: cs.outline),
                     ),
                   );
                 },

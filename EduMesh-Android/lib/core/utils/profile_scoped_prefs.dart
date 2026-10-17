@@ -13,10 +13,13 @@ class ProfileScopedPrefs {
   ///
   /// Use one snapshot for a read/modify/write sequence so a profile switch
   /// cannot make the read use one namespace and the write another.
-  static Future<ProfileScopedPrefsSnapshot> snapshot() async {
+  static Future<ProfileScopedPrefsSnapshot> snapshot(
+      {bool reload = false}) async {
     final prefs = await SharedPreferences.getInstance();
+    if (reload) await prefs.reload();
     final userId = prefs.getString(_userIdPrefKey);
-    return ProfileScopedPrefsSnapshot(prefs, userId == null ? '' : '${userId}_');
+    return ProfileScopedPrefsSnapshot(
+        prefs, userId == null ? '' : '${userId}_');
   }
 
   static Future<String> _prefix() async {
@@ -26,9 +29,22 @@ class ProfileScopedPrefs {
   }
 
   /// Stores the user ID used for key prefixing. Call this after login
-  /// so subsequent reads scope to the correct profile.
+  /// so subsequent reads scope to the correct profile. When there is no
+  /// active profile, carries an onboarding locale into the first profile
+  /// without replacing a preference already saved for that profile.
   static Future<void> setUserId(String userId) async {
     final prefs = await SharedPreferences.getInstance();
+    final activeUserId = prefs.getString(_userIdPrefKey);
+    if (activeUserId == null) {
+      final anonymousLocale = prefs.getString('app_locale');
+      final profileLocaleKey = '${userId}_app_locale';
+      if (anonymousLocale != null) {
+        if (prefs.getString(profileLocaleKey) == null) {
+          await prefs.setString(profileLocaleKey, anonymousLocale);
+        }
+        await prefs.remove('app_locale');
+      }
+    }
     await prefs.setString(_userIdPrefKey, userId);
   }
 
@@ -93,10 +109,13 @@ class ProfileScopedPrefsSnapshot {
 
   /// Whether the captured profile's [key] is true; false when absent.
   bool getBool(String key) => _prefs.getBool('$_prefix$key') ?? false;
+
   /// The captured profile's string for [key], or null when absent.
   String? getString(String key) => _prefs.getString('$_prefix$key');
+
   /// The captured profile's integer for [key], or zero when absent.
   int getInt(String key) => _prefs.getInt('$_prefix$key') ?? 0;
+
   /// The captured profile's string list for [key], or an empty list.
   List<String> getStringList(String key) =>
       _prefs.getStringList('$_prefix$key') ?? const [];

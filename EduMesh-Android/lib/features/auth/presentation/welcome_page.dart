@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -18,14 +19,14 @@ const _illustrationSvg = 'assets/images/illustration.svg';
 
 /// Onboarding flow with language selection, captive portal guide, and display
 /// name setup.
-class WelcomePage extends StatefulWidget {
+class WelcomePage extends ConsumerStatefulWidget {
   const WelcomePage({super.key});
 
   @override
-  State<WelcomePage> createState() => _WelcomePageState();
+  ConsumerState<WelcomePage> createState() => _WelcomePageState();
 }
 
-class _WelcomePageState extends State<WelcomePage> {
+class _WelcomePageState extends ConsumerState<WelcomePage> {
   bool _isConnected = false;
   int _latencyMs = 0;
   int? _hubResourceCount;
@@ -34,13 +35,15 @@ class _WelcomePageState extends State<WelcomePage> {
   @override
   void initState() {
     super.initState();
+    unawaited(ref.read(localeProvider.notifier).reload());
     _fetchSystemStatus();
   }
 
   Future<void> _fetchSystemStatus() async {
     // 1. Check Hub Strength (via latency)
     final stopwatch = Stopwatch()..start();
-    final isConnected = await _connectivityService.ping(timeout: const Duration(seconds: 2));
+    final isConnected =
+        await _connectivityService.ping(timeout: const Duration(seconds: 2));
     stopwatch.stop();
 
     if (mounted) {
@@ -76,26 +79,28 @@ class _WelcomePageState extends State<WelcomePage> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+            constraints:
+                const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
             child: SingleChildScrollView(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: AppSpacing.xxl.w, vertical: AppSpacing.xxl.h),
-            child: Column(
-              children: [
-                const LuminaStepper(currentStep: 0),
-                SizedBox(height: AppSpacing.section.h),
-                _buildIllustration(context),
-                SizedBox(height: AppSpacing.sectionLg.h),
-                _buildContent(context),
-                SizedBox(height: AppSpacing.section.h),
-                _buildLanguageSelection(context),
-                SizedBox(height: AppSpacing.touchTarget.h),
-                _buildCTA(context),
-                SizedBox(height: AppSpacing.sectionLg.h),
-                _buildDeviceStatus(context),
-              ],
-            ),
-          ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xxl.w, vertical: AppSpacing.xxl.h),
+                child: Column(
+                  children: [
+                    const LuminaStepper(currentStep: 0),
+                    SizedBox(height: AppSpacing.section.h),
+                    _buildIllustration(context),
+                    SizedBox(height: AppSpacing.sectionLg.h),
+                    _buildContent(context),
+                    SizedBox(height: AppSpacing.section.h),
+                    _buildLanguageSelection(context),
+                    SizedBox(height: AppSpacing.touchTarget.h),
+                    _buildCTA(context),
+                    SizedBox(height: AppSpacing.sectionLg.h),
+                    _buildDeviceStatus(context),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -111,7 +116,8 @@ class _WelcomePageState extends State<WelcomePage> {
     final l10n = AppLocalizations.of(context)!;
     // ponytail: clamp hero square to viewport so landscape never crops it.
     final size = MediaQuery.sizeOf(context);
-    final side = math.max(120.0, math.min(312.w, math.min(size.width * 0.85, size.height * 0.5)));
+    final side = math.max(
+        120.0, math.min(312.w, math.min(size.width * 0.85, size.height * 0.5)));
 
     return Container(
       width: side,
@@ -138,7 +144,8 @@ class _WelcomePageState extends State<WelcomePage> {
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md, vertical: AppSpacing.sm),
                   decoration: BoxDecoration(
                     color: cs.surfaceContainerLow,
                     borderRadius: BorderRadius.circular(8.r),
@@ -242,7 +249,8 @@ class _WelcomePageState extends State<WelcomePage> {
                           isSelected: isSelected,
                           isEnabled: true,
                           cs: cs,
-                          onTap: () => ref.read(localeProvider.notifier).setLocale(code),
+                          onTap: () async =>
+                              ref.read(localeProvider.notifier).setLocale(code),
                         );
                       }),
                       _LanguageButton(
@@ -250,7 +258,8 @@ class _WelcomePageState extends State<WelcomePage> {
                         isSelected: false,
                         isEnabled: true,
                         cs: cs,
-                        onTap: () => _showMoreLanguages(context, ref, allOptions, currentLocale, l10n, cs),
+                        onTap: () => _showMoreLanguages(
+                            context, ref, allOptions, currentLocale, l10n, cs),
                       ),
                     ],
                   );
@@ -319,7 +328,8 @@ class _WelcomePageState extends State<WelcomePage> {
     }
 
     final rows = <Widget>[
-      Flexible(child: _StatusItem(
+      Flexible(
+          child: _StatusItem(
         icon: Icons.wifi,
         label: l10n.statusHubStrength,
         value: hubText,
@@ -329,7 +339,8 @@ class _WelcomePageState extends State<WelcomePage> {
     // Hidden entirely when offline or the /stats fetch failed
     final resourceCount = _hubResourceCount;
     if (resourceCount != null) {
-      rows.add(Flexible(child: _StatusItem(
+      rows.add(Flexible(
+          child: _StatusItem(
         icon: Icons.library_books,
         label: l10n.statusHubResources,
         value: l10n.welcomeHubResources(resourceCount),
@@ -372,38 +383,42 @@ class _LanguageButton extends StatelessWidget {
       button: true,
       label: AppLocalizations.of(context)!.semanticsSelectLanguage(label),
       child: GestureDetector(
-      onTap: (isEnabled && onTap != null) ? onTap : null,
-      child: Container(
-        decoration: BoxDecoration(
-          color: isEnabled ? cs.onPrimary : cs.surfaceContainerHighest.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(8.r),
-          border: Border.all(
-            color: isSelected 
-                ? cs.primary 
-                : (isEnabled ? cs.outlineVariant : cs.surfaceContainerHighest),
-            width: isSelected ? 2 : 1,
+        onTap: (isEnabled && onTap != null) ? onTap : null,
+        child: Container(
+          decoration: BoxDecoration(
+            color: isEnabled
+                ? cs.onPrimary
+                : cs.surfaceContainerHighest.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(8.r),
+            border: Border.all(
+              color: isSelected
+                  ? cs.primary
+                  : (isEnabled
+                      ? cs.outlineVariant
+                      : cs.surfaceContainerHighest),
+              width: isSelected ? 2 : 1,
+            ),
+          ),
+          padding: EdgeInsets.symmetric(horizontal: AppSpacing.md.w),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: tt.titleSmall?.copyWith(
+                  color: isSelected
+                      ? cs.primary
+                      : (isEnabled ? cs.onSurfaceVariant : cs.outline),
+                ),
+              ),
+              if (isSelected)
+                Icon(Icons.check_circle, color: cs.primary, size: 18.sp),
+            ],
           ),
         ),
-        padding: EdgeInsets.symmetric(horizontal: AppSpacing.md.w),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: tt.titleSmall?.copyWith(
-                color: isSelected 
-                    ? cs.primary 
-                    : (isEnabled ? cs.onSurfaceVariant : cs.outline),
-              ),
-            ),
-            if (isSelected)
-              Icon(Icons.check_circle, color: cs.primary, size: 18.sp),
-          ],
-        ),
       ),
-    ),
     );
   }
 }
@@ -429,9 +444,10 @@ void _showMoreLanguages(
               ? Icon(Icons.check, color: cs.primary)
               : const SizedBox(width: AppSpacing.xxl),
           title: Text(label),
-          onTap: () {
-            ref.read(localeProvider.notifier).setLocale(code);
-            Navigator.pop(ctx);
+          onTap: () async {
+            final navigator = Navigator.of(ctx);
+            await ref.read(localeProvider.notifier).setLocale(code);
+            if (navigator.mounted) navigator.pop();
           },
         );
       }).toList(),

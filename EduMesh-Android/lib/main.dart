@@ -12,7 +12,8 @@ import 'package:dio/dio.dart' show DioException;
 import 'package:edumesh_android/core/theme/lumina_lite_theme.dart';
 import 'package:edumesh_android/core/theme/theme_provider.dart';
 import 'package:edumesh_android/core/storage/db_helper.dart';
-import 'package:edumesh_android/shared/services/app_icon_service.dart' show setAppIcon;
+import 'package:edumesh_android/shared/services/app_icon_service.dart'
+    show setAppIcon;
 import 'package:edumesh_android/features/auth/presentation/welcome_page.dart';
 import 'package:edumesh_android/features/auth/presentation/profile_picker_page.dart';
 import 'package:edumesh_android/features/auth/data/auth_service.dart';
@@ -101,8 +102,12 @@ void main() async {
     });
   }
 
-  try { ConnectivityService().start(); } catch (_) {}
-  try { ActivityTracker().startAutoSync(); } catch (_) {}
+  try {
+    ConnectivityService().start();
+  } catch (_) {}
+  try {
+    ActivityTracker().startAutoSync();
+  } catch (_) {}
 
   unawaited(_initBackgroundService().onError((_, __) {}));
   _trace('T4 bgservice ${DateTime.now().microsecondsSinceEpoch}');
@@ -152,15 +157,9 @@ void _trace(String message) {
 /// Localizations for the background-service notification strings, resolved
 /// from the persisted app locale without a [BuildContext].
 Future<AppLocalizations> _backgroundL10n() async {
-  String code = 'en';
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('app_locale');
-    if (saved != null && appSupportedLocales.any((l) => l.languageCode == saved)) {
-      code = saved;
-    }
-  } catch (_) {}
-  return lookupAppLocalizations(Locale(code));
+  return lookupAppLocalizations(
+    await loadProfileLocale(refreshPreferences: true),
+  );
 }
 
 @pragma('vm:entry-point')
@@ -182,10 +181,14 @@ Future<void> _onBackgroundStart(ServiceInstance service) async {
     if (pct != null && pct >= 0 && pct <= 100) latestPercent = pct;
   });
 
-  final l10n = await _backgroundL10n();
-
-  Timer.periodic(const Duration(seconds: 30), (_) async {
-    if (service is AndroidServiceInstance) {
+  var notificationUpdateInProgress = false;
+  Future<void> updateNotification() async {
+    if (notificationUpdateInProgress || service is! AndroidServiceInstance) {
+      return;
+    }
+    notificationUpdateInProgress = true;
+    try {
+      final l10n = await _backgroundL10n();
       final content = latestPercent >= 0
           ? l10n.notifDownloading('$latestPercent${l10n.suffixPercent}')
           : l10n.downloadInProgressNotificationContent;
@@ -193,7 +196,14 @@ Future<void> _onBackgroundStart(ServiceInstance service) async {
         title: l10n.downloadInProgressNotificationTitle,
         content: content,
       );
+    } finally {
+      notificationUpdateInProgress = false;
     }
+  }
+
+  await updateNotification();
+  Timer.periodic(const Duration(seconds: 30), (_) {
+    unawaited(updateNotification());
   });
 }
 
@@ -228,7 +238,8 @@ class LuminaApp extends ConsumerWidget {
       builder: (context) {
         return MaterialApp(
           navigatorKey: navigatorKey,
-          onGenerateTitle: (context) => AppLocalizations.of(context)!.materialAppTitle,
+          onGenerateTitle: (context) =>
+              AppLocalizations.of(context)!.materialAppTitle,
           theme: LuminaLiteTheme.lightTheme,
           darkTheme: LuminaLiteTheme.darkTheme,
           themeMode: themeMode,
@@ -251,8 +262,8 @@ class LuminaApp extends ConsumerWidget {
             return child!;
           },
           home: isLoggedIn
-            ? const ConnectionGate(child: AppShell())
-            : const WelcomePage(),
+              ? const ConnectionGate(child: AppShell())
+              : const WelcomePage(),
         );
       },
     );
