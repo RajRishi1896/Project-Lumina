@@ -23,9 +23,9 @@ router = APIRouter()
 
 @router.get("/api/courses/{course_id}/quiz/{resource_id}", response_model=dict,
             summary="Get quiz JSON",
-            description="Returns quiz questions and a separate _answer_key for offline grading. Requires enrollment; synchronized submissions are independently graded by the server.",
+            description="Returns quiz questions and a separate _answer_key for offline grading. Requires enrollment in a published course; synchronized submissions are independently graded by the server.",
             tags=["Courses"],
-            responses={401: {"description": "Unauthorized"}, 403: {"description": "Not enrolled"}, 404: {"description": "Quiz not found"}})
+            responses={401: {"description": "Unauthorized"}, 403: {"description": "Not enrolled"}, 404: {"description": "Course unpublished or quiz not found"}})
 async def get_quiz(course_id: str, resource_id: str, student_id: str = Depends(verify_student)):
     """Return a course quiz with display questions and offline answer keys."""
     enrolled = await db_fetch_one(
@@ -34,6 +34,12 @@ async def get_quiz(course_id: str, resource_id: str, student_id: str = Depends(v
     )
     if not enrolled:
         raise HTTPException(status_code=403, detail="Enrollment required to access quizzes.")  # i18n: user-facing error message
+
+    course = await db_fetch_one(
+        "SELECT id FROM courses WHERE id = ? AND published = 1", (course_id,),
+    )
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found or not published.")
 
     quiz_path = os.path.join(COURSES_DIR, course_id, f"quiz_{resource_id}.json")
 

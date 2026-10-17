@@ -21,7 +21,7 @@ router = APIRouter()
 
 @router.get("/api/quiz-resource/{resource_id}",
             summary="Get standalone quiz JSON", tags=["Quizzes"],
-            description="Returns quiz questions and a separate _answer_key for offline grading. Legacy flat-format quizzes are wrapped; the server independently grades synchronized submissions.",
+            description="Returns approved quiz questions and a separate _answer_key for offline grading. Recycled quizzes return 404. Legacy flat-format quizzes are wrapped; the server independently grades synchronized submissions.",
             response_model=dict,
             responses={200: {"description": "Quiz JSON"}, 404: {"description": "Quiz resource not found"}})
 async def get_quiz_resource(resource_id: str, user: str = Depends(verify_user)):
@@ -35,7 +35,10 @@ async def get_quiz_resource(resource_id: str, user: str = Depends(verify_user)):
     ``.json`` for legacy quizzes).  Legacy flat format (no ``"quiz"``
     wrapper) is automatically wrapped for consistent client parsing.
     """
-    resource = await db_fetch_one("SELECT filename FROM resources WHERE id = ? AND resource_type = 'quiz'", (resource_id,))
+    resource = await db_fetch_one(
+        "SELECT filename FROM resources WHERE id = ? AND resource_type = 'quiz' AND status = 'approved'",
+        (resource_id,),
+    )
     if not resource:
         raise HTTPException(status_code=404, detail="Quiz resource not found.")
 

@@ -1,4 +1,5 @@
 ﻿"""Regression: Save Draft must unpublish a published course via PUT."""
+import sqlite3
 import uuid
 
 import pytest
@@ -176,6 +177,77 @@ async def test_enroll_unenroll_roundtrip(admin_client, client):
     assert r.status_code == 404
     count = (await db_fetch_one("SELECT enrollment_count FROM courses WHERE id = ?", (cid,)))["enrollment_count"]
     assert count == 0
+
+
+@pytest.mark.asyncio
+async def test_enroll_rolls_back_when_counter_update_fails(admin_client, client):
+    """A failed enrollment-count update must roll back the new enrollment."""
+    from app.async_db import db_exec, db_fetch_one
+
+    r = await admin_client.post("/api/teacher/courses", json={
+        "title": "Enrollment Atomicity", "subject": "General", "grade": 5, "language": "en"})
+    assert r.status_code == 200, r.text
+    course_id = r.json()["id"]
+    await db_exec(
+        "INSERT INTO course_resources (id, course_id, resource_type, title, position) VALUES (?, ?, 'textbook', 'Ch 1', 0)",
+        ("RES-enroll-atomicity", course_id))
+    assert (await admin_client.post(f"/api/teacher/courses/{course_id}/publish")).is_success
+    student_id, token = await _make_student("stu_enroll_atomicity")
+    await db_exec("""
+        CREATE TRIGGER fail_enrollment_count
+        BEFORE UPDATE OF enrollment_count ON courses
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated counter failure');
+        END
+    """)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await client.post(f"/api/courses/{course_id}/enroll", headers=_auth(token))
+
+    assert await db_fetch_one(
+        "SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?",
+        (student_id, course_id),
+    ) is None
+    count = await db_fetch_one(
+        "SELECT enrollment_count FROM courses WHERE id = ?", (course_id,))
+    assert count["enrollment_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_unenroll_rolls_back_when_counter_update_fails(admin_client, client):
+    """A failed count decrement must leave the enrollment row intact."""
+    from app.async_db import db_exec, db_fetch_one
+
+    r = await admin_client.post("/api/teacher/courses", json={
+        "title": "Unenrollment Atomicity", "subject": "General", "grade": 5, "language": "en"})
+    assert r.status_code == 200, r.text
+    course_id = r.json()["id"]
+    await db_exec(
+        "INSERT INTO course_resources (id, course_id, resource_type, title, position) VALUES (?, ?, 'textbook', 'Ch 1', 0)",
+        ("RES-unenroll-atomicity", course_id))
+    assert (await admin_client.post(f"/api/teacher/courses/{course_id}/publish")).is_success
+    student_id, token = await _make_student("stu_unenroll_atomicity")
+    assert (await client.post(
+        f"/api/courses/{course_id}/enroll", headers=_auth(token))).status_code == 200
+    await db_exec("""
+        CREATE TRIGGER fail_enrollment_count_decrement
+        BEFORE UPDATE OF enrollment_count ON courses
+        WHEN NEW.enrollment_count < OLD.enrollment_count
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated counter failure');
+        END
+    """)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await client.delete(f"/api/courses/{course_id}/enroll", headers=_auth(token))
+
+    assert await db_fetch_one(
+        "SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?",
+        (student_id, course_id),
+    ) is not None
+    count = await db_fetch_one(
+        "SELECT enrollment_count FROM courses WHERE id = ?", (course_id,))
+    assert count["enrollment_count"] == 1
 
 
 @pytest.mark.asyncio

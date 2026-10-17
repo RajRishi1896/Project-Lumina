@@ -607,6 +607,7 @@ async def test_standalone_quiz_update_uses_legacy_stored_filename(client, admin_
 @pytest.mark.asyncio
 async def test_soft_delete_keeps_quiz_history_until_recycle_purge(client, admin_client):
     """Recycled quizzes retain queued-attempt history until their hard purge."""
+    _, token = await _make_student("recycled_quiz_student")
     rid = await _seed_standalone_quiz()
     updated = await admin_client.put(
         f"/api/teacher/quiz-resource/{rid}",
@@ -625,8 +626,11 @@ async def test_soft_delete_keeps_quiz_history_until_recycle_purge(client, admin_
     )
     assert history["n"] == 1
 
+    quiz_url = f"/api/quiz-resource/{rid}"
+    assert (await client.get(quiz_url, headers=_auth(token))).status_code == 200
     deleted = await admin_client.delete(f"/teacher/resources/{rid}")
     assert deleted.status_code == 200, deleted.text
+    assert (await client.get(quiz_url, headers=_auth(token))).status_code == 404
     retained = await db_fetch_one(
         "SELECT COUNT(*) AS n FROM quiz_versions WHERE course_id = '' AND resource_id = ?",
         (rid,),
@@ -708,13 +712,23 @@ async def test_sync_progress_unenrolled_course_404(client):
 
 
 @pytest.mark.asyncio
-async def test_course_detail_unpublished_404(client):
-    """Students must not see detail for unpublished courses."""
+async def test_course_detail_unpublished_404(client, admin_client):
+    """Unpublishing hides course detail and quizzes from enrolled students."""
     _, token = await _make_student("stu_d")
-    cid = await _seed_course(published=0)
+    cid = await _seed_course()
+    rid = await _seed_course_quiz(cid)
+    assert (await client.post(
+        f"/api/courses/{cid}/enroll", headers=_auth(token),
+    )).status_code == 200
+    quiz_url = f"/api/courses/{cid}/quiz/{rid}"
+    assert (await client.get(quiz_url, headers=_auth(token))).status_code == 200
+    assert (await admin_client.post(
+        f"/api/teacher/courses/{cid}/publish",
+    )).json()["published"] == 0
 
     resp = await client.get(f"/api/courses/{cid}", headers=_auth(token))
     assert resp.status_code == 404
+    assert (await client.get(quiz_url, headers=_auth(token))).status_code == 404
 
 
 @pytest.mark.asyncio
