@@ -22,9 +22,12 @@ import httpx
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLASHCARD_JOURNEY = "flashcard submission survives hub outage and database reopen then replays"
+QUIZ_JOURNEY = "downloaded quiz keeps graded attempts online and replays offline answers"
 PROFILE_JOURNEY_NAMES = (
     "profile switch keeps a real downloaded lesson isolated and available offline",
     FLASHCARD_JOURNEY,
+    QUIZ_JOURNEY,
+    "completed course can be left offline without returning after reconnect",
     "Android SQLite keeps ZIM identity and cached local service mappings",
 )
 VIDEO_COURSE_JOURNEY = (
@@ -114,6 +117,27 @@ def seed_video_course(hub: LiveHub, video_path: Path) -> tuple[str, str, str]:
         response.raise_for_status()
 
     return course_id, resource_ids[0], resource_ids[1]
+
+
+def seed_quiz(hub: LiveHub) -> str:
+    """Publish a quiz through the real teacher API."""
+    with httpx.Client(
+        base_url=hub.url, timeout=15, trust_env=False, verify=_hub_ca(hub)
+    ) as client:
+        client.post("/token", data={
+            "username": "admin", "password": "lumina2026",
+        }).raise_for_status()
+        response = client.post("/api/teacher/quiz-resource", json={
+            "title": "E2E quiz", "subject": "General", "grade": "9",
+            "pass_threshold": 0.5, "shuffle_mode": "none",
+            "questions": [{
+                "id": "next-number", "type": "mcq",
+                "question": "Which number comes after 3?",
+                "options": ["4", "14"], "correct_answer": 0,
+            }],
+        })
+        response.raise_for_status()
+        return response.json()["id"]
 
 
 def make_video_fixture(ffmpeg: str, destination: Path) -> None:
@@ -300,6 +324,8 @@ def main() -> None:
                     "LUMINA_E2E_RESOURCE_ID": resource_id,
                     "LUMINA_E2E_RESOURCE_TITLE": "E2E offline lesson",
                 }
+                if arguments.plain_name is None or arguments.plain_name in QUIZ_JOURNEY:
+                    defines["LUMINA_E2E_QUIZ_ID"] = seed_quiz(hub)
                 journeys = []
                 if "integration_test/profile_offline_workflow_test.dart" in journey_files:
                     journeys.append(

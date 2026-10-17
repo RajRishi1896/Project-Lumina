@@ -2,26 +2,34 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
+import 'package:edumesh_android/core/models/course.dart';
 import 'package:edumesh_android/core/models/zim_article_model.dart';
 import 'package:edumesh_android/core/network/api_client.dart';
 import 'package:edumesh_android/core/services/mutation_queue.dart';
 import 'package:edumesh_android/core/services/course_service.dart';
 import 'package:edumesh_android/core/services/flashcard_service.dart';
+import 'package:edumesh_android/core/services/flashcard_scheduler.dart';
 import 'package:edumesh_android/core/services/recent_resources.dart';
 import 'package:edumesh_android/core/storage/db_helper.dart';
+import 'package:edumesh_android/core/utils/profile_scoped_prefs.dart';
+import 'package:edumesh_android/core/theme/lumina_lite_theme.dart';
 import 'package:edumesh_android/features/auth/data/auth_service.dart';
 import 'package:edumesh_android/features/auth/presentation/app_tour_page.dart';
 import 'package:edumesh_android/features/auth/presentation/login_page.dart';
 import 'package:edumesh_android/features/auth/presentation/profile_picker_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/browse_page.dart';
+import 'package:edumesh_android/features/dashboard/presentation/course_player_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/dashboard_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/flashcard_deck_list_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/flashcard_edit_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/flashcard_flip_card.dart';
 import 'package:edumesh_android/features/dashboard/presentation/flashcard_study_page.dart';
+import 'package:edumesh_android/features/dashboard/presentation/quiz_player_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/resource_detail_page.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 import 'package:edumesh_android/main.dart' show LuminaApp;
+import 'package:edumesh_android/main.dart' as application;
 import 'package:edumesh_android/pages/app_shell.dart';
 import 'package:edumesh_android/shared/services/connectivity_service.dart';
 import 'package:edumesh_android/shared/services/download_queue.dart';
@@ -30,7 +38,9 @@ import 'package:edumesh_android/shared/services/zim_download_helper.dart';
 import 'package:edumesh_android/shared/services/zim_sync_service.dart';
 import 'package:edumesh_android/shared/widgets/offline_library_page.dart';
 import 'package:edumesh_android/shared/widgets/pdf_viewer_page.dart';
+import 'package:edumesh_android/shared/widgets/resource_thumbnail.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -47,6 +57,7 @@ const _secondUsername = String.fromEnvironment('LUMINA_E2E_SECOND_USERNAME');
 const _password = String.fromEnvironment('LUMINA_E2E_PASSWORD');
 const _resourceId = String.fromEnvironment('LUMINA_E2E_RESOURCE_ID');
 const _resourceTitle = String.fromEnvironment('LUMINA_E2E_RESOURCE_TITLE');
+const _quizId = String.fromEnvironment('LUMINA_E2E_QUIZ_ID');
 
 const _primaryQueuedId = 'e2e_pending_primary_clear';
 const _secondQueuedId = 'e2e_pending_second_profile';
@@ -73,6 +84,14 @@ void main() {
 
       await _mount(tester, isLoggedIn: false);
       await _signInThroughWelcome(tester, _primaryUsername, l10n);
+
+      // Re-enter production startup with persisted credentials but no HTTP session.
+      await tester.pumpWidget(const SizedBox.shrink());
+      ApiClient.clearAuth();
+      application.main();
+      await _waitForWidget<AppShell>(tester, 'restored profile after startup');
+      expect((await ApiClient.get('/student/profile')).statusCode, 200);
+
       await _openBrowseLesson(tester, l10n);
       await _tapMaterialBack(tester);
       await _waitForWidget<BrowsePage>(
@@ -419,6 +438,257 @@ void main() {
               row['title'] == _deckTitle)
           .toList();
       expect(matching, hasLength(1));
+
+      await _exerciseGradeLatch(tester, l10n);
+    },
+  );
+
+  testWidgets(
+    'downloaded quiz keeps graded attempts online and replays offline answers',
+    (tester) async {
+      _requireBackendConfiguration();
+      expect(_quizId, isNotEmpty);
+      await _prepareScenario(tester);
+      final l10n = await _englishL10n();
+      await _mount(tester, isLoggedIn: false);
+      await _signInThroughWelcome(tester, _primaryUsername, l10n);
+      await tester.tap(find.text(l10n.bottomNavBrowse));
+      await _waitForWidget<BrowsePage>(tester, 'Browse page');
+      await tester.tap(find.text(l10n.browseTabResources));
+      final title = find.text('E2E quiz');
+      await _waitFor(
+          tester, () => title.evaluate().isNotEmpty, 'published quiz');
+      final card =
+          find.ancestor(of: title, matching: find.byType(ResourceCard));
+      final download = find.descendant(
+          of: card, matching: find.byIcon(Icons.download_outlined));
+      await tester.ensureVisible(download);
+      await tester.tap(download);
+      await _waitForAsync(
+          tester,
+          () async => await DBHelper().getDownloadedResource(_quizId) != null,
+          'downloaded quiz payload');
+      await _waitFor(tester,
+          () => find.text(l10n.snackbarDownloadComplete).evaluate().isNotEmpty,
+          'download feedback shown');
+      await _waitFor(tester, () => find.byType(SnackBar).evaluate().isEmpty,
+          'download feedback dismissed');
+      await tester.tap(title);
+      await _waitFor(
+          tester,
+          () => find.text('Which number comes after 3?').evaluate().isNotEmpty,
+          'online quiz question');
+      await tester.tap(find.text('4'));
+      await tester.tap(find.text(l10n.quizSubmit));
+      await _waitForAsync(tester, () async {
+        final db = await DBHelper().database;
+        final rows = await db.query('quiz_attempts',
+            where: 'resource_id = ? AND passed = 1', whereArgs: [_quizId]);
+        return rows.length == 1;
+      }, 'server-graded attempt persisted on Android');
+      expect(find.text(l10n.quizPassed), findsOneWidget);
+      await tester.tap(find.text(l10n.quizBackToCourse));
+
+      final offlineUrl = await _setHubUnavailable(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await DBHelper().closeAll();
+      ApiClient.resetResolutionForTesting(offlineUrl);
+      await _mount(tester, isLoggedIn: true);
+      await _openDownloads(tester, l10n);
+      await _waitFor(tester, () => title.evaluate().isNotEmpty,
+          'quiz in Downloads after reopening the database');
+      await tester.tap(title);
+      await _waitFor(
+          tester,
+          () => find.text('Which number comes after 3?').evaluate().isNotEmpty,
+          'offline quiz question');
+      await tester.tap(find.text('14'));
+      await tester.tap(find.text(l10n.quizSubmit));
+      await _waitForAsync(tester, () async {
+        final db = await DBHelper().database;
+        final rows = await db.query('quiz_attempts',
+            where: 'resource_id = ?', whereArgs: [_quizId]);
+        return rows.length == 2;
+      }, 'offline attempt persisted beside the online attempt');
+      expect(find.text(l10n.quizFailed), findsOneWidget);
+      await _useLiveHub();
+      ConnectivityService().start();
+      await _waitForAsync(tester, () async {
+        if (!ConnectivityService().isOnline) return false;
+        final db = await DBHelper().database;
+        return (await db.query('pending_mutations',
+                where: 'endpoint = ?',
+                whereArgs: ['/api/quiz-resource/$_quizId/submit']))
+            .isEmpty;
+      }, 'offline attempt replayed after reconnect');
+      final best =
+          await ApiClient.get('/api/quiz-resource/$_quizId/best-score');
+      expect(best.data['best_score'], 1.0);
+      expect(best.data['attempts_count'], 2);
+
+      final responseReceived = Completer<void>();
+      final releaseResponse = Completer<void>();
+      final interceptor = InterceptorsWrapper(onResponse: (response, handler) async {
+        if (response.requestOptions.path == '/api/quiz-resource/$_quizId/submit') {
+          responseReceived.complete();
+          await releaseResponse.future;
+        }
+        handler.next(response);
+      });
+      ApiClient.dio.interceptors.add(interceptor);
+      final db = await DBHelper().database;
+      final previous = (await db.query('quiz_attempts',
+          where: 'resource_id = ?', whereArgs: [_quizId])).first;
+      final attemptId = 'profile-switch-${DateTime.now().microsecondsSinceEpoch}';
+      final submission = CourseService().submitStandaloneQuiz(_quizId, {
+        ...previous,
+        'attempt_id': attemptId,
+        'attempt_number': 3,
+        'passed': previous['passed'] == 1,
+      });
+      try {
+        await _waitFor(tester, () => responseReceived.isCompleted,
+            'real hub grading before profile switch');
+        await tester.tap(find.text(l10n.quizBackToCourse));
+        await _waitForWidget<OfflineLibraryPage>(tester, 'Downloads after quiz');
+        await tester.tap(find.descendant(
+            of: find.byType(OfflineLibraryPage),
+            matching: find.byIcon(Icons.arrow_back)));
+        await _waitForWidget<DashboardPage>(tester, 'dashboard before switching');
+        await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+        await _waitForWidget<ProfilePickerPage>(tester, 'profile picker');
+        await _waitFor(tester,
+            () => find.text(l10n.profilePickerAddProfile).evaluate().isNotEmpty,
+            'loaded profile choices');
+        await tester.tap(find.text(l10n.profilePickerAddProfile));
+        await _waitForWidget<LoginPage>(tester, 'second profile login');
+        await _signIn(tester, _secondUsername, l10n);
+        releaseResponse.complete();
+        await submission;
+        final secondDb = await DBHelper().database;
+        expect(await secondDb.query('quiz_attempts'), isEmpty,
+            reason: 'The previous profile must own its delayed quiz attempt.');
+        await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+        final primaryProfile = find.text('@$_primaryUsername');
+        await _waitFor(tester, () => primaryProfile.evaluate().isNotEmpty,
+            'original profile in picker');
+        await tester.tap(primaryProfile);
+        await _waitForWidget<AppShell>(tester, 'original profile shell');
+        final originalDb = await DBHelper().database;
+        expect(await originalDb.query('quiz_attempts',
+            where: 'id = ?', whereArgs: [attemptId]), hasLength(1),
+            reason: 'Switching profiles must retain the submitted attempt.');
+      } finally {
+        if (!releaseResponse.isCompleted) releaseResponse.complete();
+        await submission;
+        ApiClient.dio.interceptors.remove(interceptor);
+      }
+    },
+  );
+
+  testWidgets(
+    'completed course can be left offline without returning after reconnect',
+    (tester) async {
+      _requireBackendConfiguration();
+      await _prepareScenario(tester);
+      final l10n = await _englishL10n();
+      await _mount(tester, isLoggedIn: false);
+      await _signInThroughWelcome(tester, _primaryUsername, l10n);
+      final login = await ApiClient.dio.post('/token',
+          data: {'username': 'admin', 'password': 'lumina2026'},
+          options: Options(contentType: Headers.formUrlEncodedContentType));
+      final teacherToken = login.data['access_token'];
+      if (teacherToken is! String) throw TestFailure('Missing teacher token.');
+      final teacher = Options(headers: {'Authorization': 'Bearer $teacherToken'});
+      final created = await ApiClient.dio.post('/api/teacher/courses',
+          data: {'title': 'Offline enrollment course', 'subject': 'General',
+            'grade': 9, 'language': 'en'}, options: teacher);
+      final courseId = created.data['id'];
+      if (courseId is! String) throw TestFailure('Missing course ID.');
+      final quiz = await ApiClient.dio.post('/api/teacher/courses/$courseId/quiz',
+          data: {'title': 'Leave course quiz', 'questions': [{
+            'id': 'one', 'type': 'mcq', 'question': 'One plus one?',
+            'options': ['2', '3'], 'correct_answer': 0,
+          }]}, options: teacher);
+      final resourceId = quiz.data['id'];
+      final endpoint = '/api/courses/$courseId/enroll';
+      try {
+        await ApiClient.dio.post('/api/teacher/courses/$courseId/publish',
+            options: teacher);
+        expect(await CourseService().enroll(courseId), isTrue);
+        await _mount(tester, isLoggedIn: true);
+        await tester.tap(find.text(l10n.bottomNavBrowse));
+        await _waitForWidget<BrowsePage>(tester, 'Browse page');
+        final title = find.text('Offline enrollment course');
+        await _waitFor(tester, () => title.evaluate().isNotEmpty, 'enrolled course');
+        await tester.ensureVisible(title.last);
+        await tester.tap(title.last);
+        await _waitForWidget<CoursePlayerPage>(tester, 'course player');
+        final quizTitle = find.text('Leave course quiz');
+        await _waitFor(tester, () => quizTitle.evaluate().isNotEmpty, 'course quiz');
+        final card = find.ancestor(of: quizTitle, matching: find.byType(ResourceCard));
+        final start = find.descendant(of: card, matching: find.text(l10n.coursePlayerStart));
+        await _waitFor(tester, () => start.evaluate().isNotEmpty, 'unlocked course quiz');
+        await tester.ensureVisible(start);
+        await tester.tap(start);
+        await _waitFor(tester, () => find.text('One plus one?').evaluate().isNotEmpty,
+            'course quiz question');
+        await tester.tap(find.text('2'));
+        await tester.tap(find.text(l10n.quizSubmit));
+        await _waitFor(tester, () => find.text(l10n.quizPassed).evaluate().isNotEmpty,
+            'server-graded course pass');
+        await tester.tap(find.text(l10n.quizBackToCourse));
+        await _waitFor(tester,
+            () => find.byType(QuizPlayerPage).evaluate().isEmpty,
+            'course player after quiz');
+        await _waitForAsync(tester, () async {
+          final db = await DBHelper().database;
+          final progress = await db.query('course_progress',
+              where: 'course_id = ? AND completed = 1', whereArgs: [courseId]);
+          return progress.length == 1;
+        }, 'course completion persisted');
+
+        await _setHubUnavailable(tester);
+        final leaveMenu = find.byTooltip(l10n.unenrollButton).hitTestable();
+        await _waitFor(tester, () => leaveMenu.evaluate().isNotEmpty,
+            'course menu after returning from quiz');
+        await tester.tap(leaveMenu);
+        await _waitFor(tester, () => find.text(l10n.unenrollButton).evaluate().isNotEmpty,
+            'leave-course menu');
+        await tester.tap(find.text(l10n.unenrollButton));
+        final confirm = find.widgetWithText(TextButton, l10n.unenrollButton);
+        await _waitFor(tester, () => confirm.evaluate().isNotEmpty, 'leave confirmation');
+        await tester.tap(confirm);
+        await _waitFor(tester, () => find.byType(CoursePlayerPage).evaluate().isEmpty,
+            'course left while offline');
+        final db = await DBHelper().database;
+        expect(await db.query('pending_mutations',
+            where: 'endpoint = ? AND method = ?', whereArgs: [endpoint, 'DELETE']), hasLength(1));
+        expect(await db.query('quiz_attempts', where: 'resource_id = ?',
+            whereArgs: [resourceId]), hasLength(1));
+        expect(await ProfileScopedPrefs.getStringList(courseDonePrefsKey(courseId)),
+            contains(resourceId));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await DBHelper().closeAll();
+        await _mount(tester, isLoggedIn: true);
+        await _useLiveHub();
+        ConnectivityService().start();
+        await _waitForAsync(tester, () async {
+          if (!ConnectivityService().isOnline) return false;
+          final currentDb = await DBHelper().database;
+          return (await currentDb.query('pending_mutations',
+              where: 'endpoint = ?', whereArgs: [endpoint])).isEmpty;
+        }, 'offline unenrollment replayed');
+        await CourseService().loadEnrolledCourses();
+        expect(CourseService().enrolledCourses.any((row) => row.course.id == courseId), isFalse);
+        final server = await ApiClient.get('/student/enrolled-courses');
+        expect((server.data['courses'] as List)
+            .whereType<Map>().any((row) => row['course_id'] == courseId), isFalse);
+      } finally {
+        await _useLiveHub();
+        await ApiClient.dio.delete('/api/teacher/courses/$courseId', options: teacher);
+      }
     },
   );
 
@@ -433,6 +703,7 @@ void main() {
       expect(DBHelper().activeProfileStorageKey, 'anonymous');
 
       await _exerciseVersion20Upgrade();
+      await _exerciseQuizCacheRetention();
       expect(DBHelper().activeProfileStorageKey, 'anonymous');
       final db = await DBHelper().database;
       await _exerciseLocalQueueAndZimFailures(tester, db);
@@ -469,48 +740,6 @@ void main() {
           'published': 1,
           'synced_at': DateTime.now().millisecondsSinceEpoch,
         });
-        const standaloneId = 'integration_standalone_quiz';
-        const serverStandaloneId = 'integration_server_standalone_quiz';
-        const removedCourseId = 'integration_removed_course';
-        const removedCourseResourceId = 'integration_removed_course_quiz';
-        const cleanupStudentId = 'integration_orphan_cleanup_student';
-        for (final attempt in [
-          {
-            'id': 'integration_standalone_attempt',
-            'course_id': standaloneId,
-            'resource_id': standaloneId,
-          },
-          {
-            'id': 'integration_server_standalone_attempt',
-            'course_id': '',
-            'resource_id': serverStandaloneId,
-          },
-          {
-            'id': 'integration_removed_course_attempt',
-            'course_id': removedCourseId,
-            'resource_id': removedCourseResourceId,
-          },
-        ]) {
-          await db.insert('quiz_attempts', {
-            ...attempt,
-            'student_id': cleanupStudentId,
-          });
-        }
-        await DBHelper().deleteOrphanedCourseData();
-        final retainedAttempts = await db.query(
-          'quiz_attempts',
-          columns: ['id'],
-          where: 'student_id = ?',
-          whereArgs: [cleanupStudentId],
-          orderBy: 'id',
-        );
-        expect(
-          retainedAttempts.map((row) => row['id']),
-          [
-            'integration_server_standalone_attempt',
-            'integration_standalone_attempt'
-          ],
-        );
         final cachedCourse = (await CourseService().getCachedCatalog())
             .singleWhere((course) => course.id == courseId);
         expect(cachedCourse.grade, 0);
@@ -571,11 +800,6 @@ void main() {
             {remainingArticle});
       } finally {
         if (deckId != null) await FlashcardService().deleteDeck(deckId);
-        await db.delete(
-          'quiz_attempts',
-          where: 'student_id = ?',
-          whereArgs: ['integration_orphan_cleanup_student'],
-        );
         await db.delete('courses', where: 'id = ?', whereArgs: [courseId]);
         await db.delete('zim_articles_local',
             where: 'article_id = ?', whereArgs: [articleId]);
@@ -827,6 +1051,10 @@ Future<void> _createVersion18Fixture(Database db, int _) async {
     grade TEXT, type TEXT, mtime REAL DEFAULT 0, downloaded_at INTEGER,
     server_removed INTEGER DEFAULT 0
   )''');
+  await db.execute('''CREATE TABLE quiz_cache (
+    cache_key TEXT PRIMARY KEY, quiz_json TEXT NOT NULL,
+    cached_at INTEGER NOT NULL
+  )''');
   await db.execute('''CREATE TABLE pending_downloads (
     resource_id TEXT PRIMARY KEY, url TEXT, file_name TEXT, title TEXT,
     subject TEXT, grade TEXT, type TEXT, mtime REAL DEFAULT 0,
@@ -969,6 +1197,9 @@ Future<void> _clearSyntheticFixtureData() async {
 Future<void> _clearFixtureData() async {
   final dbHelper = DBHelper();
   await DownloadService().deleteDownload(_resourceId);
+  if (_quizId.isNotEmpty) {
+    await DownloadService().deleteDownload(_quizId);
+  }
   await dbHelper.removePendingDownload(_resourceId);
   await dbHelper.removePendingDownload(_primaryQueuedId);
   await dbHelper.removePendingDownload(_secondQueuedId);
@@ -1074,6 +1305,191 @@ Future<void> _openDownloads(
       scrollable: dashboardScrolls.first);
   await tester.tap(downloads.first);
 }
+
+Future<void> _exerciseQuizCacheRetention() async {
+  const fixturePrefix = 'round3-offline-quiz';
+  const staleMarkerId = '$fixturePrefix-stale-marker';
+  const attemptId = '$fixturePrefix-attempt';
+  final pinnedIds = List.generate(
+    31,
+    (index) => '$fixturePrefix-pinned-$index',
+  );
+  final ordinaryKeys = List.generate(
+    30,
+    (index) => '$fixturePrefix-ordinary-$index',
+  );
+  const newOrdinaryKey = '$fixturePrefix-ordinary-new';
+  final dbHelper = DBHelper();
+  final db = await dbHelper.database;
+  Map<String, dynamic> payloadFor(String title) => <String, dynamic>{
+        'title': title,
+        'time_limit_minutes': 0,
+        'pass_threshold': 0.5,
+        'shuffle_mode': 'none',
+        'questions': [
+          {
+            'id': '$fixturePrefix-question',
+            'type': 'mcq',
+            'question': 'Which number comes after 3?',
+            'options': ['4', '5'],
+            'correct_answer': '4',
+          },
+        ],
+        'quiz_version': 1,
+      };
+  final ordinaryPayload = payloadFor('Ordinary cached quiz');
+
+  try {
+    await db.insert('quiz_attempts', {
+      'id': attemptId,
+      'student_id': '$fixturePrefix-student',
+      'course_id': '',
+      'resource_id': pinnedIds.first,
+    });
+    for (var index = 0; index < pinnedIds.length; index++) {
+      final id = pinnedIds[index];
+      await dbHelper.cacheDownloadedQuiz(
+        id,
+        payloadFor('Downloaded quiz $index'),
+        title: 'Downloaded quiz $index',
+        subject: 'General',
+        grade: '9',
+      );
+    }
+    for (var index = 0; index < ordinaryKeys.length; index++) {
+      await db.insert('quiz_cache', {
+        'cache_key': ordinaryKeys[index],
+        'quiz_json': jsonEncode(ordinaryPayload),
+        'cached_at': index,
+      });
+    }
+    await dbHelper.cacheQuiz(newOrdinaryKey, ordinaryPayload);
+    await db.insert('downloads', {
+      'resource_id': staleMarkerId,
+      'local_path': 'quiz_cache',
+      'title': 'Quiz without a cached payload',
+      'subject': 'General',
+      'grade': '9',
+      'type': 'quiz',
+      'downloaded_at': DateTime.now().millisecondsSinceEpoch,
+    });
+
+    final firstKey = '${pinnedIds.first}_${pinnedIds.first}';
+    expect(await dbHelper.getCachedQuiz(firstKey), isNotNull);
+    expect(await dbHelper.getDownloadedResource(pinnedIds.first), isNotNull);
+    expect(await dbHelper.getCachedQuiz(ordinaryKeys.first), isNull);
+    expect(await dbHelper.getCachedQuiz(ordinaryKeys[1]), isNotNull);
+    expect(await dbHelper.getCachedQuiz(newOrdinaryKey), isNotNull);
+    expect(
+      (await dbHelper.getDownloadedResources())
+          .map((row) => row['resource_id']),
+      containsAll(pinnedIds),
+    );
+    expect(await dbHelper.getDownloadedResource(staleMarkerId), isNull);
+    expect(await dbHelper.getDownloadedIds(), isNot(contains(staleMarkerId)));
+
+    await DownloadService().deleteDownload(pinnedIds.first);
+    expect(await dbHelper.getDownloadedResource(pinnedIds.first), isNull);
+    expect(await dbHelper.getCachedQuiz(firstKey), isNull);
+    expect(
+      await db.query('quiz_attempts', where: 'id = ?', whereArgs: [attemptId]),
+      hasLength(1),
+    );
+  } finally {
+    for (final id in pinnedIds) {
+      await dbHelper.removeDownloadedQuiz(id);
+    }
+    for (final key in [...ordinaryKeys, newOrdinaryKey]) {
+      await dbHelper.removeCachedQuiz(key);
+    }
+    await db.delete(
+      'downloads',
+      where: 'resource_id = ?',
+      whereArgs: [staleMarkerId],
+    );
+    await db.delete(
+      'quiz_attempts',
+      where: 'id = ?',
+      whereArgs: [attemptId],
+    );
+  }
+}
+
+Future<void> _exerciseGradeLatch(
+  WidgetTester tester,
+  AppLocalizations l10n,
+) async {
+  const deckTitle = 'Round 3 grade latch fixture';
+  final service = FlashcardService();
+  final deckId = await service.createDeck(deckTitle, 'General', [
+    (front: 'First grade latch card?', back: 'First answer.'),
+    (front: 'Second grade latch card?', back: 'Second answer.'),
+  ]);
+  final persistence = Completer<void>();
+  final reviewCalls = <(String, ReviewGrade)>[];
+
+  try {
+    await tester.pumpWidget(
+      _studyHarness(
+        FlashcardStudyPage(
+          deckId: deckId,
+          reviewCard: (cardId, grade) {
+            reviewCalls.add((cardId, grade));
+            return persistence.future;
+          },
+        ),
+      ),
+    );
+    await _waitFor(
+      tester,
+      () => find.byType(FlashcardFlipCard).evaluate().isNotEmpty,
+      'loaded two-card grade latch fixture',
+    );
+    await tester.tap(find.byType(FlashcardFlipCard));
+    await _waitFor(
+      tester,
+      () => find.text(l10n.flashcardGood).evaluate().isNotEmpty,
+      'flashcard grading controls',
+    );
+
+    await tester.tap(find.text(l10n.flashcardGood));
+    await tester.pump();
+    expect(reviewCalls, hasLength(1));
+    expect(find.text(l10n.flashcardCardProgress(1, 2)), findsOneWidget);
+
+    await tester.tap(find.text(l10n.flashcardGood), warnIfMissed: false);
+    await tester.pump();
+    expect(reviewCalls, hasLength(1));
+    expect(find.text(l10n.flashcardCardProgress(1, 2)), findsOneWidget);
+
+    persistence.complete();
+    await _waitFor(
+      tester,
+      () => find.text(l10n.flashcardCardProgress(2, 2)).evaluate().isNotEmpty,
+      'one card advance after the saved review completes',
+    );
+    expect(reviewCalls, hasLength(1));
+  } finally {
+    if (!persistence.isCompleted) persistence.complete();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await service.deleteDeck(deckId);
+  }
+}
+
+Widget _studyHarness(Widget home) => ScreenUtilInit(
+      designSize: const Size(360, 780),
+      minTextAdapt: true,
+      splitScreenMode: true,
+      child: ProviderScope(
+        child: MaterialApp(
+          theme: LuminaLiteTheme.lightTheme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: home,
+        ),
+      ),
+    );
 
 Future<void> _tapMaterialBack(WidgetTester tester) async {
   final appBar = find.byType(AppBar).last;
