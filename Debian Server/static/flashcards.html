@@ -317,8 +317,7 @@
         }
 
         /**
-         * Persist the editor's deck: POST/PUT the deck metadata, then PUT its
-         * cards. Reloads the deck list on success.
+         * Persist deck metadata and cards with one atomic API request.
          */
         async function saveDeck() {
             const title = document.getElementById('deckTitle').value.trim();
@@ -331,17 +330,13 @@
             }
             try {
                 const headers = { 'Content-Type': 'application/json' };
+                const body = JSON.stringify({title: title, topic_id: topic_id, cards: cards});
                 if (editingDeckId) {
-                    const r = await fetch('/api/teacher/flashcards/decks/' + editingDeckId, { method: 'PUT', headers: headers, body: JSON.stringify({title: title, topic_id: topic_id}), credentials: 'include' });
+                    const r = await fetch('/api/teacher/flashcards/decks/' + editingDeckId, { method: 'PUT', headers: headers, body: body, credentials: 'include' });
                     if (!r.ok) return showError(r);
-                    const rc = await fetch('/api/teacher/flashcards/decks/' + editingDeckId + '/cards', { method: 'PUT', headers: headers, body: JSON.stringify({cards: cards}), credentials: 'include' });
-                    if (!rc.ok) return showError(rc);
                 } else {
-                    const rr = await fetch('/api/teacher/flashcards/decks', { method: 'POST', headers: headers, body: JSON.stringify({title: title, topic_id: topic_id}), credentials: 'include' });
+                    const rr = await fetch('/api/teacher/flashcards/decks', { method: 'POST', headers: headers, body: body, credentials: 'include' });
                     if (!rr.ok) return showError(rr);
-                    const created = await rr.json();
-                    const rc2 = await fetch('/api/teacher/flashcards/decks/' + created.id + '/cards', { method: 'PUT', headers: headers, body: JSON.stringify({cards: cards}), credentials: 'include' });
-                    if (!rc2.ok) return showError(rc2);
                 }
                 showAlert(__('courses.notif.saved'), false);
                 closeDeckEditor();

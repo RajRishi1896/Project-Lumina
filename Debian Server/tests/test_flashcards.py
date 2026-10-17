@@ -54,10 +54,70 @@ async def test_create_deck_and_replace_cards(client, admin_client):
     assert resp.status_code == 200
     assert resp.json()["card_count"] == 1
 
+    resp = await admin_client.put(
+        f"/api/teacher/flashcards/decks/{deck_id}",
+        json={"title": "Maths basics revised", "topic_id": ""},
+    )
+    assert resp.status_code == 200
+
     resp = await admin_client.get("/api/teacher/flashcards/decks")
     assert resp.status_code == 200
     decks = resp.json()
-    assert any(d["id"] == deck_id and d["card_count"] == 1 for d in decks)
+    assert any(d["id"] == deck_id and d["title"] == "Maths basics revised"
+               and d["card_count"] == 1 and d["cards"] == CARDS for d in decks)
+
+
+async def test_combined_deck_saves_are_atomic(client, admin_client):
+    """Combined saves validate before writing metadata or publishing cards."""
+    before = await admin_client.get("/api/teacher/flashcards/decks")
+    assert before.status_code == 200
+    existing_ids = {deck["id"] for deck in before.json()}
+
+    invalid_create = await admin_client.post(
+        "/api/teacher/flashcards/decks",
+        json={"title": "Invalid combined deck", "topic_id": "",
+              "cards": [{"front": "Question", "back": " "}]},
+    )
+    assert invalid_create.status_code == 400
+    after_invalid_create = await admin_client.get("/api/teacher/flashcards/decks")
+    assert {deck["id"] for deck in after_invalid_create.json()} == existing_ids
+
+    created = await admin_client.post(
+        "/api/teacher/flashcards/decks",
+        json={"title": "Combined deck", "topic_id": "", "cards": CARDS},
+    )
+    assert created.status_code == 200, created.text
+    deck_id = created.json()["id"]
+
+    _, student_token = await _student(client, "combined-save")
+    published = await client.get(
+        "/api/flashcards/decks", headers=_auth(student_token)
+    )
+    deck = next(deck for deck in published.json() if deck["id"] == deck_id)
+    assert deck["cards"] == CARDS
+
+    replacement = [{"front": "Revised question", "back": "Revised answer"}]
+    updated = await admin_client.put(
+        f"/api/teacher/flashcards/decks/{deck_id}",
+        json={"title": "Combined deck revised", "topic_id": "",
+              "cards": replacement},
+    )
+    assert updated.status_code == 200, updated.text
+    decks = await admin_client.get("/api/teacher/flashcards/decks")
+    deck = next(deck for deck in decks.json() if deck["id"] == deck_id)
+    assert deck["title"] == "Combined deck revised"
+    assert deck["cards"] == replacement
+
+    invalid_update = await admin_client.put(
+        f"/api/teacher/flashcards/decks/{deck_id}",
+        json={"title": "Must not be saved", "topic_id": "",
+              "cards": [{"front": "Missing answer", "back": ""}]},
+    )
+    assert invalid_update.status_code == 400
+    decks = await admin_client.get("/api/teacher/flashcards/decks")
+    deck = next(deck for deck in decks.json() if deck["id"] == deck_id)
+    assert deck["title"] == "Combined deck revised"
+    assert deck["cards"] == replacement
 
 
 async def test_submit_and_approve_flow(client, admin_client):

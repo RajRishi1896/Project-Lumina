@@ -1,7 +1,7 @@
 """Teacher flashcard deck CRUD and published deck reads."""
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
-from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
+from app.async_db import db_fetch, db_fetch_one, db_run
 from app.dependencies import verify_teacher, verify_student
 from app.routers.flashcard_helpers import validate_cards, validate_title
 
@@ -31,29 +31,39 @@ def _group_decks(rows) -> list[dict]:
 
 @router.post("/api/teacher/flashcards/decks",
              summary="Create a flashcard deck",
-             description="Creates a published deck owned by the calling teacher. topic_id is optional but must exist in resource_topics when given.",
+             description="Creates a published deck owned by the calling teacher. Optional cards are validated and saved in the same transaction. topic_id must exist in resource_topics when given.",
              tags=["Flashcards"],
              response_model=dict,
-             responses={201: {"description": "Deck created"}, 400: {"description": "Invalid title or topic"}})
+             responses={201: {"description": "Deck created"}, 400: {"description": "Invalid title, topic, or cards"}})
 async def create_deck(data: dict, teacher_user: str = Depends(verify_teacher)):
     """Create a new flashcard deck.
 
     Args:
-        data: Dict with title and optional topic_id.
+        data: Dict with title, optional topic_id, and optional cards.
         teacher_user: Authenticated teacher username.
 
     Returns:
         Dict with the new deck id.
     """
     title = validate_title(data.get("title"))
+    cards = validate_cards(data["cards"]) if "cards" in data else None
     topic_id = (data.get("topic_id") or "").strip()
     found = await db_fetch_one("SELECT id FROM resource_topics WHERE id = ?", (topic_id,))
     if topic_id and not found:
         raise HTTPException(status_code=400, detail="Topic does not exist.")  # i18n: user-facing error message
     deck_id = uuid.uuid4().hex
-    await db_exec(
-        "INSERT INTO flashcard_decks (id, title, topic_id, created_by, published) VALUES (?, ?, ?, ?, 1)",
-        (deck_id, title, topic_id or None, teacher_user))
+    def _create_deck(conn):
+        """Insert deck metadata and any initial cards in one transaction."""
+        conn.execute(
+            "INSERT INTO flashcard_decks (id, title, topic_id, created_by, published) VALUES (?, ?, ?, ?, 1)",
+            (deck_id, title, topic_id or None, teacher_user))
+        if cards is not None:
+            conn.executemany(
+                "INSERT INTO flashcards (id, deck_id, front, back, position) VALUES (?, ?, ?, ?, ?)",
+                [(uuid.uuid4().hex, deck_id, c["front"], c["back"], i)
+                 for i, c in enumerate(cards)])
+        conn.commit()
+    await db_run(_create_deck)
     return {"id": deck_id}
 
 
@@ -95,11 +105,11 @@ async def _own_deck(deck_id: str, teacher_user: str):
 
 
 @router.put("/api/teacher/flashcards/decks/{deck_id}",
-            summary="Rename a flashcard deck",
-            description="Updates the title and optional topic of a deck owned by the calling teacher.",
+            summary="Update a flashcard deck",
+            description="Updates deck metadata and optionally replaces its cards in one transaction.",
             tags=["Flashcards"],
             response_model=dict,
-            responses={200: {"description": "Deck renamed"}, 400: {"description": "Invalid title or topic"}, 403: {"description": "Deck owned by another teacher"}, 404: {"description": "Deck not found"}})
+            responses={200: {"description": "Deck updated"}, 400: {"description": "Invalid title, topic, or cards"}, 403: {"description": "Deck owned by another teacher"}, 404: {"description": "Deck not found"}})
 async def update_deck(deck_id: str, data: dict, teacher_user: str = Depends(verify_teacher)):
     """Rename a deck and optionally reassign its topic.
 
@@ -108,14 +118,28 @@ async def update_deck(deck_id: str, data: dict, teacher_user: str = Depends(veri
     """
     await _own_deck(deck_id, teacher_user)
     title = validate_title(data.get("title"))
+    cards = validate_cards(data["cards"]) if "cards" in data else None
     topic_id = (data.get("topic_id") or "").strip()
     if topic_id:
         found = await db_fetch_one("SELECT id FROM resource_topics WHERE id = ?", (topic_id,))
         if not found:
             raise HTTPException(status_code=400, detail="Topic does not exist.")  # i18n: user-facing error message
-    await db_exec("UPDATE flashcard_decks SET title = ?, topic_id = ? WHERE id = ?",
-                  (title, topic_id or None, deck_id))
-    return {"status": "ok"}
+    def _update_deck(conn):
+        """Update metadata and any replacement cards in one transaction."""
+        conn.execute("UPDATE flashcard_decks SET title = ?, topic_id = ? WHERE id = ?",
+                     (title, topic_id or None, deck_id))
+        if cards is not None:
+            conn.execute("DELETE FROM flashcards WHERE deck_id = ?", (deck_id,))
+            conn.executemany(
+                "INSERT INTO flashcards (id, deck_id, front, back, position) VALUES (?, ?, ?, ?, ?)",
+                [(uuid.uuid4().hex, deck_id, c["front"], c["back"], i)
+                 for i, c in enumerate(cards)])
+        conn.commit()
+    await db_run(_update_deck)
+    result = {"status": "ok"}
+    if cards is not None:
+        result["card_count"] = len(cards)
+    return result
 
 
 @router.delete("/api/teacher/flashcards/decks/{deck_id}",
