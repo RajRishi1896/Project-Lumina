@@ -22,10 +22,22 @@ def _row(page: Page, table_id: str, title: str):
     return page.locator(f"#{table_id} tr").filter(has_text=title)
 
 
-def test_teacher_login_history_logout_and_protected_revisit(journey_page, live_hub):
+def test_teacher_login_history_logout_and_protected_revisit(
+    journey_page, live_hub, chromium_browser
+):
     """Exercise login history, logout protection, and default-admin recovery."""
     page = journey_page
     page.goto(_url(live_hub, "/welcome"))
+
+    page.route("**/token", lambda route: route.abort())
+    page.locator("#username").fill("absentteacher")
+    page.locator("#password").fill("WrongPass123")
+    page.get_by_role("button", name="Sign In").click()
+    expect(page.locator("#loginError")).to_be_visible()
+    expect(page.locator("#loginError")).to_have_text(
+        "Connection error. Check that the hub server is running."
+    )
+    page.unroute("**/token")
 
     page.locator("#btn-toggleWelcomeLang").click()
     page.get_by_role("button", name=re.compile("Français.*French")).press("Enter")
@@ -38,11 +50,68 @@ def test_teacher_login_history_logout_and_protected_revisit(journey_page, live_h
     page.locator("#password").fill("WrongPass123")
     page.get_by_role("button", name="Sign In").click()
     expect(page.locator("#loginError")).to_be_visible()
+    expect(page.locator("#loginError")).to_have_text("Invalid credentials. Please try again.")
+
+    admin_login = page.context.request.post(
+        _url(live_hub, "/token"),
+        form={"username": "admin", "password": "lumina2026"},
+    )
+    assert admin_login.status == 200, admin_login.text()
+    teacher_created = page.context.request.post(
+        _url(live_hub, "/api/admin/create-teacher"),
+        data={
+            "username": "browser_role_teacher",
+            "password": "TeacherRoleCheck!842",
+            "name": "Browser Role Check",
+        },
+    )
+    assert teacher_created.status == 200, teacher_created.text()
+    page.context.clear_cookies()
+    page.goto(_url(live_hub, "/welcome"))
+    page.locator("#username").fill("browser_role_teacher")
+    page.locator("#password").fill("TeacherRoleCheck!842")
+    page.get_by_role("button", name="Sign In").click()
+    expect(page).to_have_url(re.compile(r".*/static/index(?:\.html)?$"))
+    page.wait_for_function("sessionStorage.getItem('lumina-role') === 'teacher'")
+    expect(page.locator("#nav-danger")).to_have_count(0)
+
+    storage_state = page.context.storage_state()
+    session_cookie = next(
+        cookie for cookie in storage_state["cookies"]
+        if cookie["name"] == "lumina_session"
+    )
+    assert session_cookie["expires"] > 0, (
+        "The hub session cookie should survive browser restarts."
+    )
+    restarted_context = chromium_browser.new_context(
+        storage_state=storage_state,
+        viewport={"width": 1280, "height": 900},
+        locale="en-US",
+        ignore_https_errors=True,
+    )
+    try:
+        restarted_page = restarted_context.new_page()
+        restarted_page.route("**/whoami", lambda route: route.abort())
+        with restarted_page.expect_request("**/whoami"):
+            restarted_page.goto(_url(live_hub, "/static/index"))
+        assert restarted_page.evaluate("sessionStorage.getItem('lumina-role')") is None
+        assert any(
+            cookie["name"] == "lumina_session"
+            for cookie in restarted_context.cookies(live_hub.url)
+        )
+        expect(restarted_page.locator("#nav-danger")).to_have_count(0)
+    finally:
+        restarted_context.close()
+
+    page.context.clear_cookies()
+    page.evaluate("sessionStorage.clear()")
+    page.goto(_url(live_hub, "/welcome"))
 
     page.locator("#username").fill("admin")
     page.locator("#password").fill("lumina2026")
     page.get_by_role("button", name="Sign In").click()
     expect(page).to_have_url(re.compile(r".*/static/index(?:\.html)?$"))
+    expect(page.locator("#nav-danger")).to_be_visible()
 
     page.locator("#langPickerBtn").click()
     page.get_by_role("option", name=re.compile("Français.*French")).press("Enter")
@@ -125,18 +194,26 @@ def test_resource_upload_edit_soft_delete_survives_reload(
     page = admin_page
     original_title = "Browser E2E Resource"
     edited_title = "Browser E2E Resource Edited"
+    upload_grade = "Browser Class 1 & 2"
+    grade_created = page.context.request.post(
+        _url(live_hub, "/grades"), data={"name": upload_grade}
+    )
+    assert grade_created.status == 200, grade_created.text()
     resource_path = journey_scratch / "browser-resource.txt"
     resource_path.write_text("Live browser upload test content.\n", encoding="utf-8")
 
     page.goto(_url(live_hub, "/static/manage-content"))
+    expect(page.locator("#gradeSelect")).to_contain_text(upload_grade)
     page.locator("#btn-openUploadModal").click()
     page.locator("#title").fill(original_title)
+    page.locator("#gradeSelect").select_option(label=upload_grade)
     page.locator("#file").set_input_files(str(resource_path))
     with page.expect_response(
         lambda response: "/teacher/upload" in response.url
         and response.request.method == "POST"
-    ):
+    ) as uploaded:
         page.locator("#btn-upload").click()
+    assert uploaded.value.status == 200, uploaded.value.text()
 
     resource_row = _row(page, "resourceTable", original_title)
     expect(resource_row).to_be_visible()
@@ -161,23 +238,68 @@ def test_resource_upload_edit_soft_delete_survives_reload(
     expect(page.get_by_role("dialog")).to_be_hidden()
     expect(resource_row).to_be_visible()
     resource_row.get_by_role("button", name="Delete").click()
+    resource_delete_pattern = re.compile(
+        re.escape(_url(live_hub, f"/teacher/resources/{resource_id}")) + r"$"
+    )
+
+    def drop_resource_delete_response(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    page.route(resource_delete_pattern, drop_resource_delete_response)
     with page.expect_response(
-        lambda response: response.url.endswith(f"/teacher/resources/{resource_id}")
-        and response.request.method == "DELETE"
-    ):
+        lambda response: response.url.split("?", 1)[0].endswith("/resources")
+        and response.request.method == "GET"
+    ) as refreshed_resources:
         page.locator("#confirmConfirmBtn").click()
+    assert refreshed_resources.value.status == 200, refreshed_resources.value.text()
     expect(_row(page, "resourceTable", edited_title)).to_have_count(0)
+    expect(page.locator("#globalToastContainer")).to_contain_text(
+        f'Resource "{edited_title}" deleted.'
+    )
+    page.unroute(resource_delete_pattern)
     page.reload()
     expect(_row(page, "resourceTable", edited_title)).to_have_count(0)
 
     with closing(sqlite3.connect(live_hub.database)) as connection:
         record = connection.execute(
-            "SELECT status, deleted_at, filename FROM resources WHERE id = ?",
+            "SELECT status, deleted_at, filename, grade FROM resources WHERE id = ?",
             (resource_id,),
         ).fetchone()
     assert record is not None
     assert record[0] == "deleted" and record[1]
     assert (live_hub.root / "uploads" / record[2]).is_file()
+    assert record[3] == upload_grade
+
+    topic_name = "Browser E2E Lost Response Topic"
+    topic_created = page.context.request.post(
+        _url(live_hub, "/teacher/resource-topics"),
+        data={"subject": "General", "name": topic_name},
+    )
+    assert topic_created.status == 200, topic_created.text()
+    page.reload()
+    topic_row = _row(page, "topicTable", topic_name)
+    expect(topic_row).to_be_visible()
+    topic_id = topic_created.json()["id"]
+    delete_pattern = re.compile(
+        re.escape(_url(live_hub, f"/teacher/resource-topics/{topic_id}")) + r"\?.*"
+    )
+
+    def drop_delete_response(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    page.route(delete_pattern, drop_delete_response)
+    topic_row.get_by_role("button", name="Delete").click()
+    expect(page.get_by_role("dialog")).to_be_visible()
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/teacher/resource-topics")
+        and response.request.method == "GET"
+    ):
+        page.locator("#confirmConfirmBtn").click()
+    expect(_row(page, "topicTable", topic_name)).to_have_count(0)
+    expect(page.locator("#topicNotif")).to_be_visible()
+    expect(page.locator("#topicNotif")).to_contain_text(topic_name)
 
 
 def test_admin_updates_class_subject_and_removes_a_student(admin_page, live_hub):
@@ -211,6 +333,27 @@ def test_admin_updates_class_subject_and_removes_a_student(admin_page, live_hub)
     page.reload()
     expect(_row(page, "gradeDangerTable", "Updated class")).to_be_visible()
     expect(_row(page, "subjectDangerTable", "Updated subject")).to_be_visible()
+    subject_row = _row(page, "subjectDangerTable", "Updated subject")
+    subject_id = subject_row.locator(".js-danger-delete-subject").get_attribute("data-subject-id")
+    assert subject_id
+    delete_pattern = re.compile(
+        re.escape(_url(live_hub, f"/teacher/subjects/{subject_id}")) + r"$"
+    )
+
+    def drop_subject_delete_response(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    page.route(delete_pattern, drop_subject_delete_response)
+    subject_row.get_by_role("button", name="Delete", exact=True).click()
+    with page.expect_response(lambda response:
+        response.url.split("?", 1)[0].endswith("/subjects") and response.request.method == "GET") as refreshed_subjects:
+        page.get_by_role("dialog").get_by_role("button", name="Delete", exact=True).click()
+    assert refreshed_subjects.value.status == 200, refreshed_subjects.value.text()
+    expect(_row(page, "subjectDangerTable", "Updated subject")).to_have_count(0)
+    expect(page.locator("#subjectDangerNotif")).to_contain_text("Subject deleted.")
+    page.unroute(delete_pattern)
+
     student_row = _row(page, "studentDangerTable", "Browser student")
     student_id = student_row.locator(".js-danger-delete-student").get_attribute("data-student-id")
     assert student_id
@@ -232,6 +375,15 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     quiz_title = "Browser E2E Quiz"
     related_title = "Browser E2E Related Course"
     request = page.context.request
+    custom_grade = "Browser Class 1 & 2"
+    custom_grade_created = request.post(
+        _url(live_hub, "/grades"), data={"name": custom_grade}
+    )
+    assert custom_grade_created.status == 200, custom_grade_created.text()
+    grade_9_created = request.post(
+        _url(live_hub, "/grades"), data={"name": "Grade 9"}
+    )
+    assert grade_9_created.status == 200, grade_9_created.text()
     related_course = request.post(
         _url(live_hub, "/api/teacher/courses"),
         data={
@@ -277,6 +429,10 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     page.goto(_url(live_hub, "/static/courses"))
     page.locator("#btn-createCourse").click()
     page.get_by_label("Course Title").fill(course_title)
+    expect(page.locator('#courseGrade option').filter(has_text=custom_grade)).to_have_count(0)
+    expect(page.locator('#courseGrade option[value="12"]')).to_have_count(0)
+    page.locator("#courseGrade").select_option(label="Grade 9")
+    expect(page.locator("#courseGrade")).to_have_value("9")
     page.locator("#coverInput").set_input_files(str(cover_path))
     expect(page.locator("#coverPreview img")).to_be_visible()
     with page.expect_response(
@@ -285,11 +441,52 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     ) as created:
         page.locator("#btn-saveDraft").click()
     course_id = created.value.json()["id"]
+    persisted_grade = request.get(
+        _url(live_hub, f"/api/teacher/courses/{course_id}")
+    )
+    assert persisted_grade.status == 200, persisted_grade.text()
+    assert persisted_grade.json()["grade"] == "9"
     expect(_row(page, "courseTable", course_title)).to_be_visible()
 
     _row(page, "courseTable", course_title).locator(".js-edit-course").click()
     expect(page.locator("#courseEditorSection")).to_be_visible()
     expect(page.locator("#coverPreview img")).to_be_visible()
+
+    chapter_title = "Browser E2E Lost Chapter Response"
+    page.locator("#btn-addChapter").click()
+    page.locator("#chapterTitle").fill(chapter_title)
+    with page.expect_response(
+        lambda response: response.url.endswith(f"/api/teacher/courses/{course_id}/topics")
+        and response.request.method == "POST"
+    ) as created_chapter:
+        page.locator("#btn-saveChapter").click()
+    assert created_chapter.value.status == 200, created_chapter.value.text()
+    chapter_id = created_chapter.value.json()["id"]
+    chapter_row = page.locator(f'#chapterList .chapter-item[data-topic-id="{chapter_id}"]')
+    expect(chapter_row).to_be_visible()
+    delete_pattern = re.compile(
+        re.escape(_url(live_hub, f"/api/teacher/courses/{course_id}/topics/{chapter_id}"))
+        + r"\?.*"
+    )
+
+    def drop_chapter_delete_response(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    page.route(delete_pattern, drop_chapter_delete_response)
+    chapter_row.locator(".js-delete-chapter").click()
+    expect(page.get_by_role("dialog")).to_be_visible()
+    with page.expect_response(
+        lambda response: response.url.endswith(f"/api/teacher/courses/{course_id}")
+        and response.request.method == "GET"
+    ) as reconciled_course:
+        page.locator("#confirmConfirmBtn").click()
+    assert reconciled_course.value.status == 200, reconciled_course.value.text()
+    expect(chapter_row).to_have_count(0)
+    assert all(topic["id"] != chapter_id for topic in reconciled_course.value.json()["topics"])
+    expect(page.locator("#globalToastContainer").get_by_text("Connection error.", exact=True)).to_have_count(0)
+    page.unroute(delete_pattern)
+
     page.locator("#btn-removeCover").click()
     expect(page.locator("#coverPreview img")).to_have_count(0)
 
@@ -473,6 +670,29 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     assert graded.ok, graded.text()
     assert graded.json()["score"] == 1
 
+    page.goto(_url(live_hub, "/static/courses"))
+    course_row = _row(page, "courseTable", revised_title)
+    expect(course_row).to_be_visible()
+    course_delete_pattern = re.compile(
+        re.escape(_url(live_hub, f"/api/teacher/courses/{course_id}")) + r"$"
+    )
+
+    def drop_course_delete_response(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    page.route(course_delete_pattern, drop_course_delete_response)
+    course_row.locator(".js-delete-course").click()
+    with page.expect_response(
+        lambda response: response.url == _url(live_hub, "/api/teacher/courses")
+        and response.request.method == "GET"
+    ) as refreshed_courses:
+        page.get_by_role("dialog").get_by_role("button", name="Delete", exact=True).click()
+    assert refreshed_courses.value.status == 200, refreshed_courses.value.text()
+    expect(_row(page, "courseTable", revised_title)).to_have_count(0)
+    expect(page.locator("#globalToastContainer")).to_contain_text("Course deleted.")
+    page.unroute(course_delete_pattern)
+
 
 def test_standalone_quiz_edit_preserves_previous_attempt(admin_page, live_hub, student_api):
     """Create and revise a quiz in the portal without rewriting a student's grade."""
@@ -595,3 +815,60 @@ def test_flashcard_submission_approval_publishes_deck_after_reload(
     expect(card_row).to_have_count(1)
     expect(card_row.locator(".card-front")).to_have_value("Question")
     expect(card_row.locator(".card-back")).to_have_value("Answer")
+
+    deck_id = deck_row.locator(".js-edit-deck").get_attribute("data-deck-id")
+    assert deck_id
+    revised_title = title + " Revised"
+    revised_cards = [{"front": "Revised question", "back": "Revised answer"}]
+    page.locator("#deckTitle").fill(revised_title)
+    card_row.locator(".card-front").fill(revised_cards[0]["front"])
+    card_row.locator(".card-back").fill(revised_cards[0]["back"])
+    with page.expect_response(
+        lambda response: response.url.endswith(
+            f"/api/teacher/flashcards/decks/{deck_id}"
+        )
+        and response.request.method == "PUT"
+    ) as edited:
+        page.locator("#btn-saveDeck").click()
+    assert edited.value.status == 200, edited.value.text()
+    assert edited.value.request.post_data_json["cards"] == revised_cards
+    expect(_row(page, "deckTable", revised_title)).to_contain_text("1 cards")
+
+    new_title = "Browser E2E Teacher Deck"
+    new_cards = [{"front": "New question", "back": "New answer"}]
+    page.locator("#btn-newDeck").click()
+    page.locator("#deckTitle").fill(new_title)
+    page.locator("#btn-addCard").click()
+    new_card_row = page.locator("#cardsList .js-card-row").first
+    new_card_row.locator(".card-front").fill(new_cards[0]["front"])
+    new_card_row.locator(".card-back").fill(new_cards[0]["back"])
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/teacher/flashcards/decks")
+        and response.request.method == "POST"
+    ) as created:
+        page.locator("#btn-saveDeck").click()
+    assert created.value.status == 200, created.value.text()
+    assert created.value.request.post_data_json["cards"] == new_cards
+    expect(_row(page, "deckTable", new_title)).to_contain_text("1 cards")
+    deck_row = _row(page, "deckTable", new_title)
+    deck_id = deck_row.locator(".js-delete-deck").get_attribute("data-deck-id")
+    assert deck_id
+    deck_delete_pattern = re.compile(
+        re.escape(_url(live_hub, f"/api/teacher/flashcards/decks/{deck_id}")) + r"$"
+    )
+
+    def drop_deck_delete_response(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    page.route(deck_delete_pattern, drop_deck_delete_response)
+    deck_row.locator(".js-delete-deck").click()
+    with page.expect_response(
+        lambda response: response.url == _url(live_hub, "/api/teacher/flashcards/decks")
+        and response.request.method == "GET"
+    ) as refreshed_decks:
+        page.locator("#confirmConfirmBtn").click()
+    assert refreshed_decks.value.status == 200, refreshed_decks.value.text()
+    expect(_row(page, "deckTable", new_title)).to_have_count(0)
+    expect(page.locator("#globalToastContainer")).to_contain_text("Deck deleted.")
+    page.unroute(deck_delete_pattern)
