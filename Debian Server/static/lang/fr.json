@@ -743,6 +743,7 @@
   "flashcards.edit": "Modifier",
   "flashcards.delete_deck": "Supprimer le lot",
   "flashcards.confirm_delete_deck": "Supprimer ce lot et ses cartes ?",
+  "flashcards.deck_deleted": "Lot de cartes supprimé.",
   "flashcards.decks": "Lots de cartes",
   "flashcards.submissions": "Proposés par les étudiants",
   "flashcards.submission_author": "De",

@@ -743,6 +743,7 @@
   "flashcards.edit": "संपादित करें",
   "flashcards.delete_deck": "डेक हटाएँ",
   "flashcards.confirm_delete_deck": "क्या यह डेक और उसके सारे कार्ड हटाएँ?",
+  "flashcards.deck_deleted": "डेक हटा दिया गया।",
   "flashcards.decks": "डेक",
   "flashcards.submissions": "छात्रों द्वारा भेजे गए",
   "flashcards.submission_author": "\u0938\u0947",

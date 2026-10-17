@@ -487,13 +487,15 @@
                 const res = await fetch('/resources?include_kiwix=true', { credentials: 'include' });
                 if (!res.ok) {
                     document.getElementById('resourceTable').innerHTML = '<tr><td colspan="6" class="empty-state">' + __('content.load_resources_http_error', {status: res.status}) + '</td></tr>';
-                    return;
+                    return false;
                 }
                 allResources = await res.json();
                 filterResources();
+                return true;
             } catch (e) {
                 console.error('loadResources failed:', e);
                 document.getElementById('resourceTable').innerHTML = '<tr><td colspan="6" class="empty-state">' + __('content.notif.load_failed') + '</td></tr>';
+                return false;
             }
         }
 
@@ -667,7 +669,12 @@
                     showAlert(__('content.notif.delete_failed'), true);
                 }
             } catch (e) {
-                showAlert(__('content.notif.network_error'), true);
+                const refreshed = await loadResources();
+                if (refreshed && !allResources.some(function(resource) { return resource.id === id; })) {
+                    showAlert(__('content.notif.delete_ok', {title: title}), false);
+                } else {
+                    showAlert(__('content.notif.network_error'), true);
+                }
             }
         }
 
@@ -708,11 +715,15 @@
         async function loadAllTopics() {
             try {
                 const res = await fetch('/teacher/resource-topics', { credentials: 'include' });
+                if (!res.ok) throw new Error('Topic reload failed');
                 allTopics = await res.json();
+                if (!Array.isArray(allTopics)) throw new Error('Invalid topics response');
                 filterTopics();
+                return true;
             } catch (e) {
                 allTopics = [];
                 filterTopics();
+                return false;
             }
         }
 
@@ -870,23 +881,20 @@
                         errDetail = (err && err.detail) ? err.detail : '';
                     }
                 } catch (e) {
-                    showNotification('topicNotif', __('content.notif.network_error'), true);
-                    return;
-                } finally {
-                    deleteTopic._busy = false;
+                    errDetail = __('content.notif.network_error');
                 }
-                const hadOthers = allTopics.some(function(t) { return t.id !== id; });
-                await loadAllTopics();
+                const topicsReloaded = await loadAllTopics();
                 await loadResources();
                 const gone = !allTopics.some(function(t) { return t.id === id; });
-                // A failed reload empties the list: only trust "gone" when
-                // the call succeeded or surviving siblings prove the reload.
-                const reloadSane = allTopics.length > 0 || !hadOthers;
+                const reloadSane = topicsReloaded;
                 if (gone && (ok || reloadSane)) {
                     // Server truth: the topic is gone, whatever the status
                     // code said. Report success so the UI matches reality.
                     if (transferTo) {
-                        showNotification('topicNotif', data.message || __('danger.transfer.done', {name: name, target: data.transferred_to || ''}), false);
+                        const target = allTopics.find(function(t) { return t.id === transferTo; });
+                        const targetName = data.transferred_to || (target && target.name) || transferTo;
+                        const message = data.message || __('danger.transfer.done', {name: name, target: targetName});
+                        showNotification('topicNotif', message, false);
                     } else {
                         showNotification('topicNotif', __('content.topics_deleted_with_resources', {name: name, count: count}), false);
                     }
@@ -894,8 +902,9 @@
                     showNotification('topicNotif', errDetail || __('content.notif.topic_delete_failed'), true);
                 }
             } catch (e) {
-                deleteTopic._busy = false;
                 showNotification('topicNotif', __('content.notif.network_error'), true);
+            } finally {
+                deleteTopic._busy = false;
             }
         }
 

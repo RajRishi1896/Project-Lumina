@@ -502,14 +502,19 @@
         function courseChangePerPage(val) { _coursePerPage = parseInt(val, 10) || 20; _coursePage = 1; renderCourses(); }
 
         /** Load course list from server */
-        async function loadCourses() {
+        async function loadCourses(silent) {
             try {
                 const res = await fetch('/api/teacher/courses', { credentials: 'include' });
-                if (!res.ok) return showAlert(__('courses.notif.load_failed'), true);
+                if (!res.ok) {
+                    if (!silent) showAlert(__('courses.notif.load_failed'), true);
+                    return false;
+                }
                 courses = await res.json();
                 renderCourses();
+                return true;
             } catch (e) {
-                showAlert(__('courses.notif.connection_error'), true);
+                if (!silent) showAlert(__('courses.notif.connection_error'), true);
+                return false;
             }
         }
 
@@ -872,20 +877,69 @@
                     const data = await res.json().catch(function() { return {}; });
                     if (transferTo) {
                         showAlert(data.message || __('danger.transfer.done', {name: '', target: data.transferred_to || ''}), false);
-                        // Server moved its rows; staged (_file) rows move locally.
-                        courseResources.forEach(function(r) { if (r.topic_id === topicId) r.topic_id = transferTo; });
-                    } else {
-                        // Chosen Delete: staged rows go too (their files were never uploaded).
-                        courseResources = courseResources.filter(function(r) { return !(r.topic_id === topicId && r._file); });
-                        courseResources.forEach(function(r) { if (r.topic_id === topicId) r.topic_id = ''; });
                     }
-                    await loadTopics();
-                    renderCourseResources();
+                    if (!await refreshCourseContentsAfterTopicDelete(topicId, transferTo)) {
+                        applyChapterDeleteLocally(topicId, transferTo);
+                    }
                 } else {
                     const err = await res.json().catch(function() { return {}; });
                     showAlert(err.detail || __('courses.notif.save_failed'), true);
                 }
-            } catch (e) { showAlert(__('courses.notif.connection_error'), true); }
+            } catch (e) {
+                const refreshed = await refreshCourseContentsAfterTopicDelete(topicId, transferTo);
+                const deleted = refreshed && !courseTopics.some(function(topic) { return topic.id === topicId; });
+                if (deleted) {
+                    if (transferTo) {
+                        const target = courseTopics.find(function(topic) { return topic.id === transferTo; });
+                        showAlert(__('danger.transfer.done', {name: '', target: (target && target.title) || transferTo}), false);
+                    }
+                } else {
+                    showAlert(__('courses.notif.connection_error'), true);
+                }
+            }
+        }
+
+        /** Apply a confirmed chapter deletion if the follow-up detail read is unavailable. */
+        function applyChapterDeleteLocally(topicId, transferTo) {
+            if (transferTo) {
+                courseResources.forEach(function(r) { if (r.topic_id === topicId) r.topic_id = transferTo; });
+            } else {
+                courseResources = courseResources.filter(function(r) { return r.topic_id !== topicId; });
+            }
+            courseTopics = courseTopics.filter(function(t) { return t.id !== topicId; });
+            renderTopics();
+            renderCourseResources();
+        }
+
+        /** Reload server state after a chapter delete without retrying the mutation. */
+        async function refreshCourseContentsAfterTopicDelete(topicId, transferTo) {
+            if (!currentCourseId) return false;
+            try {
+                const response = await fetch('/api/teacher/courses/' + currentCourseId, { credentials: 'include' });
+                if (!response.ok) return false;
+                const detail = await response.json();
+                if (!Array.isArray(detail.topics) || !Array.isArray(detail.resources)) return false;
+                const deleted = !detail.topics.some(function(topic) { return topic.id === topicId; });
+                const staged = courseResources.filter(function(resource) { return resource._file; });
+                if (deleted) {
+                    if (transferTo) {
+                        staged.forEach(function(resource) {
+                            if (resource.topic_id === topicId) resource.topic_id = transferTo;
+                        });
+                    } else {
+                        for (let i = staged.length - 1; i >= 0; i--) {
+                            if (staged[i].topic_id === topicId) staged.splice(i, 1);
+                        }
+                    }
+                }
+                courseTopics = detail.topics;
+                courseResources = detail.resources.concat(staged);
+                renderTopics();
+                renderCourseResources();
+                return true;
+            } catch (e) {
+                return false;
+            }
         }
 
         /** Load topics from server */
@@ -1046,7 +1100,12 @@
                     showAlert(__('courses.notif.delete_failed'), true);
                 }
             } catch (e) {
-                showAlert(__('courses.notif.connection_error'), true);
+                const refreshed = await loadCourses(true);
+                if (refreshed && !courses.some(function(course) { return course.id === id; })) {
+                    showAlert(__('courses.notif.deleted'), false);
+                } else {
+                    showAlert(__('courses.notif.connection_error'), true);
+                }
             }
         }
 

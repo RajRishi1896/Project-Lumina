@@ -396,6 +396,11 @@
         let _gradePage = 1, _gradeFiltered = [];
         let _subjectPage = 1, _subjectFiltered = [];
 
+        // A DELETE may commit before its response is lost; refresh instead of retrying it.
+        async function reconcileDangerDelete(reload, stillListed) {
+            return (await reload()) && !stillListed();
+        }
+
         // Pagination handlers: move the danger-zone table page windows and re-render.
         function studentPrevPage() { if (_studentPage > 1) { _studentPage--; renderStudentPage(); } }
         function studentNextPage() { let tp = Math.ceil(_studentFiltered.length / _dangerPerPage); if (_studentPage < tp) { _studentPage++; renderStudentPage(); } }
@@ -417,38 +422,51 @@
         async function loadAdminProfiles() {
             try {
                 let res = await fetch('/api/admin/admins');
+                if (!res.ok) return false;
                 activeDangerAdmins = await res.json();
                 filterDangerAdmins();
-            } catch (e) { console.error(e); }
+                return true;
+            } catch (e) { console.error(e); return false; }
+        }
+
+        async function loadDangerScholars() {
+            try {
+                let res = await fetch('/teacher/scholars');
+                if (!res.ok) return false;
+                activeDangerScholars = await res.json();
+                filterDangerStudents();
+                return true;
+            } catch (e) { console.error(e); return false; }
+        }
+
+        async function loadDangerTeachers() {
+            try {
+                let res = await fetch('/teachers');
+                if (!res.ok) return false;
+                activeDangerTeachers = await res.json();
+                filterDangerTeachers();
+                return true;
+            } catch (e) { console.error(e); return false; }
         }
 
         /** Loads all danger zone data: scholars, teachers, admins, grades, and subjects. */
         async function loadDangerZone() {
-            try {
-                let res = await fetch('/teacher/scholars');
-                activeDangerScholars = await res.json();
-                filterDangerStudents();
-            } catch (e) { console.error(e); }
-
-            try {
-                let res = await fetch('/teachers');
-                activeDangerTeachers = await res.json();
-                filterDangerTeachers();
-            } catch (e) { console.error(e); }
-
-            await loadAdminProfiles();
-            loadGrades();
-            loadDangerSubjects();
+            const [scholars, teachers, admins, grades, subjects] = await Promise.all([
+                loadDangerScholars(), loadDangerTeachers(), loadAdminProfiles(), loadGrades(), loadDangerSubjects()
+            ]);
+            return { scholars, teachers, admins, grades, subjects };
         }
 
         /** Fetches all grades from the server and renders the grade danger table. */
         async function loadGrades() {
             try {
                 let res = await fetch('/grades', { credentials: 'include' });
+                if (!res.ok) return false;
                 activeGrades = await res.json();
                 filterGrades();
                 populateDangerSubjectClassDropdown();
-            } catch (e) { console.error(e); }
+                return true;
+            } catch (e) { console.error(e); return false; }
         }
 
         /** Filters the grade table by search query and re-renders. */
@@ -587,7 +605,14 @@
                     showNotification('gradeDangerNotif', err.detail || __('danger.error.grade_delete_failed'), true);
                 }
             } catch (e) {
-                showNotification('gradeDangerNotif', __('danger.notif.network_error'), true);
+                const removed = await reconcileDangerDelete(loadGrades, function() {
+                    return activeGrades.some(function(g) { return (g.name || g) === name; });
+                });
+                if (removed) {
+                    showNotification('gradeDangerNotif', result === '__delete__' ? __('danger.notif.grade_deleted', {name: name}) : __('danger.transfer.done', {name: name, target: result}), false);
+                } else {
+                    showNotification('gradeDangerNotif', __('danger.notif.network_error'), true);
+                }
             }
         }
 
@@ -637,9 +662,11 @@
         async function loadDangerSubjects() {
             try {
                 let res = await fetch('/subjects', { credentials: 'include' });
+                if (!res.ok) return false;
                 activeDangerSubjects = await res.json();
                 filterDangerSubjects();
-            } catch (e) { console.error(e); }
+                return true;
+            } catch (e) { console.error(e); return false; }
         }
 
         /** Refresh the class options in all three subject class dropdowns from activeGrades. */
@@ -768,7 +795,10 @@
             const others = activeDangerSubjects.filter(function(s) { return s.id !== id; });
             let xferHtml = '';
             if (others.length > 0) {
-                const opts = others.map(function(s) { return '<option value="' + esc(s.name) + '">' + esc(s.name) + '</option>'; }).join('');
+                const opts = others.map(function(s) {
+                    const className = s.class_name || __('danger.subject_class_all');
+                    return '<option value="' + esc(s.id) + '">' + esc(s.name) + ' (' + esc(className) + ')</option>';
+                }).join('');
                 xferHtml = '<div style="display:flex;flex-direction:column;gap:0.5rem;margin:0.5rem 0 0.75rem;">'
                     + '<select id="subjectXferTarget" style="width:100%;padding:0.6rem;border:1px solid var(--outline);border-radius:var(--radius-sm);background:var(--surface);color:var(--on-surface);font-size:0.875rem;">'
                     + '<option value="">' + __('danger.transfer.select_subject') + '</option>' + opts + '</select></div>';
@@ -777,6 +807,7 @@
                 others.length > 0 ? { label: __('danger.transfer.transfer_and_delete'), value: 'transfer' } : null);
             if (!confirmed) return;
             let result = '__delete__';
+            let transferTargetLabel = '';
             if (confirmed === 'transfer') {
                 const targetEl = document.querySelector('#confirmModalText #subjectXferTarget');
                 if (!targetEl || !targetEl.value) {
@@ -784,20 +815,28 @@
                     return;
                 }
                 result = targetEl.value;
+                transferTargetLabel = targetEl.options[targetEl.selectedIndex].textContent;
             }
             try {
                 let url = '/teacher/subjects/' + encodeURIComponent(id);
                 if (result !== '__delete__') url += '?transfer_to=' + encodeURIComponent(result);
                 let res = await fetch(url, { method: 'DELETE', credentials: 'include' });
                 if (res.ok) {
-                    showNotification('subjectDangerNotif', result === '__delete__' ? __('danger.notif.subject_deleted') : __('danger.transfer.done_subject', {name: name, target: result}), false);
+                    showNotification('subjectDangerNotif', result === '__delete__' ? __('danger.notif.subject_deleted') : __('danger.transfer.done_subject', {name: name, target: transferTargetLabel}), false);
                     loadDangerSubjects();
                 } else {
                     let err = await res.json().catch(function() { return {}; });
                     showNotification('subjectDangerNotif', err.detail || __('danger.notif.subject_delete_failed'), true);
                 }
             } catch (e) {
-                showNotification('subjectDangerNotif', __('danger.notif.network_error'), true);
+                const removed = await reconcileDangerDelete(loadDangerSubjects, function() {
+                    return activeDangerSubjects.some(function(s) { return s.id === id; });
+                });
+                if (removed) {
+                    showNotification('subjectDangerNotif', result === '__delete__' ? __('danger.notif.subject_deleted') : __('danger.transfer.done_subject', {name: name, target: transferTargetLabel}), false);
+                } else {
+                    showNotification('subjectDangerNotif', __('danger.notif.network_error'), true);
+                }
             }
         }
 
@@ -991,7 +1030,7 @@
          */
         async function resetStudentPassword(id, name) {
             await resetPasswordWithPrompt(
-                '/teacher/scholars/reset-password/' + id,
+                '/teacher/scholars/reset-password/' + encodeURIComponent(id),
                 'studentDangerNotif',
                 __('danger.confirm.force_reset_student', {name: name}),
                 __('danger.notif.student_pwd_reset', {name: name}),
@@ -1008,7 +1047,7 @@
             const confirmed = await showConfirm(__('danger.confirm.delete_student_title'), __('danger.confirm.delete_student', {name: name}), true, __('danger.confirm.delete_btn'));
             if (!confirmed) return;
             try {
-                let res = await fetch('/teacher/scholars/' + id, { method: 'DELETE' });
+                let res = await fetch('/teacher/scholars/' + encodeURIComponent(id), { method: 'DELETE' });
                 if (res.ok) {
                     showNotification('studentDangerNotif', __('danger.notif.student_deleted', {name: name}), false);
                     loadDangerZone();
@@ -1016,7 +1055,12 @@
                     showNotification('studentDangerNotif', __('danger.notif.delete_failed'), true);
                 }
             } catch (e) {
-                showNotification('studentDangerNotif', __('danger.notif.network_error'), true);
+                const refreshed = await loadDangerZone();
+                if (refreshed.scholars && !activeDangerScholars.some(function(s) { return s.id === id; })) {
+                    showNotification('studentDangerNotif', __('danger.notif.student_deleted', {name: name}), false);
+                } else {
+                    showNotification('studentDangerNotif', __('danger.notif.network_error'), true);
+                }
             }
         }
 
@@ -1026,7 +1070,7 @@
          */
         async function resetTeacherPassword(username) {
             await resetPasswordWithPrompt(
-                '/teacher/reset-password/' + username,
+                '/teacher/reset-password/' + encodeURIComponent(username),
                 'teacherDangerNotif',
                 __('danger.confirm.force_reset_teacher', {username: username}),
                 __('danger.notif.teacher_pwd_reset', {username: username}),
@@ -1042,14 +1086,17 @@
             const confirmed = await showConfirm(__('danger.confirm.delete_teacher_title'), __('danger.confirm.delete_teacher', {username: username}), true, __('danger.confirm.delete_btn'));
             if (!confirmed) return;
             try {
-                let res = await fetch('/teacher/profiles/' + username, { method: 'DELETE' });
+                let res = await fetch('/teacher/profiles/' + encodeURIComponent(username), { method: 'DELETE' });
                 if (res.ok) {
                     loadDangerZone();
                 } else {
                     showNotification('teacherDangerNotif', __('danger.alert.delete_profile_failed'), true);
                 }
             } catch (e) {
-                showNotification('teacherDangerNotif', __('danger.alert.connection_error'), true);
+                const refreshed = await loadDangerZone();
+                if (!refreshed.teachers || activeDangerTeachers.some(function(t) { return t.username === username; })) {
+                    showNotification('teacherDangerNotif', __('danger.alert.connection_error'), true);
+                }
             }
         }
 
@@ -1059,7 +1106,7 @@
          */
         async function resetAdminPassword(username) {
             await resetPasswordWithPrompt(
-                '/teacher/reset-password/' + username,
+                '/teacher/reset-password/' + encodeURIComponent(username),
                 'adminDangerNotif',
                 __('danger.confirm.force_reset_admin', {username: username}),
                 __('danger.notif.admin_pwd_reset', {username: username}),
@@ -1075,14 +1122,17 @@
             const confirmed = await showConfirm(__('danger.confirm.delete_admin_title'), __('danger.confirm.delete_admin', {username: username}), true, __('danger.confirm.delete_btn'));
             if (!confirmed) return;
             try {
-                let res = await fetch('/teacher/profiles/' + username, { method: 'DELETE' });
+                let res = await fetch('/teacher/profiles/' + encodeURIComponent(username), { method: 'DELETE' });
                 if (res.ok) {
                     loadDangerZone();
                 } else {
                     showNotification('adminDangerNotif', __('danger.alert.delete_profile_failed'), true);
                 }
             } catch (e) {
-                showNotification('adminDangerNotif', __('danger.alert.connection_error'), true);
+                const refreshed = await loadDangerZone();
+                if (!refreshed.admins || activeDangerAdmins.some(function(a) { return a.username === username; })) {
+                    showNotification('adminDangerNotif', __('danger.alert.connection_error'), true);
+                }
             }
         }
 

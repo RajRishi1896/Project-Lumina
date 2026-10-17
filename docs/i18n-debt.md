@@ -1,0 +1,107 @@
+# i18n Translation Debt Tracker
+
+Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing or need translation review. The last full value audit was 2026-09-16. Locale-key parity was checked on 2026-10-17: 785 web keys and 431 Flutter keys matched in all five non-English locales. No full translation-quality audit was performed. Non-English values for seven web keys are machine-drafted and await native-speaker review.
+
+## Summary
+
+| Surface | Key count | Debt |
+|----------|-----------|-------|
+| Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 785 each | 0 missing; `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, the two admin re-enable messages, and `flashcards.deck_deleted` have non-English drafts pending native-speaker review; 12 French teacher-portal keys are identical-by-language (see below) |
+| Flutter (`app_xx.arb`: en, hi, kn, fr, ta, te) | 431 each | 0 missing; 38 keys per language are machine-assisted drafts pending native-speaker review |
+
+---
+
+## Web JSON (static/lang/*.json): PARTIAL
+
+All 785 web keys were present in all 6 files in the 2026-10-17 parity check. Values intentionally identical to English:
+
+| Category | Examples |
+|----------|----------|
+| Brand names | `Kiwix`, `Lumina Hub`, `Student Guide \| Lumina Hub` (`sg.page_title`), `Lumina Hub v1.0` (`index.server_version`) |
+| English acronyms | `PYQ` |
+| Universal unit symbols | `GB`, `%`, `{percent}%`, `N/A` (`index.uptime_na`), `IP` (`settings.log.ip`) |
+| Words identical in French | `Description` (`courses.editor_desc_label`), `Info` (`settings.severity_info`), `Document`/`Image`/`Archive` (resource type picker), `Actions` (table headers), `Questions`/`Options` (quiz builder), `Q{n}`/`Option {n}` (quiz preview/placeholders), `Minutes`, `Quiz`, `Menu` |
+| Symbol labels | `Globe`/`Microscope`/`Code` (`danger.symbol.*`) |
+
+### Outstanding web debt
+
+**Web translation drafts pending native-speaker review:**
+
+| # | Key | Screen | Languages |
+|---|-----|--------|-----------|
+| 1 | `sg.app_body` | Student guide ("What is Project Lumina?" section body) | hi, kn, fr, ta, te (translated 2026-09-16, unreviewed) |
+| 2 | `settings.confirm.enable_admin_body` | Settings (default-admin re-enable confirmation) | hi, kn, fr, ta, te (wording corrected 2026-10-11; machine-drafted, review pending) |
+| 3 | `settings.notif.admin_enabled` | Settings (default-admin re-enable notice) | hi, kn, fr, ta, te (wording corrected 2026-10-11; machine-drafted, review pending) |
+| 4 | `help.troubleshooting_body` | Help/troubleshooting (admin reset and app-slow guidance) | hi, kn, fr, ta, te (reset wording corrected; machine-drafted, review pending) |
+| 5 | `welcome.guide.getting_started_body` | Welcome guide (student certificate and warning instructions) | hi, kn, fr, ta, te (instructions corrected; machine-drafted, review pending) |
+| 6 | `welcome.guide.troubleshooting_body` | Welcome guide troubleshooting (HTTPS and app-slow guidance) | hi, kn, fr, ta, te (instructions corrected; machine-drafted, review pending) |
+| 7 | `flashcards.deck_deleted` | Teacher flashcard library (notice after deleting a deck) | hi, kn, fr, ta, te (machine-drafted, review pending; local `development` branch, no PR) |
+
+Total outstanding: 7 keys × 5 languages = 35 unreviewed draft values. (The 12 French teacher-portal keys previously listed here are spelled identically in French and moved to the intentional list above.)
+
+**Note:** resource upload language metadata accepts only `en`, `hi`, `kn`, `fr` — Tamil/Telugu UI exists but is not yet an upload language option. API error strings remain English-only.
+
+---
+
+## Flutter ARB (app_hi/kn/fr/ta/te.arb): 38 MT drafts pending native review
+
+The 38 keys below were added to all 6 ARB files (428 value keys each at the 2026-09-16 audit). The 2026-10-11 parity check found 431 keys in each file.
+English is the source; hi/kn/fr/ta/te values are careful machine-assisted drafts flagged
+with `"x_machine_translated": true` inside each `@key` block of the non-English files.
+The original 19 (flashcard review, deck editor, first-login tour, added 2026-08-21) are
+joined by 19 more from recent batches (course save/download, unenroll, saved courses,
+flashcard reset). Native speaker review REQUIRED before they can be considered resolved.
+Brand names (EduMesh) and WiFi stay untranslated everywhere.
+
+| # | Key | Screen |
+|---|-----|--------|
+| 1 | `flashcardTitleRequired` | Deck editor (title validation) |
+| 2 | `flashcardSubjectOptional` | Deck editor |
+| 3 | `flashcardCreateDeck` | New-deck screen |
+| 4 | `flashcardAgainDesc` | Flashcard review |
+| 5 | `flashcardHardDesc` | Flashcard review |
+| 6 | `flashcardGoodDesc` | Flashcard review |
+| 7 | `flashcardEasyDesc` | Flashcard review |
+| 8 | `flashcardNextInDays` | Flashcard review |
+| 9 | `tourSkip` | First-login tour |
+| 10 | `tourNext` | First-login tour |
+| 11 | `tourGetStarted` | First-login tour |
+| 12 | `tourTitleWelcome` | First-login tour (welcome slide) |
+| 13 | `tourBodyWelcome` | First-login tour (welcome slide) |
+| 14 | `tourTitleOffline` | First-login tour (offline slide) |
+| 15 | `tourBodyOffline` | First-login tour (offline slide) |
+| 16 | `tourTitleProgress` | First-login tour (progress slide) |
+| 17 | `tourBodyProgress` | First-login tour (progress slide) |
+| 18 | `tourTitleLanguage` | First-login tour (language slide) |
+| 19 | `tourBodyLanguage` | First-login tour (language slide) |
+| 20 | `browseDownloadCourse` | Browse course card (download action) |
+| 21 | `courseDownloadEmpty` | Course download (empty state) |
+| 22 | `courseSave` | Course save action |
+| 23 | `courseUnsave` | Course unsave action |
+| 24 | `flashcardProgressReset` | Flashcard progress reset |
+| 25 | `flashcardResetProgress` | Flashcard reset action |
+| 26 | `flashcardResetProgressConfirm` | Flashcard reset confirmation |
+| 27 | `flashcardRestartAll` | Flashcard restart-all action |
+| 28 | `flashcardRestartAllConfirm` | Flashcard restart-all confirmation |
+| 29 | `savedCoursesSection` | Saved page (courses section) |
+| 30 | `savedDeletedMessage` | Saved page (deleted notice) |
+| 31 | `savedOpenFile` | Saved page (open action) |
+| 32 | `statusHubResources` | Hub status (resources line) |
+| 33 | `unenrollButton` | Course player (unenroll button) |
+| 34 | `unenrollDialogBody` | Unenroll confirmation dialog |
+| 35 | `unenrollDialogTitle` | Unenroll confirmation dialog |
+| 36 | `unenrollFailed` | Unenroll failure notice |
+| 37 | `unenrollSuccess` | Unenroll success notice |
+| 38 | `welcomeHubResources` | Welcome page (hub resources line) |
+
+Total outstanding: 38 keys × 5 languages = 190 draft values.
+
+---
+
+## Resolved history
+
+- Jun 2026: original ~830 web JSON debt keys resolved across hi/kn/fr.
+- Jun 2026: accessibility semantics/tooltips batch reviewed and cleared.
+- 2026-08: ta/te joined the parity checks (`scripts/check_i18n.py`); full 728-key parity verified across all six web JSON files.
+- 2026-09-16: automated value-identity sweep at 782 web keys / 428 ARB keys. Found `sg.app_body` English in all 5 non-English files, 12 French-only teacher-portal keys, and 19 new MT-draft ARB keys (course save/download, unenroll, saved courses, flashcard reset) joining the original 19.
+- 2026-09-17: parity re-verified pre-push (782 web keys, 428 ARB keys, all locales match).

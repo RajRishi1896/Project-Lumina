@@ -743,6 +743,7 @@
   "flashcards.edit": "திருத்து",
   "flashcards.delete_deck": "டெக்கை நீக்கு",
   "flashcards.confirm_delete_deck": "இந்த டெக்கையும் அதன் அட்டைகளையும் நீக்கவா?",
+  "flashcards.deck_deleted": "டெக் நீக்கப்பட்டது.",
   "flashcards.decks": "டெக்குகள்",
   "flashcards.submissions": "மாணவர்கள் அனுப்பியவை",
   "flashcards.submission_author": "\u0bae\u0bc2\u0bb2\u0bae\u0bbe\u0b95",

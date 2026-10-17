@@ -199,13 +199,20 @@
         }
 
         /** Fetch the teacher's flashcard decks and render them into the table. */
-        async function loadDecks() {
+        async function loadDecks(silent) {
             try {
                 const res = await fetch('/api/teacher/flashcards/decks', { credentials: 'include' });
-                if (!res.ok) return showAlert(__('content.notif.load_failed'), true);
+                if (!res.ok) {
+                    if (!silent) showAlert(__('content.notif.load_failed'), true);
+                    return false;
+                }
                 decks = await res.json();
                 renderDecks();
-            } catch (e) { showAlert(__('courses.notif.connection_error'), true); }
+                return true;
+            } catch (e) {
+                if (!silent) showAlert(__('courses.notif.connection_error'), true);
+                return false;
+            }
         }
 
         /** Render the decks array into #deckTable, with edit/delete buttons per row. */
@@ -363,9 +370,16 @@
             if (!confirmed) return;
             try {
                 const res = await fetch('/api/teacher/flashcards/decks/' + id, { method: 'DELETE', credentials: 'include' });
-                if (res.ok) { showAlert(__('courses.notif.deleted'), false); loadDecks(); }
+                if (res.ok) { showAlert(__('flashcards.deck_deleted'), false); loadDecks(); }
                 else showAlert(__('courses.notif.delete_failed'), true);
-            } catch (e) { showAlert(__('courses.notif.connection_error'), true); }
+            } catch (e) {
+                const refreshed = await loadDecks(true);
+                if (refreshed && !decks.some(function(deck) { return deck.id === id; })) {
+                    showAlert(__('flashcards.deck_deleted'), false);
+                } else {
+                    showAlert(__('courses.notif.connection_error'), true);
+                }
+            }
         }
 
         /**

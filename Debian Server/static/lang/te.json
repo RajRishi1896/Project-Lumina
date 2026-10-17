@@ -743,6 +743,7 @@
   "flashcards.edit": "తిరగరాయండి",
   "flashcards.delete_deck": "డెక్ తొలగించండి",
   "flashcards.confirm_delete_deck": "ఈ డెక్ మరియు దాని కార్డులను తొలగించాలా?",
+  "flashcards.deck_deleted": "డెక్ తొలగించబడింది.",
   "flashcards.decks": "డెక్‌లు",
   "flashcards.submissions": "విద్యార్థులు సమర్పించినవి",
   "flashcards.submission_author": "\u0c28\u0c41\u0c02\u0c21\u0c3f",

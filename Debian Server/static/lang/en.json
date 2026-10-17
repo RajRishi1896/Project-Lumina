@@ -743,6 +743,7 @@
   "flashcards.edit": "Edit",
   "flashcards.delete_deck": "Delete deck",
   "flashcards.confirm_delete_deck": "Delete this deck and its cards?",
+  "flashcards.deck_deleted": "Deck deleted.",
   "flashcards.decks": "Decks",
   "flashcards.submissions": "Submitted by students",
   "flashcards.submission_author": "From",
