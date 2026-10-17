@@ -175,3 +175,116 @@ async def test_course_zip_import_removes_files_after_database_rollback(
             "SELECT id FROM courses WHERE title = 'ZIP import test'",
         ) is None
     assert set(Path(COURSES_DIR).iterdir()) == before
+
+
+def _archive_with_members(*members, subject="General", grade=9):
+    """Build a manifest-backed import with the given (path, bytes) entries."""
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("course.json", json.dumps({
+            "title": "ZIP security test", "subject": subject, "grade": grade,
+            "language": "en", "topics": [], "resources": [],
+        }))
+        for path, content in members:
+            zf.writestr(path, content)
+    return archive.getvalue()
+
+
+async def test_course_zip_import_resolves_duplicate_subject_by_canonical_grade(admin_client):
+    """A grade-9 manifest attaches a duplicate subject to the Grade 9 class."""
+    subject_ids = {}
+    for class_name in ("Grade 8", "Grade 9"):
+        created = await admin_client.post("/teacher/subjects", json={
+            "name": "Shared ZIP Physics", "symbol": "PH", "class_name": class_name,
+        })
+        assert created.status_code == 200, created.text
+        subject_ids[class_name] = created.json()["id"]
+
+    payload = _archive_with_members(
+        ("resources/lesson.txt", b"Grade 9 lesson"),
+        subject="Shared ZIP Physics",
+        grade=9,
+    )
+    imported = await admin_client.post(
+        "/api/teacher/courses/import",
+        files={"file": ("course.zip", payload, "application/zip")},
+    )
+
+    assert imported.status_code == 200, imported.text
+    course = await db_fetch_one(
+        "SELECT subject_id, grade FROM courses WHERE id = ?",
+        (imported.json()["course_id"],),
+    )
+    assert (course["subject_id"], str(course["grade"])) == (
+        subject_ids["Grade 9"], "9",
+    )
+
+
+@pytest.mark.parametrize("mode", ["existing", "new"])
+@pytest.mark.parametrize("member", [
+    "assets/payload.html", "assets/payload.svg", "assets/payload.js",
+    "resources/payload.html", "resources/payload.svg", "resources/payload.js",
+])
+async def test_course_zip_rejects_same_origin_active_content(mode, member, admin_client):
+    """ZIP imports cannot publish files that execute from the public hub origin."""
+    payload = _archive_with_members((member, b"<script>document.title='x'</script>"))
+    if mode == "existing":
+        course_id = await _seed_course()
+        path = f"/api/teacher/courses/{course_id}/upload-zip"
+        prior_resource_count = await db_fetch_one(
+            "SELECT COUNT(*) AS n FROM course_resources WHERE course_id = ?",
+            (course_id,),
+        )
+    else:
+        course_id = None
+        path = "/api/teacher/courses/import"
+
+    response = await admin_client.post(
+        path, files={"file": ("course.zip", payload, "application/zip")},
+    )
+
+    assert response.status_code == 400, response.text
+    if mode == "new":
+        assert await db_fetch_one(
+            "SELECT id FROM courses WHERE title = 'ZIP security test'",
+        ) is None
+    else:
+        remaining = await db_fetch_one(
+            "SELECT COUNT(*) AS n FROM course_resources WHERE course_id = ?",
+            (course_id,),
+        )
+        assert remaining["n"] == prior_resource_count["n"]
+
+
+@pytest.mark.parametrize("mode", ["existing", "new"])
+async def test_course_zip_keeps_binary_resources_and_assets_public(mode, admin_client, client):
+    """The active-content filter keeps existing opaque binary course files usable."""
+    content = b"course asset payload"
+    payload = _archive_with_members(
+        ("assets/figures/lesson.bin", content),
+        ("resources/lesson.bin", content),
+    )
+    if mode == "existing":
+        course_id = await _seed_course()
+        path = f"/api/teacher/courses/{course_id}/upload-zip"
+    else:
+        course_id = None
+        path = "/api/teacher/courses/import"
+
+    imported = await admin_client.post(
+        path, files={"file": ("course.zip", payload, "application/zip")},
+    )
+
+    assert imported.status_code == 200, imported.text
+    course_id = course_id or imported.json()["course_id"]
+    detail = await admin_client.get(f"/api/teacher/courses/{course_id}")
+    assert detail.status_code == 200, detail.text
+    assert len(detail.json()["resources"]) == 1
+    filename = detail.json()["resources"][0]["filename"]
+    for file_path in (
+        f"courses/{course_id}/assets/figures/lesson.bin",
+        f"courses/{course_id}/resources/{filename}",
+    ):
+        fetched = await client.get(f"/files/{file_path}")
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.content == content
