@@ -12,7 +12,11 @@ from fastapi import HTTPException, UploadFile
 
 from app.database import gen_uid
 from app.course_meta import normalize_unlock_mode
-from app.routers.resources import ALLOWED_RESOURCE_TYPES, _TYPE_ALIASES
+from app.routers.resources import (
+    ALLOWED_RESOURCE_TYPES,
+    BLOCKED_ACTIVE_CONTENT_EXTENSIONS,
+    _TYPE_ALIASES,
+)
 from app.routers.teacher_courses import COURSES_DIR, _course_to_response
 
 MAX_ARCHIVE_BYTES = 500 * 1024 * 1024
@@ -188,6 +192,8 @@ def extract_into_course(conn_sql, zf, members, course_id, next_pos,  # noqa: PLR
     for name, info in ordered_members:
         if info.is_dir() or name == "course.json":
             continue
+        if os.path.splitext(name)[1].lower() in BLOCKED_ACTIVE_CONTENT_EXTENSIONS:
+            raise ZipImportError(400, "ZIP contains an unsupported active-content file.")
         if name.startswith("assets/"):
             dest = os.path.join(ast_dir, *name[len("assets/"):].split("/"))
             _copy_member(zf, info, dest, created_files, created_dirs, expanded)

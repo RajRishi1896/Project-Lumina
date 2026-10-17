@@ -24,6 +24,11 @@ ALLOWED_EXTENSIONS = {
     '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp',
     '.epub', '.zim',
 }
+# Course ZIPs can contain supplementary files outside the resource allowlist,
+# but never files that execute when served from the public /files origin.
+BLOCKED_ACTIVE_CONTENT_EXTENSIONS = {
+    ".htm", ".html", ".xhtml", ".svg", ".svgz", ".js", ".mjs", ".cjs",
+}
 ALLOWED_RESOURCE_TYPES = {"textbook", "videos", "pyq", "notes", "pastPaper", "kiwix"}
 ALLOWED_LANGUAGES = {"en", "hi", "kn", "fr"}
 _TYPE_ALIASES = {"khan": "videos", "video": "videos", "textbooks": "textbook",
