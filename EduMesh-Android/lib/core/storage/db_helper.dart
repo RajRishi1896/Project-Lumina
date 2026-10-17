@@ -419,38 +419,35 @@ class DBHelper {
       payload_json TEXT NOT NULL,
       server_id TEXT DEFAULT ''
     )''');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_flash_cards_deck ON flashcard_cards_local(deck_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_flash_reviews_due ON flashcard_reviews_local(due_at)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_flash_cards_deck ON flashcard_cards_local(deck_id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_flash_reviews_due ON flashcard_reviews_local(due_at)');
   }
 
-  Future<void> deleteOrphanedCourseData() async {
+  Future<void> upsertBookmark(String resourceId, String title, String subject,
+      String grade, String type,
+      {String? pdfUrl}) async {
     final db = await database;
-    await db.transaction((txn) async {
-      await txn.delete('course_progress', where: 'course_id NOT IN (SELECT id FROM courses)');
-      await txn.delete('quiz_attempts',
-          where: "course_id != '' AND course_id != resource_id "
-              'AND course_id NOT IN (SELECT id FROM courses)');
-      await txn.delete('course_resources', where: 'course_id NOT IN (SELECT id FROM courses)');
-      await txn.delete('course_topics', where: 'course_id NOT IN (SELECT id FROM courses)');
-    });
+    await db.insert(
+        'bookmarks',
+        {
+          'resource_id': resourceId,
+          'title': title,
+          'subject': subject,
+          'grade': grade,
+          'type': type,
+          'pdf_url': pdfUrl,
+          'bookmarked_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<void> upsertBookmark(String resourceId, String title, String subject, String grade, String type, {String? pdfUrl}) async {
-    final db = await database;
-    await db.insert('bookmarks', {
-      'resource_id': resourceId,
-      'title': title,
-      'subject': subject,
-      'grade': grade,
-      'type': type,
-      'pdf_url': pdfUrl,
-      'bookmarked_at': DateTime.now().millisecondsSinceEpoch,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  Future<Set<String>> _resourceIdSet(String table, {Database? database, String? where, List<Object?>? whereArgs}) async {
+  Future<Set<String>> _resourceIdSet(String table,
+      {Database? database, String? where, List<Object?>? whereArgs}) async {
     final db = database ?? await this.database;
-    final rows = await db.query(table, columns: ['resource_id'], where: where, whereArgs: whereArgs);
+    final rows = await db.query(table,
+        columns: ['resource_id'], where: where, whereArgs: whereArgs);
     return rows.map((r) => r['resource_id'] as String).toSet();
   }
 

@@ -79,26 +79,11 @@ class CourseService extends ChangeNotifier {
           oldVersions[(r['id'] ?? '').toString()] = (r['version'] as num?)?.toInt() ?? 1;
         }
       } catch (_) {}
-      if (courses.isEmpty) {
-        // ponytail: an empty 200 is more likely a server glitch than a real
-        // wipe; only honour it when the local table is already empty.
-        // Mirrors CatalogService.syncCatalog's guard: replacing all courses
-        // here would let deleteOrphanedCourseData() purge progress/quiz
-        // history unrecoverably.
-        final existing = await db.query('courses', columns: ['id'], limit: 1);
-        if (existing.isNotEmpty) {
-          debugPrint('CourseService: server returned empty course catalog; keeping local cache');
-          final cached = await getCachedCatalog();
-          _loading = false;
-          _error = null;
-          notifyListeners();
-          return cached;
-        }
-      }
       // ponytail: one timestamp per sync run; per-row DateTime.now() is wasted allocations
       final syncedAt = DateTime.now().millisecondsSinceEpoch;
       await db.transaction((txn) async {
-        await txn.delete('courses');
+        // Catalog visibility does not revoke cached lessons or study history.
+        await txn.update('courses', {'published': 0});
         for (final c in courses) {
           await txn.insert('courses', {
             'id': c.id,
@@ -540,11 +525,12 @@ class CourseService extends ChangeNotifier {
     );
   }
 
-  /// Returns all locally cached courses ordered by most recently synced.
+  /// Returns cached published courses ordered by most recently synced.
   Future<List<Course>> getCachedCatalog() async {
     try {
       final db = await DBHelper().database;
-      final rows = await db.query('courses', orderBy: 'synced_at DESC');
+      final rows = await db.query('courses',
+          where: 'published = 1', orderBy: 'synced_at DESC');
       return rows.map(_rowToCourse).toList();
     } catch (e) {
       debugPrint('CourseService: getCachedCatalog failed; $e');
@@ -560,8 +546,9 @@ class CourseService extends ChangeNotifier {
       if (generation != ApiClient.sessionGeneration) return;
       final studentId = await _getStudentId();
       if (generation != ApiClient.sessionGeneration) return;
-      final progressRows = await db.query('course_progress',
-        where: 'student_id = ?', whereArgs: [studentId]);
+      final progressRows = (await db.query('course_progress',
+        where: 'student_id = ?', whereArgs: [studentId]))
+          .map((row) => Map<String, Object?>.from(row)).toList();
       if (generation != ApiClient.sessionGeneration) return;
 
       if (progressRows.isNotEmpty) {

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:edumesh_android/core/models/course.dart';
 import 'package:edumesh_android/core/network/api_client.dart';
+import 'package:edumesh_android/core/services/course_service.dart';
 import 'package:edumesh_android/core/storage/db_helper.dart';
 import 'package:edumesh_android/core/utils/profile_scoped_prefs.dart';
 import 'package:edumesh_android/features/auth/data/auth_service.dart';
@@ -80,8 +82,14 @@ void main() {
       await _waitFor(
           tester, () => lessonMatches.evaluate().isNotEmpty, 'video lesson');
       final lesson = lessonMatches.last;
-      await tester.ensureVisible(lesson);
-      await tester.tap(lesson);
+      final lessonCard =
+          find.ancestor(of: lesson, matching: find.byType(ResourceCard));
+      final startLesson = find.descendant(
+          of: lessonCard, matching: find.text(l10n.coursePlayerStart));
+      await _waitFor(tester, () => startLesson.evaluate().isNotEmpty,
+          'first lesson unlocked after loading progress');
+      await tester.ensureVisible(startLesson);
+      await tester.tap(startLesson);
       await _waitForWidget<VideoPlayerPage>(tester, 'native video player');
 
       final minimize = find.byTooltip(l10n.buttonMinimizeVideo).hitTestable();
@@ -273,6 +281,60 @@ void main() {
         containsAll([_resourceId, _nextResourceId]),
       );
       expect(find.text(l10n.coursePlayerCompleted), findsWidgets);
+
+      // Another device has already completed the course; this cache is behind.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await db.update('course_progress', {
+        'completed': 0,
+        'completed_count': 0,
+        'current_position': 1,
+      }, where: 'course_id = ? AND student_id = ?',
+          whereArgs: [_courseId, studentId]);
+      await CourseService().loadEnrolledCourses();
+      final restored = await db.query('course_progress',
+          where: 'course_id = ? AND student_id = ?',
+          whereArgs: [_courseId, studentId]);
+      expect(restored.single['completed_count'], 2);
+      expect(restored.single['completed'], 1);
+      expect(restored.single['current_position'], 1);
+
+      final teacherLogin = await ApiClient.dio.post('/token',
+          data: {'username': 'admin', 'password': 'lumina2026'},
+          options: Options(contentType: Headers.formUrlEncodedContentType));
+      final teacherToken = teacherLogin.data['access_token'];
+      if (teacherToken is! String) throw TestFailure('Missing teacher token.');
+      final teacherOptions =
+          Options(headers: {'Authorization': 'Bearer $teacherToken'});
+      final other = await ApiClient.dio.post('/api/teacher/courses',
+          data: {'title': 'Other published course', 'subject': 'General',
+            'grade': 9, 'language': 'en'}, options: teacherOptions);
+      final otherId = other.data['id'];
+      await ApiClient.dio.post('/api/teacher/courses/$otherId/quiz',
+          data: {'title': 'Other quiz', 'questions': [{
+            'id': 'one', 'type': 'mcq', 'question': '1+1?',
+            'options': ['2', '3'], 'correct_answer': 0,
+          }]}, options: teacherOptions);
+      await ApiClient.dio.post('/api/teacher/courses/$otherId/publish',
+          options: teacherOptions);
+      await ApiClient.dio.post('/api/teacher/courses/$_courseId/publish',
+          options: teacherOptions);
+      try {
+        final catalog = await CourseService().fetchCatalog();
+        expect(catalog.any((course) => course.id == _courseId), isFalse);
+        expect((await CourseService().getCachedCatalog())
+            .any((course) => course.id == _courseId), isFalse);
+        expect(await db.query('course_progress',
+            where: 'course_id = ? AND student_id = ?',
+            whereArgs: [_courseId, studentId]), hasLength(1));
+        final cached = await CourseService().getCachedCourseDetail(_courseId);
+        expect(cached?['resources'], hasLength(2));
+        await ApiClient.dio.post('/api/teacher/courses/$otherId/publish',
+            options: teacherOptions);
+        expect(await CourseService().fetchCatalog(), isEmpty);
+      } finally {
+        await ApiClient.dio.post('/api/teacher/courses/$_courseId/publish',
+            options: teacherOptions);
+      }
     },
   );
 }
