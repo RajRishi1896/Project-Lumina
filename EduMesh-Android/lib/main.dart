@@ -62,11 +62,15 @@ void main() async {
   String? userId;
   try {
     userId = await authService.getUniqueUserId();
+    if (userId != null) {
+      final token = await authService.getSessionToken();
+      if (token != null && token.isNotEmpty) ApiClient.setAuth(token);
+    }
   } catch (_) {
     // Corrupt keystore state must not prevent the login screen.
   }
   await DBHelper().switchProfile(userId);
-  _trace('T2 userId=$userId ${DateTime.now().microsecondsSinceEpoch}');
+  _trace('T2 profile restored ${DateTime.now().microsecondsSinceEpoch}');
   bool isLoggedIn = userId != null;
 
   // Assigned BEFORE the profile probe: a 401 during the probe hits the
