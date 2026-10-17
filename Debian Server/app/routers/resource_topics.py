@@ -1,18 +1,31 @@
 """Resource topic (chapter) management routes."""
 import os
 import sqlite3
-import logging
-import asyncio
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.async_db import db_exec, db_fetch, db_run
 from app.database import UPLOAD_DIR, gen_uid
-from app.dependencies import verify_teacher
+from app.dependencies import verify_teacher, can_manage_resource
 from app.models import StatusResponse
 from app.audit import audit, Action
-from datetime import datetime, timezone
+from app.routers.resource_catalog import invalidate_catalog_cache
 
 router = APIRouter()
+
+
+def _require_topic_access(conn: sqlite3.Connection, topic_id: str,
+                          teacher_user: str, is_admin: bool) -> None:
+    """Preserve ownership when a shared topic changes its attached content."""
+    if is_admin:
+        return
+    foreign_content = conn.execute(
+        "SELECT 1 FROM resources WHERE topic_id = ? AND uploaded_by IS NOT ? "
+        "UNION ALL SELECT 1 FROM flashcard_decks WHERE topic_id = ? "
+        "AND created_by IS NOT ? LIMIT 1",
+        (topic_id, teacher_user, topic_id, teacher_user),
+    ).fetchone()
+    if foreign_content:
+        raise HTTPException(status_code=403, detail="Resource is owned by another teacher.")
 
 
 @router.get("/teacher/resource-topics", response_model=list[dict],
@@ -60,11 +73,11 @@ async def create_resource_topic(data: dict, teacher_user: str = Depends(verify_t
         (subject,))
     mp = last[0]["mp"] if last and last[0]["mp"] is not None else -1
     topic_id = gen_uid("RTOP")
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     try:
         await db_exec(
             "INSERT INTO resource_topics (id, subject, name, position) VALUES (?, ?, ?, ?)",
             (topic_id, subject, name, mp + 1))
+        invalidate_catalog_cache()
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=400, detail=f"Topic '{name}' already exists for subject '{subject}'.")  # i18n: user-facing error message
     await audit(action=Action.CREATE_TOPIC, username=teacher_user, resource_type="topic",
@@ -74,8 +87,8 @@ async def create_resource_topic(data: dict, teacher_user: str = Depends(verify_t
 
 @router.put("/teacher/resource-topics/{topic_id}", response_model=StatusResponse,
             summary="Edit a resource topic", tags=["Subjects"],
-            description="Updates a resource topic's name or subject, enforcing a unique (subject, name) pair.",
-            responses={400: {"description": "No fields given or duplicate name"}, 401: {"description": "Unauthorized"}, 404: {"description": "Topic not found"}})
+            description="Updates a resource topic's name or subject, enforcing a unique (subject, name) pair. Teachers may change only topics whose attached content they own; admins may manage all.",
+            responses={400: {"description": "No fields given or duplicate name"}, 401: {"description": "Unauthorized"}, 403: {"description": "Topic contains another teacher's content"}, 404: {"description": "Topic not found"}})
 async def update_resource_topic(topic_id: str, data: dict, teacher_user: str = Depends(verify_teacher),
                                 request: Request = None):
     """Update a resource topic's name or subject.
@@ -89,28 +102,33 @@ async def update_resource_topic(topic_id: str, data: dict, teacher_user: str = D
     fields = {k: v for k, v in data.items() if k in allowed and v is not None}
     if not fields:
         raise HTTPException(status_code=400, detail="No fields to update.")  # i18n: user-facing error message
-    row = await db_fetch("SELECT id, subject, name FROM resource_topics WHERE id = ?", (topic_id,))
-    if not row:
-        raise HTTPException(status_code=404, detail="Topic not found.")  # i18n: user-facing error message
-    old = row[0]
-    new_subject = fields.get("subject", old["subject"])
-    new_name = fields.get("name", old["name"])
-    if "name" in fields or "subject" in fields:
-        dup = await db_fetch(
+    is_admin = await can_manage_resource(teacher_user, None)
+
+    def _update_topic(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        old = conn.execute(
+            "SELECT subject, name FROM resource_topics WHERE id = ?", (topic_id,),
+        ).fetchone()
+        if not old:
+            raise HTTPException(status_code=404, detail="Topic not found.")
+        _require_topic_access(conn, topic_id, teacher_user, is_admin)
+        new_subject = fields.get("subject", old["subject"])
+        new_name = fields.get("name", old["name"])
+        dup = conn.execute(
             "SELECT id FROM resource_topics WHERE subject = ? AND name = ? AND id != ?",
-            (new_subject, new_name, topic_id))
+            (new_subject, new_name, topic_id),
+        ).fetchone()
         if dup:
-            raise HTTPException(status_code=400, detail=f"Topic '{new_name}' already exists for subject '{new_subject}'.")  # i18n: user-facing error message
-    set_parts, params = [], []
-    if "name" in fields:
-        set_parts.append("name = ?")
-        params.append(fields["name"])
-    if "subject" in fields:
-        set_parts.append("subject = ?")
-        params.append(fields["subject"])
-    if set_parts:
-        params.append(topic_id)
-        await db_exec(f"UPDATE resource_topics SET {', '.join(set_parts)} WHERE id = ?", tuple(params))
+            raise HTTPException(status_code=400, detail=f"Topic '{new_name}' already exists for subject '{new_subject}'.")
+        conn.execute(
+            "UPDATE resource_topics SET subject = ?, name = ? WHERE id = ?",
+            (new_subject, new_name, topic_id),
+        )
+        conn.commit()
+        return new_name
+
+    new_name = await db_run(_update_topic)
+    invalidate_catalog_cache()
     await audit(action=Action.UPDATE_TOPIC, username=teacher_user, resource_type="topic",
                 resource_id=topic_id, resource_name=new_name, changes=fields)
     return {"status": "ok"}
@@ -118,9 +136,9 @@ async def update_resource_topic(topic_id: str, data: dict, teacher_user: str = D
 
 @router.delete("/teacher/resource-topics/{topic_id}", response_model=dict,
                summary="Delete a resource topic",
-               description="Deletes a resource topic, optionally transferring or hard-deleting its resources.",
+               description="Deletes a resource topic, optionally transferring or hard-deleting its resources. Teachers may change only topics whose attached content they own; admins may manage all.",
                tags=["Subjects"],
-               responses={200: {"description": "Deleted"}, 401: {"description": "Unauthorized"}, 404: {"description": "Topic or transfer target not found"}})
+               responses={200: {"description": "Deleted"}, 400: {"description": "Invalid transfer target"}, 401: {"description": "Unauthorized"}, 403: {"description": "Topic contains another teacher's content"}, 404: {"description": "Topic or transfer target not found"}, 500: {"description": "File deletion failed; database records retained for retry"}})
 async def delete_resource_topic(topic_id: str,
                                 delete_resources: bool = Query(False, description="Also hard-delete all resources in this topic"),
                                 transfer_to: Optional[str] = Query(None, description="Transfer resources to this topic before deleting"),
@@ -135,61 +153,76 @@ async def delete_resource_topic(topic_id: str,
     Raises:
         HTTPException: 404 if topic or transfer target not found.
     """
-    row = await db_fetch("SELECT id FROM resource_topics WHERE id = ?", (topic_id,))
-    if not row:
-        raise HTTPException(status_code=404, detail="Topic not found.")  # i18n: user-facing error message
-    if transfer_to:
-        target = await db_fetch("SELECT id, name FROM resource_topics WHERE id = ?", (transfer_to,))
-        if not target:
-            raise HTTPException(status_code=404, detail="Transfer target topic not found.")  # i18n: user-facing error message
-        await db_exec("UPDATE resources SET topic_id = ? WHERE topic_id = ?", (transfer_to, topic_id))
-        await db_exec("DELETE FROM resource_topics WHERE id = ?", (topic_id,))
-        await audit(action=Action.DELETE_TOPIC, username=teacher_user, resource_type="topic",
-                    resource_id=topic_id, context={"transferred_to": target[0]["name"]})
-        return {"status": "ok", "message": f"Topic deleted. Resources transferred to '{target[0]['name']}'.",
-                "transferred_to": target[0]["name"]}  # i18n: user-facing success message
-    if delete_resources:
-        resources = await db_fetch("SELECT id, filename FROM resources WHERE topic_id = ?", (topic_id,))
-        if resources:
-            filepaths = [os.path.join(UPLOAD_DIR, r["filename"]) for r in resources if r["filename"]]
-            if filepaths:
-                def _remove_files(paths):
-                    """Delete a batch of resource files from disk, tolerating missing files."""
-                    for fp in paths:
-                        try:
-                            if os.path.exists(fp):
-                                os.remove(fp)
-                        except Exception as e:
-                            logging.warning(f"Could not remove file {fp}: {e}")
-                await asyncio.to_thread(_remove_files, filepaths)
+    is_admin = await can_manage_resource(teacher_user, None)
 
-            def _delete_resource_rows(conn):
-                """Remove quiz history and dependent rows with the resources."""
-                conn.execute(
-                    "DELETE FROM quiz_versions WHERE course_id = '' "
-                    "AND resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
-                    (topic_id,),
-                )
-                conn.execute(
-                    "DELETE FROM student_bookmarks "
-                    "WHERE resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
-                    (topic_id,),
-                )
-                conn.execute(
-                    "DELETE FROM scholar_downloads "
-                    "WHERE resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
-                    (topic_id,),
-                )
-                conn.execute("DELETE FROM resources WHERE topic_id = ?", (topic_id,))
-                conn.commit()
-            await db_run(_delete_resource_rows)
-        await db_exec("DELETE FROM resource_topics WHERE id = ?", (topic_id,))
+    def _delete_topic(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        topic = conn.execute(
+            "SELECT subject FROM resource_topics WHERE id = ?", (topic_id,),
+        ).fetchone()
+        if not topic:
+            raise HTTPException(status_code=404, detail="Topic not found.")
+        _require_topic_access(conn, topic_id, teacher_user, is_admin)
+        target_name = None
+        resource_count = 0
+        if transfer_to:
+            target = conn.execute(
+                "SELECT subject, name FROM resource_topics WHERE id = ?", (transfer_to,),
+            ).fetchone()
+            if not target:
+                raise HTTPException(status_code=404, detail="Transfer target topic not found.")
+            if transfer_to == topic_id or target["subject"] != topic["subject"]:
+                raise HTTPException(status_code=400, detail="Invalid transfer target.")
+            target_name = target["name"]
+            conn.execute("UPDATE resources SET topic_id = ? WHERE topic_id = ?", (transfer_to, topic_id))
+            conn.execute("UPDATE flashcard_decks SET topic_id = ? WHERE topic_id = ?", (transfer_to, topic_id))
+        elif delete_resources:
+            resources = conn.execute("SELECT filename FROM resources WHERE topic_id = ?", (topic_id,)).fetchall()
+            resource_count = len(resources)
+            for resource in resources:
+                if not resource["filename"]:
+                    continue
+                try:
+                    os.remove(os.path.join(UPLOAD_DIR, resource["filename"]))
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    raise HTTPException(status_code=500, detail="Could not delete resource files; retry the deletion.") from error
+            conn.execute(
+                "DELETE FROM quiz_versions WHERE course_id = '' "
+                "AND resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
+                (topic_id,),
+            )
+            conn.execute(
+                "DELETE FROM student_bookmarks "
+                "WHERE resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
+                (topic_id,),
+            )
+            conn.execute(
+                "DELETE FROM scholar_downloads "
+                "WHERE resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
+                (topic_id,),
+            )
+            conn.execute("DELETE FROM resources WHERE topic_id = ?", (topic_id,))
+        else:
+            conn.execute("UPDATE resources SET topic_id = '' WHERE topic_id = ?", (topic_id,))
+        conn.execute("UPDATE flashcard_decks SET topic_id = NULL WHERE topic_id = ?", (topic_id,))
+        conn.execute("DELETE FROM resource_topics WHERE id = ?", (topic_id,))
+        conn.commit()
+        return target_name, resource_count
+
+    target_name, resource_count = await db_run(_delete_topic)
+    invalidate_catalog_cache()
+    if transfer_to:
         await audit(action=Action.DELETE_TOPIC, username=teacher_user, resource_type="topic",
-                    resource_id=topic_id, context={"deleted_resources": len(resources)})
-        return {"status": "ok", "message": f"Topic and {len(resources)} resource(s) deleted."}  # i18n: user-facing success message
+                    resource_id=topic_id, context={"transferred_to": target_name})
+        return {"status": "ok", "message": f"Topic deleted. Resources transferred to '{target_name}'.",
+                "transferred_to": target_name}
+    elif delete_resources:
+        await audit(action=Action.DELETE_TOPIC, username=teacher_user, resource_type="topic",
+                    resource_id=topic_id, context={"deleted_resources": resource_count})
+        return {"status": "ok", "message": f"Topic and {resource_count} resource(s) deleted."}
     else:
-        await db_exec("UPDATE resources SET topic_id = '' WHERE topic_id = ?", (topic_id,))
-        await db_exec("DELETE FROM resource_topics WHERE id = ?", (topic_id,))
         await audit(action=Action.DELETE_TOPIC, username=teacher_user, resource_type="topic",
                     resource_id=topic_id)
         return {"status": "ok", "message": "Topic deleted. Resources moved to General."}  # i18n: user-facing success message

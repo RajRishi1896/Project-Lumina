@@ -94,7 +94,8 @@ async def update_topic(course_id: str, topic_id: str, data: dict, teacher_user: 
                summary="Delete a topic", tags=["Teacher Courses"],
                description="Deletes a topic, optionally transferring or hard-deleting its resources.",
                response_model=dict,
-               responses={200: {"description": "Topic deleted"}, 404: {"description": "Topic or transfer target not found"}})
+               responses={200: {"description": "Topic deleted"}, 404: {"description": "Topic or transfer target not found"},
+                          500: {"description": "Resource file deletion failed; metadata retained for retry"}})
 async def delete_topic(course_id: str, topic_id: str,  # noqa: PLR0913
                        transfer_to: Optional[str] = Query(None, description="Transfer resources to this topic before deleting"),
                        delete_resources: bool = Query(False, description="Delete all resources in this topic"),
@@ -102,7 +103,8 @@ async def delete_topic(course_id: str, topic_id: str,  # noqa: PLR0913
     """Delete a topic and optionally transfer or delete its resources.
 
     If ``transfer_to`` is set, resources are moved to that topic.
-    If ``delete_resources`` is true, resources are hard-deleted.
+    If ``delete_resources`` is true, files are removed before their metadata.
+    A removal failure retains the topic and resource rows for retry.
     Otherwise resources are ungrouped (topic_id cleared).
 
     Raises:
@@ -131,28 +133,22 @@ async def delete_topic(course_id: str, topic_id: str,  # noqa: PLR0913
         def _remove_files():
             """Delete resource files, quiz JSON, and thumbnails for removed rows."""
             for r in resources:
+                paths = []
                 if r["filename"]:
-                    fpath = os.path.join(res_dir, r["filename"])
-                    if os.path.exists(fpath):
-                        try:
-                            os.remove(fpath)
-                        except OSError:
-                            pass
+                    paths.append(os.path.join(res_dir, r["filename"]))
                 if r["resource_type"] == "quiz":
-                    qpath = os.path.join(COURSES_DIR, course_id, f"quiz_{r['id']}.json")
-                    if os.path.exists(qpath):
-                        try:
-                            os.remove(qpath)
-                        except OSError:
-                            pass
-                tpath = os.path.join(THUMBNAILS_DIR, r["id"] + ".png")
-                if os.path.exists(tpath):
+                    paths.append(os.path.join(COURSES_DIR, course_id, f"quiz_{r['id']}.json"))
+                paths.append(os.path.join(THUMBNAILS_DIR, r["id"] + ".png"))
+                for path in paths:
                     try:
-                        os.remove(tpath)
-                    except OSError:
+                        os.remove(path)
+                    except FileNotFoundError:
                         pass
 
-        await asyncio.to_thread(_remove_files)
+        try:
+            await asyncio.to_thread(_remove_files)
+        except OSError as error:
+            raise HTTPException(status_code=500, detail="Could not delete resource files; retry the deletion.") from error
         count = len(resources)
         def _delete_topic_resources(conn):
             """Drop snapshots in the same transaction as their quiz rows."""

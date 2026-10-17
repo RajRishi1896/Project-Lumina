@@ -59,14 +59,28 @@ async def test_delete_transfer_moves(admin_client):
 
 
 @pytest.mark.asyncio
-async def test_delete_resources_removes_files(admin_client):
-    """delete_resources removes DB rows AND the files from disk."""
+async def test_delete_resources_removes_files(admin_client, monkeypatch):
+    """Failed file deletion retains the topic for retry; success removes both."""
     from app.async_db import db_fetch_one
     from app.routers.teacher_courses import COURSES_DIR
     cid, (t1, _t2) = await _make_course(admin_client)
     rid, fn = await _upload(admin_client, cid, t1)
     disk = os.path.join(COURSES_DIR, cid, "resources", fn)
     assert os.path.isfile(disk)
+    remove = os.remove
+
+    def fail_resource_remove(path):
+        if os.path.normpath(path) == os.path.normpath(disk):
+            raise PermissionError("simulated file removal failure")
+        return remove(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "remove", fail_resource_remove)
+        failed = await admin_client.delete(
+            f"/api/teacher/courses/{cid}/topics/{t1}?delete_resources=true")
+    assert failed.status_code == 500, failed.text
+    assert await db_fetch_one("SELECT id FROM course_resources WHERE id = ?", (rid,))
+    assert await db_fetch_one("SELECT id FROM topics WHERE id = ?", (t1,))
     r = await admin_client.delete(
         f"/api/teacher/courses/{cid}/topics/{t1}?delete_resources=true")
     assert r.status_code == 200, r.text
@@ -160,6 +174,77 @@ async def _upload_lib(admin_client, subject, topic_id):
     return row["id"], fn
 
 
+async def test_library_topic_cannot_mutate_another_teachers_resources(admin_client, client):
+    from app.async_db import db_exec, db_fetch_one
+    from app.database import UPLOAD_DIR
+
+    topic_id = await _make_lib_topic(admin_client, "Shared library", "Protected chapter")
+    target_id = await _make_lib_topic(admin_client, "Shared library", "Other chapter")
+    rid, filename = await _upload_lib(admin_client, "Shared library", topic_id)
+    created = await admin_client.post("/api/admin/create-teacher", json={
+        "username": "topic-teacher", "name": "Topic teacher", "password": "TopicTeacher!123",
+    })
+    assert created.status_code == 200, created.text
+    login = await client.post("/token", data={
+        "username": "topic-teacher", "password": "TopicTeacher!123",
+    })
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    path = f"/teacher/resource-topics/{topic_id}"
+    edited = await client.put(path, json={"name": "Changed chapter"}, headers=headers)
+    assert edited.status_code == 403, edited.text
+    for params in ({}, {"transfer_to": target_id}, {"delete_resources": "true"}):
+        denied = await client.delete(path, params=params, headers=headers)
+        assert denied.status_code == 403, denied.text
+    assert os.path.isfile(os.path.join(UPLOAD_DIR, filename))
+    resource = await db_fetch_one("SELECT topic_id FROM resources WHERE id = ?", (rid,))
+    assert resource["topic_id"] == topic_id
+    topic = await db_fetch_one("SELECT name FROM resource_topics WHERE id = ?", (topic_id,))
+    assert topic["name"] == "Protected chapter"
+
+    await db_exec("UPDATE resources SET uploaded_by = 'topic-teacher' WHERE id = ?", (rid,))
+    deleted = await client.delete(path, params={"delete_resources": "true"}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert not os.path.isfile(os.path.join(UPLOAD_DIR, filename))
+
+
+async def test_upload_topic_must_exist_and_match_the_subject(admin_client):
+    from app.async_db import db_fetch_one
+    from app.database import UPLOAD_DIR
+
+    topic_id = await _make_lib_topic(admin_client, "Topic contract", "Chapter")
+    files_before = set(os.listdir(UPLOAD_DIR))
+    for invalid_topic in (topic_id, "missing-topic"):
+        rejected = await admin_client.post("/teacher/upload", params={
+            "title": "Invalid chapter assignment", "type": "notes",
+            "subject": "General", "grade": "General", "topic_id": invalid_topic,
+        }, files={"file": ("lesson.txt", b"Lesson", "text/plain")})
+        assert rejected.status_code == 400, rejected.text
+    assert set(os.listdir(UPLOAD_DIR)) == files_before
+    assert await db_fetch_one(
+        "SELECT id FROM resources WHERE title = 'Invalid chapter assignment'",
+    ) is None
+    rid, _filename = await _upload_lib(admin_client, "Topic contract", topic_id)
+    stored = await db_fetch_one("SELECT topic_id FROM resources WHERE id = ?", (rid,))
+    assert stored["topic_id"] == topic_id
+
+
+async def test_lib_topic_edit_refreshes_cached_catalog(admin_client):
+    """Renaming a topic updates the joined topic label in the cached catalog."""
+    topic_id = await _make_lib_topic(admin_client, "TopicCache", "Old chapter")
+    rid, _filename = await _upload_lib(admin_client, "TopicCache", topic_id)
+    before = await admin_client.get("/api/catalog")
+    assert next(item for item in before.json() if item["id"] == rid)["topic_name"] == "Old chapter"
+
+    renamed = await admin_client.put(
+        f"/teacher/resource-topics/{topic_id}", json={"name": "New chapter"},
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    after = await admin_client.get("/api/catalog")
+    assert next(item for item in after.json() if item["id"] == rid)["topic_name"] == "New chapter"
+
+
 @pytest.mark.asyncio
 async def test_lib_delete_transfer_moves(admin_client):
     """Library transfer moves rows to the target topic."""
@@ -167,26 +252,57 @@ async def test_lib_delete_transfer_moves(admin_client):
     t1 = await _make_lib_topic(admin_client, "LibSub", None)
     t2 = await _make_lib_topic(admin_client, "LibSub", None)
     rid, _fn = await _upload_lib(admin_client, "LibSub", t1)
+    before = await admin_client.get("/api/catalog")
+    assert next(item for item in before.json() if item["id"] == rid)["topic_name"]
     r = await admin_client.delete(f"/teacher/resource-topics/{t1}?transfer_to={t2}")
     assert r.status_code == 200, r.text
     row = await db_fetch_one("SELECT topic_id FROM resources WHERE id = ?", (rid,))
     assert row["topic_id"] == t2
+    topics = await admin_client.get("/teacher/resource-topics?subject=LibSub")
+    target_name = next(topic["name"] for topic in topics.json() if topic["id"] == t2)
+    after = await admin_client.get("/api/catalog")
+    assert next(item for item in after.json() if item["id"] == rid)["topic_name"] == target_name
 
 
 @pytest.mark.asyncio
-async def test_lib_delete_resources_removes_files(admin_client):
-    """Library delete removes DB rows and the files from disk."""
+@pytest.mark.parametrize("scope", ["topic", "subject"])
+async def test_lib_delete_resources_removes_files(admin_client, client, monkeypatch, scope):
+    """Failed file deletion preserves access restrictions and permits retry."""
     import app.database as _db
     from app.async_db import db_fetch_one
     t1 = await _make_lib_topic(admin_client, "LibSub2", None)
     rid, fn = await _upload_lib(admin_client, "LibSub2", t1)
     disk = os.path.join(_db.UPLOAD_DIR, fn)
     assert os.path.isfile(disk)
-    r = await admin_client.delete(f"/teacher/resource-topics/{t1}?delete_resources=true")
+    cached = await admin_client.get("/api/catalog")
+    assert any(item["id"] == rid for item in cached.json())
+    if scope == "topic":
+        endpoint = f"/teacher/resource-topics/{t1}?delete_resources=true"
+    else:
+        row = await db_fetch_one("SELECT subject_id FROM resources WHERE id = ?", (rid,))
+        endpoint = f"/teacher/subjects/{row['subject_id']}"
+    recycled = await admin_client.delete(f"/teacher/resources/{rid}")
+    assert recycled.status_code == 200, recycled.text
+    remove = os.remove
+
+    def locked_file(path, *args, **kwargs):
+        if os.path.normpath(path) == os.path.normpath(disk):
+            raise PermissionError("Fixture file is temporarily locked")
+        return remove(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "remove", locked_file)
+        failed = await admin_client.delete(endpoint)
+    assert (await client.get(f"/files/{fn}")).status_code == 404
+    assert failed.status_code >= 400
+    assert await db_fetch_one("SELECT id FROM resources WHERE id = ?", (rid,))
+    r = await admin_client.delete(endpoint)
     assert r.status_code == 200, r.text
     gone = await db_fetch_one("SELECT id FROM resources WHERE id = ?", (rid,))
     assert gone is None
     assert not os.path.exists(disk), f"leaked file on disk: {disk}"
+    refreshed = await admin_client.get("/api/catalog")
+    assert all(item["id"] != rid for item in refreshed.json())
 
 
 @pytest.mark.asyncio
@@ -236,7 +352,11 @@ async def test_lib_delete_plain_ungroups(admin_client):
     from app.async_db import db_fetch_one
     t1 = await _make_lib_topic(admin_client, "LibSub3", None)
     rid, _fn = await _upload_lib(admin_client, "LibSub3", t1)
+    cached = await admin_client.get("/api/catalog")
+    assert next(item for item in cached.json() if item["id"] == rid)["topic_name"]
     r = await admin_client.delete(f"/teacher/resource-topics/{t1}")
     assert r.status_code == 200, r.text
     row = await db_fetch_one("SELECT topic_id FROM resources WHERE id = ?", (rid,))
     assert row["topic_id"] == ""
+    refreshed = await admin_client.get("/api/catalog")
+    assert next(item for item in refreshed.json() if item["id"] == rid)["topic_name"] == ""
