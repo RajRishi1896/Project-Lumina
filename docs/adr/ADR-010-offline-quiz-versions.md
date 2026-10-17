@@ -20,6 +20,10 @@ Count attempts per student and quiz across versions. Enforce the current limit
 in the same SQLite transaction as insertion; an existing attempt ID replays
 without consuming another attempt. A zero limit means unlimited attempts.
 
+Single-answer grading on the device and hub requires an exact match after
+trimming, lowercasing and collapsing whitespace. Overlapping option text must
+not turn a wrong answer into a pass while offline.
+
 Snapshots survive soft deletion and are removed with permanently deleted
 content. Quiz files are replaced atomically, preserving the prior file if the
 write fails. Edits serialize within this single-process hub.

@@ -164,12 +164,17 @@ void main() {
     });
 
     test(
-        'numeric strings matching an option stay literal, else resolve by index',
+        'numeric strings resolve valid indexes and preserve literal answers',
         () {
       // Web form stringifies indexes; option text itself may be numeric.
       expect(resolveAnswerOption(['1', '2'], '1'), '1');
       expect(resolveAnswerOption(options, '0'), 'Paris');
-      expect(resolveAnswerOption(options, '9'), isNull);
+      expect(resolveAnswerOption(options, '9'), '9');
+      final numericBlank = QuizQuestion.fromJson(const {
+        'id': 'numeric', 'type': 'fill_blanks', 'question': '6 * 7?',
+        'correct_answer': '42',
+      });
+      expect(numericBlank.correctAnswer, '42');
     });
 
     test('stripped server question + raw _answer_key grades correctly', () {

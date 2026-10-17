@@ -47,17 +47,11 @@ QuizQuestionType parseQuizQuestionType(String s) {
   }
 }
 
-/// Resolves a server answer-key value to option text.
+/// Resolves option indexes while preserving literal answer text.
 ///
-/// Quiz files store correct answers as option indexes (int), while the web
-/// form may stringify them ("0"). A numeric string that exactly matches an
-/// option is treated as literal text; otherwise a valid index resolves
-/// positionally. This keeps `correct_answer: "1"` with options `["1", "2"]`
-/// literal while `correct_answer: "0"` with `["Correct", "Wrong"]` maps to
-/// `"Correct"` — mirroring the server grader. Out-of-range indexes yield
-/// null so callers fall back to any previously parsed value. Shared by
-/// [QuizQuestion.fromJson] and the quiz player's offline key injection
-/// (which must run before option shuffling, or indexes map wrongly).
+/// Numeric strings matching option text stay literal; other valid indexes
+/// resolve before option shuffling. Out-of-range integer indexes return null.
+/// Numeric strings outside the option range remain literal, as on the hub.
 String? resolveAnswerOption(List<String> options, dynamic raw) {
   if (raw is int) {
     if (options.isEmpty) return null;
@@ -66,11 +60,7 @@ String? resolveAnswerOption(List<String> options, dynamic raw) {
   if (raw is String) {
     if (options.contains(raw)) return raw;
     final idx = int.tryParse(raw.trim());
-    if (idx != null) {
-      if (options.isEmpty) return null;
-      return (idx >= 0 && idx < options.length) ? options[idx] : null;
-    }
-    return raw;
+    return idx != null && idx >= 0 && idx < options.length ? options[idx] : raw;
   }
   return raw?.toString();
 }
@@ -111,9 +101,6 @@ class QuizQuestion {
   /// An optional explanation shown after answering.
   final String? explanation;
 
-  /// Whether the answer must match exactly (fillBlanks).
-  final bool exactMatch;
-
   QuizQuestion({
     required this.id,
     required this.type,
@@ -123,7 +110,6 @@ class QuizQuestion {
     this.correctAnswer,
     this.correctAnswers,
     this.explanation,
-    this.exactMatch = false,
   });
 
   factory QuizQuestion.fromJson(Map<String, dynamic> json) {
@@ -149,7 +135,6 @@ class QuizQuestion {
       correctAnswer: correctAnswer,
       correctAnswers: correctAnswers,
       explanation: json['explanation'] as String?,
-      exactMatch: json['exact_match'] == true,
     );
   }
 

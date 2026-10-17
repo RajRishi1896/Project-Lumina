@@ -268,7 +268,6 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
         correctAnswer: correctAnswer ?? q.correctAnswer,
         correctAnswers: correctAnswers,
         explanation: q.explanation,
-        exactMatch: q.exactMatch,
       );
     }
   }
@@ -512,7 +511,6 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
           explanation: rawExplanation is String && rawExplanation.isNotEmpty
               ? rawExplanation
               : q.explanation,
-          exactMatch: q.exactMatch,
         );
       }
       _questions = rebuilt;
@@ -525,6 +523,9 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
     return true;
   }
 
+  String _normalizeAnswer(String answer) =>
+      answer.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
   bool _isAnswerCorrect(int index, QuizQuestion q) {
     switch (q.type) {
       case QuizQuestionType.mcq:
@@ -532,14 +533,7 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
       case QuizQuestionType.fillBlanks:
         final answer = _answers[index];
         if (answer == null || q.correctAnswer == null) return false;
-        if (q.exactMatch) {
-          return answer.trim().toLowerCase() ==
-              q.correctAnswer!.trim().toLowerCase();
-        }
-        return answer
-            .trim()
-            .toLowerCase()
-            .contains(q.correctAnswer!.trim().toLowerCase());
+        return _normalizeAnswer(answer) == _normalizeAnswer(q.correctAnswer!);
       case QuizQuestionType.multiSelect:
         final selected = _multiAnswers[index] ?? [];
         final correct = q.correctAnswers ?? [];
@@ -1187,13 +1181,12 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
   Widget _buildSingleResult(
       QuizQuestion q, String? userAnswer, ColorScheme cs, TextTheme tt, AppLocalizations l10n, int questionIndex) {
     final options = _displayOptions(q, l10n);
-    final correctOpt = (q.correctAnswer ?? '').trim().toLowerCase();
+    final correctOpt = _normalizeAnswer(q.correctAnswer ?? '');
     final selectedIdx = _selectedOption[questionIndex];
     return Column(
       children: options.asMap().entries.map((entry) {
         final canonical = _canonicalOption(q, entry.key, l10n);
-        // Case-insensitive, like the grading in [_isAnswerCorrect].
-        final isCorrectOption = canonical.trim().toLowerCase() == correctOpt;
+        final isCorrectOption = _normalizeAnswer(canonical) == correctOpt;
         // Duplicate option texts are indistinguishable to the server (it
         // grades by text), so only the actually-tapped index is marked.
         final isUserChoice = selectedIdx != null
