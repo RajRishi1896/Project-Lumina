@@ -16,6 +16,7 @@ import '../../shared/services/download_queue.dart';
 import '../../shared/services/zim_download_helper.dart';
 import '../../shared/services/zim_sync_service.dart';
 import '../../features/dashboard/presentation/kiwix_view.dart';
+import '../../features/dashboard/presentation/quiz_player_page.dart';
 import '../../core/services/recent_resources.dart';
 import 'pdf_viewer_page.dart';
 import 'video_player_page.dart';
@@ -74,10 +75,15 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
     // File-size lookups are batched into one background-isolate compute pass
     // so the UI isolate never performs per-file I/O and build stays pure.
     final withSizes = await compute(_attachSizes, allRows);
-    if (mounted) setState(() { _items = withSizes; _loading = false; });
+    if (mounted)
+      setState(() {
+        _items = withSizes;
+        _loading = false;
+      });
   }
 
-  Future<void> _delete(String resourceId, String title, Map<String, dynamic> item) async {
+  Future<void> _delete(
+      String resourceId, String title, Map<String, dynamic> item) async {
     final generation = ApiClient.sessionGeneration;
     final tt = Theme.of(context).textTheme;
     final l10n = AppLocalizations.of(context)!;
@@ -87,8 +93,13 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
         title: Text(l10n.deleteDownloadDialogTitle),
         content: Text(l10n.deleteDownloadConfirmation(title)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.buttonCancel)),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.deleteConfirmButtonLabel, style: tt.labelSmall?.copyWith(color: LuminaColors.danger))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(l10n.buttonCancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.deleteConfirmButtonLabel,
+                  style: tt.labelSmall?.copyWith(color: LuminaColors.danger))),
         ],
       ),
     );
@@ -145,93 +156,137 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.download_outlined, size: 64.sp, color: cs.onSurfaceVariant),
+                            Icon(Icons.download_outlined,
+                                size: 64.sp, color: cs.onSurfaceVariant),
                             SizedBox(height: AppSpacing.lg.h),
-                            Text(l10n.emptyOfflineLibraryMessage, style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant)),
+                            Text(l10n.emptyOfflineLibraryMessage,
+                                style: tt.bodyLarge
+                                    ?.copyWith(color: cs.onSurfaceVariant)),
                           ],
                         ),
                       )
                     : Center(
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+                          constraints: const BoxConstraints(
+                              maxWidth: AppSpacing.maxContentWidth),
                           child: ListView.builder(
-                        padding: EdgeInsets.all(AppSpacing.lg.w),
-                        itemCount: _items.length,
-                        itemBuilder: (context, index) {
-                    final item = _items[index];
-                    final title = item['title'] as String? ?? '';
-                    final subject = item['subject'] as String? ?? '';
-                    final type = item['type'] as String? ?? '';
-                    final size = item['size'] as int? ?? 0;
-                    final resourceId = item['resource_id'] as String? ?? '';
-                    final isZim = item['is_zim'] == true;
-                    final isRemoved = (item['server_removed'] as num? ?? 0) == 1;
-                    return Card(
-                      margin: EdgeInsets.only(bottom: AppSpacing.sm.h),
-                      child: ListTile(
-                        leading: Icon(
-                          isZim ? Icons.menu_book : iconForType(parseResourceType(type)),
-                          color: cs.primary,
-                        ),
-                        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isZim ? 'Wikipedia' : '$subject • ${formatFileSize(size, l10n)}',
-                              style: tt.bodySmall,
-                            ),
-                            if (isRemoved) ...[
-                              SizedBox(height: AppSpacing.xs.h),
-                              Container(
-                                padding: EdgeInsets.symmetric(horizontal: AppSpacing.sm.w, vertical: AppSpacing.xs.h),
-                                decoration: BoxDecoration(
-                                  color: cs.errorContainer,
-                                  borderRadius: BorderRadius.circular(4.r),
+                            padding: EdgeInsets.all(AppSpacing.lg.w),
+                            itemCount: _items.length,
+                            itemBuilder: (context, index) {
+                              final item = _items[index];
+                              final title = item['title'] as String? ?? '';
+                              final subject = item['subject'] as String? ?? '';
+                              final type = item['type'] as String? ?? '';
+                              final size = item['size'] as int? ?? 0;
+                              final resourceId =
+                                  item['resource_id'] as String? ?? '';
+                              final isZim = item['is_zim'] == true;
+                              final isRemoved =
+                                  (item['server_removed'] as num? ?? 0) == 1;
+                              return Card(
+                                margin:
+                                    EdgeInsets.only(bottom: AppSpacing.sm.h),
+                                child: ListTile(
+                                  leading: Icon(
+                                    isZim
+                                        ? Icons.menu_book
+                                        : iconForType(parseResourceType(type)),
+                                    color: cs.primary,
+                                  ),
+                                  title: Text(title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        isZim
+                                            ? 'Wikipedia'
+                                            : '$subject • ${formatFileSize(size, l10n)}',
+                                        style: tt.bodySmall,
+                                      ),
+                                      if (isRemoved) ...[
+                                        SizedBox(height: AppSpacing.xs.h),
+                                        Container(
+                                          padding: EdgeInsets.symmetric(
+                                              horizontal: AppSpacing.sm.w,
+                                              vertical: AppSpacing.xs.h),
+                                          decoration: BoxDecoration(
+                                            color: cs.errorContainer,
+                                            borderRadius:
+                                                BorderRadius.circular(4.r),
+                                          ),
+                                          child: Text(
+                                            l10n.removedFromServerBadge,
+                                            style: tt.labelSmall?.copyWith(
+                                                color: cs.onErrorContainer),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (isZim)
+                                          IconButton(
+                                            icon: Icon(Icons.open_in_new,
+                                                color: cs.primary, size: 20),
+                                            onPressed: () async {
+                                              final articleId =
+                                                  item['article_id']
+                                                          as String? ??
+                                                      '';
+                                              final archiveId =
+                                                  item['archive_id']
+                                                          as String? ??
+                                                      '';
+                                              if (articleId.isEmpty ||
+                                                  archiveId.isEmpty) return;
+                                              final savedPath =
+                                                  await ZimDownloadHelper
+                                                      .findSavedArticle(
+                                                articleId: articleId,
+                                                archiveId: archiveId,
+                                              );
+                                              if (savedPath != null &&
+                                                  context.mounted) {
+                                                final key = ZimArticleKey(
+                                                    archiveId: archiveId,
+                                                    articleId: articleId);
+                                                unawaited(
+                                                    RecentResources.record(
+                                                        key.resourceId,
+                                                        title,
+                                                        'kiwix'));
+                                                unawaited(Navigator.push(
+                                                    context,
+                                                    luminaRoute(
+                                                      builder: (_) => KiwixView(
+                                                          filePath: savedPath,
+                                                          title: title),
+                                                    )));
+                                                return;
+                                              }
+                                            },
+                                          ),
+                                        IconButton(
+                                          icon: Icon(Icons.delete_outline,
+                                              color: cs.error),
+                                          onPressed: () =>
+                                              _delete(resourceId, title, item),
+                                          tooltip:
+                                              l10n.tooltipDeleteDownload(title),
+                                        ),
+                                      ]),
+                                  onTap: () => _openItem(item, isZim),
                                 ),
-                                child: Text(
-                                  l10n.removedFromServerBadge,
-                                  style: tt.labelSmall?.copyWith(color: cs.onErrorContainer),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                          if (isZim)
-                            IconButton(
-                              icon: Icon(Icons.open_in_new, color: cs.primary, size: 20),
-                              onPressed: () async {
-                                final articleId = item['article_id'] as String? ?? '';
-                                final archiveId = item['archive_id'] as String? ?? '';
-                                if (articleId.isEmpty || archiveId.isEmpty) return;
-                                final savedPath = await ZimDownloadHelper.findSavedArticle(
-                                  articleId: articleId,
-                                  archiveId: archiveId,
-                                );
-                                if (savedPath != null && context.mounted) {
-                                  final key = ZimArticleKey(archiveId: archiveId, articleId: articleId);
-                                  unawaited(RecentResources.record(key.resourceId, title, 'kiwix'));
-                                  unawaited(Navigator.push(context, luminaRoute(
-                                    builder: (_) => KiwixView(filePath: savedPath, title: title),
-                                  )));
-                                  return;
-                                }
-                              },
-                            ),
-                          IconButton(
-                            icon: Icon(Icons.delete_outline, color: cs.error),
-                            onPressed: () => _delete(resourceId, title, item),
-                            tooltip: l10n.tooltipDeleteDownload(title),
+                              );
+                            },
                           ),
-                        ]),
-                        onTap: () => _openItem(item, isZim),
+                        ),
                       ),
-                    );
-                  },
-                    ),
-                  ),
-                ),
           ),
         ],
       ),
@@ -240,8 +295,8 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
 
   /// Active + queued downloads with cancel actions. Hidden when idle so the
   /// downloaded list owns the screen; rebuilds only on queue changes.
-  Widget _buildQueueSection(
-      BuildContext context, ColorScheme cs, TextTheme tt, AppLocalizations l10n) {
+  Widget _buildQueueSection(BuildContext context, ColorScheme cs, TextTheme tt,
+      AppLocalizations l10n) {
     return ListenableBuilder(
       listenable: DownloadQueue(),
       builder: (context, _) {
@@ -265,8 +320,7 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                 children: [
                   Expanded(
                     child: Text(l10n.downloadQueueTitle,
-                        style: tt.titleSmall
-                            ?.copyWith(color: cs.onSurface)),
+                        style: tt.titleSmall?.copyWith(color: cs.onSurface)),
                   ),
                   TextButton(
                     onPressed: () => unawaited(queue.cancelAll()),
@@ -285,8 +339,8 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                       SizedBox(width: AppSpacing.xs.w),
                       Expanded(
                         child: Text(l10n.downloadQueuePaused,
-                            style: tt.bodySmall?.copyWith(
-                                color: cs.onSurfaceVariant)),
+                            style: tt.bodySmall
+                                ?.copyWith(color: cs.onSurfaceVariant)),
                       ),
                     ],
                   ),
@@ -299,21 +353,21 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                       ? SizedBox(
                           width: AppSpacing.xxl.w,
                           height: AppSpacing.xxl.w,
-                          child: const CircularProgressIndicator(
-                              strokeWidth: 2))
+                          child:
+                              const CircularProgressIndicator(strokeWidth: 2))
                       : Icon(Icons.hourglass_empty_rounded,
                           color: cs.onSurfaceVariant),
                   title: Text(titles[id]?.isNotEmpty == true ? titles[id]! : id,
-                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: tt.bodyMedium),
                   subtitle: id == active && !queue.isPaused
                       ? Text(l10n.downloadQueueDownloading,
-                          style: tt.bodySmall
-                              ?.copyWith(color: cs.primary))
+                          style: tt.bodySmall?.copyWith(color: cs.primary))
                       : null,
                   trailing: IconButton(
-                    icon: Icon(Icons.close,
-                        size: 18, color: cs.onSurfaceVariant),
+                    icon:
+                        Icon(Icons.close, size: 18, color: cs.onSurfaceVariant),
                     onPressed: () => queue.cancel(id),
                   ),
                 ),
@@ -326,17 +380,42 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
 
   Future<void> _openItem(Map<String, dynamic> item, bool isZim) async {
     if (!isZim) {
-      final path = item['local_path'] as String?;
-      if (path == null || path.isEmpty) return;
       final title = item['title'] as String? ?? '';
       final subject = item['subject'] as String? ?? '';
-      if (parseResourceType(item['type'] as String? ?? '') == ResourceType.videos) {
+      final type = parseResourceType(item['type'] as String? ?? '');
+      if (type == ResourceType.quiz) {
+        final resourceId = item['resource_id'] as String? ?? '';
+        if (resourceId.isEmpty) return;
+        final quizData = await DBHelper().getCachedQuiz(
+          '${resourceId}_$resourceId',
+        );
+        if (!mounted || quizData == null) return;
+        final resource = ResourceModel(
+          id: resourceId,
+          title: title,
+          subject: subject,
+          grade: item['grade'] as String? ?? '',
+          type: ResourceType.quiz,
+        );
         unawaited(Navigator.of(context).push(luminaRoute(
-          builder: (_) => VideoPlayerPage(title: title, videoUrl: path, subject: subject),
+          builder: (_) => QuizPlayerPage.fromResource(
+            resource,
+            quizData: quizData,
+          ),
+        )));
+        return;
+      }
+      final path = item['local_path'] as String?;
+      if (path == null || path.isEmpty) return;
+      if (type == ResourceType.videos) {
+        unawaited(Navigator.of(context).push(luminaRoute(
+          builder: (_) =>
+              VideoPlayerPage(title: title, videoUrl: path, subject: subject),
         )));
       } else {
         unawaited(Navigator.of(context).push(luminaRoute(
-          builder: (_) => PdfViewerPage(title: title, pdfUrl: path, subject: subject),
+          builder: (_) =>
+              PdfViewerPage(title: title, pdfUrl: path, subject: subject),
         )));
       }
       return;
@@ -357,8 +436,7 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
           context,
           luminaRoute(
             builder: (_) => KiwixView(
-                filePath: savedPath,
-                title: item['title'] as String? ?? ''),
+                filePath: savedPath, title: item['title'] as String? ?? ''),
           )));
       return;
     }

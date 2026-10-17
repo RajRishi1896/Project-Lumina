@@ -472,46 +472,44 @@ class CourseService extends ChangeNotifier {
     return (subject: 'General', grade: 'General', title: courseId);
   }
 
-  /// Submits a quiz attempt via [MutationQueue] for offline support, then
-  /// persists locally.
+  /// Saves a quiz attempt to its profile before submitting via [MutationQueue].
   ///
   /// Returns the server response when the attempt was graded online (the
   /// server-graded row plus per-question `results`), or null when the
   /// submission was queued for a later flush.
-  Future<dynamic> submitQuiz(String courseId, String resourceId, Map<String, dynamic> attempt) async {
-    final response = await MutationQueue().enqueue(
+  Future<dynamic> submitQuiz(String courseId, String resourceId, Map<String, dynamic> attempt) {
+    return _submitQuiz(
       '/api/courses/$courseId/quiz/$resourceId/submit',
-      method: 'POST',
-      body: attempt,
+      attempt,
     );
-    if (response is Map) {
-      final graded = Map<String, dynamic>.from(attempt);
-      graded['score'] = response['score'] ?? attempt['score'];
-      graded['passed'] = response['passed'] ?? attempt['passed'];
-      await _saveQuizAttemptLocally(graded);
-    } else {
-      await _saveQuizAttemptLocally(attempt);
-    }
-    return response;
   }
 
-  /// Submits a standalone quiz attempt via [MutationQueue] for offline support,
-  /// then persists locally.
+  /// Saves a standalone attempt before submitting via [MutationQueue].
   ///
   /// Returns the server response when graded online, or null when queued.
-  Future<dynamic> submitStandaloneQuiz(String resourceId, Map<String, dynamic> attempt) async {
+  Future<dynamic> submitStandaloneQuiz(String resourceId, Map<String, dynamic> attempt) {
+    return _submitQuiz('/api/quiz-resource/$resourceId/submit', attempt);
+  }
+
+  Future<dynamic> _submitQuiz(String endpoint, Map<String, dynamic> attempt) async {
+    final generation = ApiClient.sessionGeneration;
+    final db = await DBHelper().database;
+    if (generation != ApiClient.sessionGeneration) return null;
+    await _saveQuizAttemptLocally(db, attempt);
+    if (generation != ApiClient.sessionGeneration) return null;
     final response = await MutationQueue().enqueue(
-      '/api/quiz-resource/$resourceId/submit',
+      endpoint,
       method: 'POST',
       body: attempt,
+      sessionGeneration: generation,
     );
+    if (generation != ApiClient.sessionGeneration) return null;
     if (response is Map) {
-      final graded = Map<String, dynamic>.from(attempt);
-      graded['score'] = response['score'] ?? attempt['score'];
-      graded['passed'] = response['passed'] ?? attempt['passed'];
-      await _saveQuizAttemptLocally(graded);
-    } else {
-      await _saveQuizAttemptLocally(attempt);
+      await _saveQuizAttemptLocally(db, {
+        ...attempt,
+        'score': response['score'] ?? attempt['score'],
+        'passed': response['passed'] ?? attempt['passed'],
+      });
     }
     return response;
   }
@@ -757,8 +755,7 @@ class CourseService extends ChangeNotifier {
     return true;
   }
 
-  Future<void> _saveQuizAttemptLocally(Map<String, dynamic> attempt) async {
-    final db = await DBHelper().database;
+  Future<void> _saveQuizAttemptLocally(Database db, Map<String, dynamic> attempt) async {
     await db.insert('quiz_attempts', {
       'id': attempt['attempt_id'],
       'student_id': attempt['student_id'] ?? '',

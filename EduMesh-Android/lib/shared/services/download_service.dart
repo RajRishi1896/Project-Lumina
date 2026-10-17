@@ -54,7 +54,8 @@ class DownloadService {
 
   Future<String> _profileDirectory(String profileStorageKey) async {
     final directory = await getApplicationDocumentsDirectory();
-    final profileToken = sha256.convert(utf8.encode(profileStorageKey)).toString();
+    final profileToken =
+        sha256.convert(utf8.encode(profileStorageKey)).toString();
     final path = p.join(directory.path, 'LuminaResources', profileToken);
     final dir = Directory(path);
     if (!await dir.exists()) {
@@ -63,7 +64,8 @@ class DownloadService {
     return path;
   }
 
-  String _resourceFileName(String resourceId, String suggestedName, String url) {
+  String _resourceFileName(
+      String resourceId, String suggestedName, String url) {
     String? extensionFrom(String value) {
       final parsed = Uri.tryParse(value);
       final candidate = parsed != null && parsed.pathSegments.isNotEmpty
@@ -381,17 +383,23 @@ class DownloadService {
       if (localPath != null) {
         final file = File(localPath);
         final expectedDirectory = await _profileDirectory(profileStorageKey);
-        final resourceToken = sha256.convert(utf8.encode(resourceId)).toString();
+        final resourceToken =
+            sha256.convert(utf8.encode(resourceId)).toString();
         final basename = p.basename(file.absolute.path);
         final isOwnedPath = p.normalize(p.dirname(file.absolute.path)) ==
                 p.normalize(p.absolute(expectedDirectory)) &&
-            (basename == resourceToken || basename.startsWith('$resourceToken.'));
+            (basename == resourceToken ||
+                basename.startsWith('$resourceToken.'));
         if (isOwnedPath && await file.exists()) {
           await file.delete();
         }
       }
-      await db.delete('downloads',
-          where: 'resource_id = ?', whereArgs: [resourceId]);
+      if (record?['type'] == 'quiz') {
+        await dbHelper.removeDownloadedQuiz(resourceId, database: db);
+      } else {
+        await db.delete('downloads',
+            where: 'resource_id = ?', whereArgs: [resourceId]);
+      }
       ShareServer().markIndexDirty();
     } catch (e) {
       debugPrint('DownloadService: deleteDownload failed: $e');

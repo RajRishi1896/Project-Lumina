@@ -41,7 +41,11 @@ class SearchPage extends StatefulWidget {
   /// content: useful for embedding inside another widget.
   final bool embedded;
 
-  const SearchPage({super.key, this.initialGrade = '', this.openFilters = false, this.embedded = false});
+  const SearchPage(
+      {super.key,
+      this.initialGrade = '',
+      this.openFilters = false,
+      this.embedded = false});
 
   /// Creates the state for the [SearchPage].
   @override
@@ -70,7 +74,10 @@ class _SearchPageState extends State<SearchPage> {
   List<String> _serverGrades = [];
   List<String> _serverSubjects = [];
   bool get _hasActiveFilters =>
-      _selectedTypes.isNotEmpty || _selectedGrades.isNotEmpty || _subjectFilter.isNotEmpty || _sortBy != 'title_asc';
+      _selectedTypes.isNotEmpty ||
+      _selectedGrades.isNotEmpty ||
+      _subjectFilter.isNotEmpty ||
+      _sortBy != 'title_asc';
 
   @override
   void initState() {
@@ -93,20 +100,29 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _loadResources() async {
-    if (mounted) setState(() { _isLoading = true; _loadError = null; });
+    if (mounted)
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
     try {
       final resp = await ApiClient.get('/api/catalog');
       final data = resp.data;
       List<ResourceModel> resources = [];
       if (data is List) {
-        resources = data.map((j) => ResourceModel.fromJson(j as Map<String, dynamic>)).toList();
+        resources = data
+            .map((j) => ResourceModel.fromJson(j as Map<String, dynamic>))
+            .toList();
       } else if (data is Map && data['items'] is List) {
-        resources = (data['items'] as List).map((j) => ResourceModel.fromJson(j as Map<String, dynamic>)).toList();
+        resources = (data['items'] as List)
+            .map((j) => ResourceModel.fromJson(j as Map<String, dynamic>))
+            .toList();
       }
       _allResources = resources;
 
       try {
-        final gradesResp = await ApiClient.get('/student/grades').timeout(const Duration(seconds: 5));
+        final gradesResp = await ApiClient.get('/student/grades')
+            .timeout(const Duration(seconds: 5));
         if (gradesResp.data is List) {
           _serverGrades = (gradesResp.data as List)
               .map((g) => (g as Map)['name']?.toString() ?? '')
@@ -116,7 +132,8 @@ class _SearchPageState extends State<SearchPage> {
         }
       } catch (_) {}
       try {
-        final subjectsResp = await ApiClient.get('/student/subjects').timeout(const Duration(seconds: 5));
+        final subjectsResp = await ApiClient.get('/student/subjects')
+            .timeout(const Duration(seconds: 5));
         if (subjectsResp.data is List) {
           _serverSubjects = (subjectsResp.data as List)
               .map((s) => (s as Map)['name']?.toString() ?? '')
@@ -129,11 +146,14 @@ class _SearchPageState extends State<SearchPage> {
       _zimArticles = [];
       if (_searchQuery.trim().length >= 3) {
         try {
-          final zimResult = await ZimSyncService.instance.searchOnServer(_searchQuery.trim(), limit: 50);
+          final zimResult = await ZimSyncService.instance
+              .searchOnServer(_searchQuery.trim(), limit: 50);
           _zimArticles = zimResult.articles;
-        } catch (_) { }
+        } catch (_) {}
       }
-      try { _applyFilters(); } catch (_) {}
+      try {
+        _applyFilters();
+      } catch (_) {}
       unawaited(CatalogService().syncCatalog().catchError((_) {}));
     } catch (_) {
       try {
@@ -142,10 +162,14 @@ class _SearchPageState extends State<SearchPage> {
           _allResources = catalog;
           _zimArticles = [];
           _applyFilters();
-          if (mounted) setState(() { _isLoading = false; _loadError = null; });
+          if (mounted)
+            setState(() {
+              _isLoading = false;
+              _loadError = null;
+            });
           return;
         }
-      } catch (_) { }
+      } catch (_) {}
       try {
         final db = DBHelper();
         final rows = await db.getBookmarkedResources();
@@ -153,20 +177,28 @@ class _SearchPageState extends State<SearchPage> {
           _allResources = _rowsToModels(rows);
           _zimArticles = [];
           _applyFilters();
-          if (mounted) setState(() { _isLoading = false; _loadError = null; });
+          if (mounted)
+            setState(() {
+              _isLoading = false;
+              _loadError = null;
+            });
           return;
         }
-      } catch (_) { }
+      } catch (_) {}
       try {
         final downloadedRows = await DBHelper().getDownloadedResources();
         if (downloadedRows.isNotEmpty) {
           _allResources = _rowsToModels(downloadedRows);
           _zimArticles = [];
           _applyFilters();
-          if (mounted) setState(() { _isLoading = false; _loadError = null; });
+          if (mounted)
+            setState(() {
+              _isLoading = false;
+              _loadError = null;
+            });
           return;
         }
-      } catch (_) { }
+      } catch (_) {}
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
         setState(() => _loadError = l10n.errorNoServerNoCache);
@@ -201,7 +233,8 @@ class _SearchPageState extends State<SearchPage> {
           _pendingIds = pIds;
         });
       }
-    } catch (_) { } }
+    } catch (_) {}
+  }
 
   Future<bool> _toggleSaveStatus(ResourceModel resource) async {
     try {
@@ -244,7 +277,8 @@ class _SearchPageState extends State<SearchPage> {
     } catch (_) {}
   }
 
-  Future<void> _openArticle(String articleId, String title, {required String archiveId}) async {
+  Future<void> _openArticle(String articleId, String title,
+      {required String archiveId}) async {
     final messenger = ScaffoldMessenger.of(context);
     final l10n = AppLocalizations.of(context)!;
     if (articleId.isEmpty || archiveId.isEmpty) return;
@@ -258,9 +292,11 @@ class _SearchPageState extends State<SearchPage> {
       if (savedPath != null) {
         if (!mounted) return;
         unawaited(RecentResources.record(key.resourceId, title, 'kiwix'));
-        unawaited(Navigator.push(context, luminaRoute(
-          builder: (_) => KiwixView(filePath: savedPath, title: title),
-        )));
+        unawaited(Navigator.push(
+            context,
+            luminaRoute(
+              builder: (_) => KiwixView(filePath: savedPath, title: title),
+            )));
         return;
       }
       if (!mounted) return;
@@ -275,15 +311,20 @@ class _SearchPageState extends State<SearchPage> {
       if (!mounted) return;
       if (html.isNotEmpty) {
         unawaited(RecentResources.record(key.resourceId, title, 'kiwix'));
-        unawaited(Navigator.push(context, luminaRoute(
-          builder: (_) => KiwixView(initialHtml: html, title: title, baseUrl: ApiClient.baseUrl),
-        )));
+        unawaited(Navigator.push(
+            context,
+            luminaRoute(
+              builder: (_) => KiwixView(
+                  initialHtml: html, title: title, baseUrl: ApiClient.baseUrl),
+            )));
       } else {
-        messenger.showSnackBar(SnackBar(content: Text(l10n.zimArticleNotFound)));
+        messenger
+            .showSnackBar(SnackBar(content: Text(l10n.zimArticleNotFound)));
       }
     } catch (e) {
       if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(l10n.zimFailedToLoadArticle(e.toString()))));
+        messenger.showSnackBar(
+            SnackBar(content: Text(l10n.zimFailedToLoadArticle(e.toString()))));
       }
     }
   }
@@ -301,9 +342,7 @@ class _SearchPageState extends State<SearchPage> {
           sessionGeneration: generation);
       if (generation != ApiClient.sessionGeneration) return;
       await ZimSyncService.instance.markDownloaded(articleId,
-          title: title,
-          archiveId: archiveId,
-          sessionGeneration: generation);
+          title: title, archiveId: archiveId, sessionGeneration: generation);
       if (generation != ApiClient.sessionGeneration) return;
       if (mounted) setState(() {});
     } catch (e) {
@@ -311,11 +350,13 @@ class _SearchPageState extends State<SearchPage> {
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(l10n.snackbarDownloadFailed),
-          action: SnackBarAction(label: l10n.buttonRetry, onPressed: () => _downloadArticle(
-            articleId: articleId,
-            archiveId: archiveId,
-            title: title,
-          )),
+          action: SnackBarAction(
+              label: l10n.buttonRetry,
+              onPressed: () => _downloadArticle(
+                    articleId: articleId,
+                    archiveId: archiveId,
+                    title: title,
+                  )),
         ));
       }
     }
@@ -353,110 +394,127 @@ class _SearchPageState extends State<SearchPage> {
       onPressed: isPending
           ? null
           : () async {
-        final generation = ApiClient.sessionGeneration;
-        final messenger = ScaffoldMessenger.of(context);
-        final l10n = AppLocalizations.of(context)!;
+              final generation = ApiClient.sessionGeneration;
+              final messenger = ScaffoldMessenger.of(context);
+              final l10n = AppLocalizations.of(context)!;
 
-        if (original.type == ResourceType.quiz) {
-          _toggleQuizDownload(original, resourceId, messenger, l10n);
-          return;
-        }
+              if (original.type == ResourceType.quiz) {
+                _toggleQuizDownload(original, resourceId, messenger, l10n);
+                return;
+              }
 
-        if (isDownloaded) {
-          if (original.type == ResourceType.kiwix) {
-            final key = ZimArticleKey.tryFromResourceId(original.id);
-            if (key == null) return;
-            await ZimSyncService.instance.removeDownloaded(
-                key.articleId,
-                archiveId: key.archiveId,
-                sessionGeneration: generation);
-          } else {
-            await DownloadService().deleteDownload(resourceId);
-          }
-          if (generation != ApiClient.sessionGeneration || !mounted) {
-            return;
-          }
-          setState(() => _downloadedIds.remove(resourceId));
-          if (messenger.mounted) {
-            messenger.showSnackBar(SnackBar(
-              content: Text(l10n.snackbarDownloadRemoved),
-              duration: const Duration(milliseconds: 600),
-            ));
-          }
-        } else {
-          final base = ApiClient.fileBaseUrl;
-          final url = original.pdfUrl ?? '$base/files/$resourceId';
-          final ext = url.contains('.') ? '.${url.split('.').last.split('?').first}' : '.pdf';
-          final fileName = '${original.title}$ext';
-          final isOnline = ConnectivityService().isOnline;
-          if (!isOnline) {
-            await DownloadQueue().enqueue(resourceId, url, fileName,
-              title: original.title, subject: original.subject,
-              grade: original.grade, type: original.type.name,
-            );
-            if (generation != ApiClient.sessionGeneration) return;
-            if (mounted) {
-              setState(() => _pendingIds.add(resourceId));
-              messenger.showSnackBar(SnackBar(
-                content: Text(l10n.snackbarAddedToQueueOffline),
-                duration: const Duration(seconds: 3),
-              ));
-            }
-            return;
-          }
-          setState(() => _downloadingIds.add(resourceId));
-          try {
-            final path = await DownloadService().downloadAndTrack(
-              resourceId, url, fileName,
-              title: original.title,
-              subject: original.subject,
-              grade: original.grade,
-              type: original.type.name,
-            );
-            if (generation != ApiClient.sessionGeneration) return;
-            if (mounted) {
-              setState(() {
-                _downloadingIds.remove(resourceId);
-                if (path != null) _downloadedIds.add(resourceId);
-              });
-            }
-            if (path != null) {
-              messenger.showSnackBar(SnackBar(
-                content: Text(l10n.snackbarDownloadComplete),
-                duration: const Duration(milliseconds: 600),
-              ));
-            }
-          } catch (e) {
-            if (generation != ApiClient.sessionGeneration) return;
-            debugPrint('Download error: $e');
-            if (mounted) {
-              setState(() => _downloadingIds.remove(resourceId));
-            }
-            messenger.showSnackBar(SnackBar(
-              content: Text(l10n.snackbarDownloadFailed),
-              action: SnackBarAction(label: l10n.buttonRetry, onPressed: () async {
-                await DownloadQueue().enqueue(resourceId, url, fileName,
-                  title: original.title, subject: original.subject,
-                  grade: original.grade, type: original.type.name,
-                );
-                if (mounted) setState(() => _pendingIds.add(resourceId));
-              }),
-            ));
-          }
-        }
-      },
+              if (isDownloaded) {
+                if (original.type == ResourceType.kiwix) {
+                  final key = ZimArticleKey.tryFromResourceId(original.id);
+                  if (key == null) return;
+                  await ZimSyncService.instance.removeDownloaded(key.articleId,
+                      archiveId: key.archiveId, sessionGeneration: generation);
+                } else {
+                  await DownloadService().deleteDownload(resourceId);
+                }
+                if (generation != ApiClient.sessionGeneration || !mounted) {
+                  return;
+                }
+                setState(() => _downloadedIds.remove(resourceId));
+                if (messenger.mounted) {
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(l10n.snackbarDownloadRemoved),
+                    duration: const Duration(milliseconds: 600),
+                  ));
+                }
+              } else {
+                final base = ApiClient.fileBaseUrl;
+                final url = original.pdfUrl ?? '$base/files/$resourceId';
+                final ext = url.contains('.')
+                    ? '.${url.split('.').last.split('?').first}'
+                    : '.pdf';
+                final fileName = '${original.title}$ext';
+                final isOnline = ConnectivityService().isOnline;
+                if (!isOnline) {
+                  await DownloadQueue().enqueue(
+                    resourceId,
+                    url,
+                    fileName,
+                    title: original.title,
+                    subject: original.subject,
+                    grade: original.grade,
+                    type: original.type.name,
+                  );
+                  if (generation != ApiClient.sessionGeneration) return;
+                  if (mounted) {
+                    setState(() => _pendingIds.add(resourceId));
+                    messenger.showSnackBar(SnackBar(
+                      content: Text(l10n.snackbarAddedToQueueOffline),
+                      duration: const Duration(seconds: 3),
+                    ));
+                  }
+                  return;
+                }
+                setState(() => _downloadingIds.add(resourceId));
+                try {
+                  final path = await DownloadService().downloadAndTrack(
+                    resourceId,
+                    url,
+                    fileName,
+                    title: original.title,
+                    subject: original.subject,
+                    grade: original.grade,
+                    type: original.type.name,
+                  );
+                  if (generation != ApiClient.sessionGeneration) return;
+                  if (mounted) {
+                    setState(() {
+                      _downloadingIds.remove(resourceId);
+                      if (path != null) _downloadedIds.add(resourceId);
+                    });
+                  }
+                  if (path != null) {
+                    messenger.showSnackBar(SnackBar(
+                      content: Text(l10n.snackbarDownloadComplete),
+                      duration: const Duration(milliseconds: 600),
+                    ));
+                  }
+                } catch (e) {
+                  if (generation != ApiClient.sessionGeneration) return;
+                  debugPrint('Download error: $e');
+                  if (mounted) {
+                    setState(() => _downloadingIds.remove(resourceId));
+                  }
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(l10n.snackbarDownloadFailed),
+                    action: SnackBarAction(
+                        label: l10n.buttonRetry,
+                        onPressed: () async {
+                          await DownloadQueue().enqueue(
+                            resourceId,
+                            url,
+                            fileName,
+                            title: original.title,
+                            subject: original.subject,
+                            grade: original.grade,
+                            type: original.type.name,
+                          );
+                          if (mounted)
+                            setState(() => _pendingIds.add(resourceId));
+                        }),
+                  ));
+                }
+              }
+            },
     );
   }
 
   Future<void> _toggleQuizDownload(
-    ResourceModel quiz, String resourceId,
-    ScaffoldMessengerState messenger, AppLocalizations l10n,
+    ResourceModel quiz,
+    String resourceId,
+    ScaffoldMessengerState messenger,
+    AppLocalizations l10n,
   ) async {
+    final generation = ApiClient.sessionGeneration;
     if (_downloadedIds.contains(resourceId)) {
-      final cacheKey = '${quiz.id}_${quiz.id}';
-      await DBHelper().removeCachedQuiz(cacheKey);
-      await DBHelper().removeDownload(resourceId);
-      if (mounted) setState(() => _downloadedIds.remove(resourceId));
+      await DBHelper().removeDownloadedQuiz(resourceId);
+      if (!mounted || generation != ApiClient.sessionGeneration) return;
+      setState(() => _downloadedIds.remove(resourceId));
       messenger.showSnackBar(SnackBar(
         content: Text(l10n.snackbarDownloadRemoved),
         duration: const Duration(milliseconds: 600),
@@ -466,59 +524,72 @@ class _SearchPageState extends State<SearchPage> {
 
     setState(() => _downloadingIds.add(resourceId));
     try {
-      final resp = await ApiClient.get('/api/quiz-resource/$resourceId')
+      final resp = await ApiClient.get('/api/quiz-resource/$resourceId',
+          sessionGeneration: generation)
           .timeout(const Duration(seconds: 10));
+      if (generation != ApiClient.sessionGeneration) return;
       if (resp.statusCode == 200 && resp.data is Map) {
-        final cacheKey = '${quiz.id}_${quiz.id}';
-        await DBHelper().cacheQuiz(cacheKey, Map<String, dynamic>.from(resp.data));
-        await DBHelper().recordQuizDownload(resourceId, quiz.title, quiz.subject, quiz.grade);
-        if (mounted) {
-          setState(() {
-            _downloadingIds.remove(resourceId);
-            _downloadedIds.add(resourceId);
-          });
-        }
+        await DBHelper().cacheDownloadedQuiz(
+          resourceId,
+          Map<String, dynamic>.from(resp.data),
+          title: quiz.title,
+          subject: quiz.subject,
+          grade: quiz.grade,
+        );
+        if (!mounted || generation != ApiClient.sessionGeneration) return;
+        setState(() {
+          _downloadingIds.remove(resourceId);
+          _downloadedIds.add(resourceId);
+        });
         messenger.showSnackBar(SnackBar(
           content: Text(l10n.snackbarDownloadComplete),
           duration: const Duration(seconds: 2),
         ));
       } else {
-        if (mounted) setState(() => _downloadingIds.remove(resourceId));
-        messenger.showSnackBar(SnackBar(content: Text(l10n.snackbarDownloadFailed)));
+        if (!mounted || generation != ApiClient.sessionGeneration) return;
+        setState(() => _downloadingIds.remove(resourceId));
+        messenger
+            .showSnackBar(SnackBar(content: Text(l10n.snackbarDownloadFailed)));
       }
     } catch (_) {
-      if (mounted) setState(() => _downloadingIds.remove(resourceId));
-      messenger.showSnackBar(SnackBar(content: Text(l10n.snackbarDownloadFailed)));
+      if (!mounted || generation != ApiClient.sessionGeneration) return;
+      setState(() => _downloadingIds.remove(resourceId));
+      messenger
+          .showSnackBar(SnackBar(content: Text(l10n.snackbarDownloadFailed)));
     }
   }
 
-
-
   Set<String> _getAllGrades() {
-    final catalogGrades = _allResources
-        .map((r) => r.grade)
-        .where((g) => g.isNotEmpty)
-        .toSet();
+    final catalogGrades =
+        _allResources.map((r) => r.grade).where((g) => g.isNotEmpty).toSet();
     catalogGrades.addAll(_serverGrades);
     return catalogGrades;
   }
 
   String _resourceTypeLabel(ResourceType type, AppLocalizations l10n) {
     switch (type) {
-      case ResourceType.textbook: return l10n.tabTextbooks;
-      case ResourceType.videos: return l10n.tabVideos;
-      case ResourceType.pyq: return l10n.tabPyqs;
-      case ResourceType.pastPaper: return l10n.tabPyqs;
-      case ResourceType.kiwix: return l10n.badgeKiwixWiki;
-      case ResourceType.quiz: return l10n.tabQuizzes;
-      case ResourceType.notes: return l10n.tabNotes;
+      case ResourceType.textbook:
+        return l10n.tabTextbooks;
+      case ResourceType.videos:
+        return l10n.tabVideos;
+      case ResourceType.pyq:
+        return l10n.tabPyqs;
+      case ResourceType.pastPaper:
+        return l10n.tabPyqs;
+      case ResourceType.kiwix:
+        return l10n.badgeKiwixWiki;
+      case ResourceType.quiz:
+        return l10n.tabQuizzes;
+      case ResourceType.notes:
+        return l10n.tabNotes;
     }
   }
 
   void _resetFilters() {
     setState(() {
       _selectedTypes.clear();
-      _selectedGrades = widget.initialGrade.isNotEmpty ? {widget.initialGrade} : {};
+      _selectedGrades =
+          widget.initialGrade.isNotEmpty ? {widget.initialGrade} : {};
       _subjectFilter = '';
       _sortBy = 'title_asc';
     });
@@ -547,7 +618,9 @@ class _SearchPageState extends State<SearchPage> {
           builder: (ctx, setSheetState) {
             return Padding(
               padding: EdgeInsets.fromLTRB(
-                AppSpacing.xxl.w, AppSpacing.xxl.h, AppSpacing.xxl.w,
+                AppSpacing.xxl.w,
+                AppSpacing.xxl.h,
+                AppSpacing.xxl.w,
                 MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.xxl.h,
               ),
               child: Column(
@@ -555,18 +628,19 @@ class _SearchPageState extends State<SearchPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(l10n.filterSheetTitle,
-                      style: tt.titleLarge?.copyWith(
-                          color: cs.onSurface)),
+                      style: tt.titleLarge?.copyWith(color: cs.onSurface)),
                   SizedBox(height: AppSpacing.lg.h),
                   Text(l10n.filterResourceTypeHeader,
-                      style: tt.titleSmall?.copyWith(
-                          color: cs.onSurfaceVariant)),
+                      style:
+                          tt.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
                   SizedBox(height: AppSpacing.sm.h),
                   Wrap(
                     spacing: 8.w,
                     runSpacing: 4.h,
                     children: ResourceType.values
-                        .where((t) => t != ResourceType.pastPaper && t != ResourceType.kiwix)
+                        .where((t) =>
+                            t != ResourceType.pastPaper &&
+                            t != ResourceType.kiwix)
                         .map((type) {
                       final selected = tempTypes.contains(type);
                       return FilterChip(
@@ -586,21 +660,26 @@ class _SearchPageState extends State<SearchPage> {
                   ),
                   SizedBox(height: AppSpacing.lg.h),
                   Text(l10n.filterGradeHeader,
-                      style: tt.titleSmall?.copyWith(
-                          color: cs.onSurfaceVariant)),
+                      style:
+                          tt.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
                   SizedBox(height: AppSpacing.sm.h),
                   DropdownButton<String>(
                     isExpanded: true,
                     value: tempGrades.isEmpty
                         ? ''
-                        : tempGrades.contains(widget.initialGrade) && widget.initialGrade.isNotEmpty
+                        : tempGrades.contains(widget.initialGrade) &&
+                                widget.initialGrade.isNotEmpty
                             ? '__my_grade__'
                             : tempGrades.first,
                     items: [
-                      DropdownMenuItem(value: '', child: Text(l10n.filterAllGrades)),
+                      DropdownMenuItem(
+                          value: '', child: Text(l10n.filterAllGrades)),
                       if (widget.initialGrade.isNotEmpty)
-                        DropdownMenuItem(value: '__my_grade__', child: Text(l10n.filterMyGrade)),
-                      ...allGrades.map((g) => DropdownMenuItem(value: g, child: Text(g))),
+                        DropdownMenuItem(
+                            value: '__my_grade__',
+                            child: Text(l10n.filterMyGrade)),
+                      ...allGrades.map(
+                          (g) => DropdownMenuItem(value: g, child: Text(g))),
                     ],
                     onChanged: (v) {
                       setSheetState(() {
@@ -616,21 +695,24 @@ class _SearchPageState extends State<SearchPage> {
                   ),
                   SizedBox(height: AppSpacing.lg.h),
                   Text(l10n.filterSubjectHeader,
-                      style: tt.titleSmall?.copyWith(
-                          color: cs.onSurfaceVariant)),
+                      style:
+                          tt.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
                   SizedBox(height: AppSpacing.sm.h),
                   DropdownButton<String>(
                     isExpanded: true,
                     value: tempSubject,
                     items: [
-                      DropdownMenuItem(value: '', child: Text(l10n.filterSubjectHint)),
+                      DropdownMenuItem(
+                          value: '', child: Text(l10n.filterSubjectHint)),
                       ...({
                         ..._allResources
-                              .map((r) => r.subject)
-                              .where((s) => s.isNotEmpty),
+                            .map((r) => r.subject)
+                            .where((s) => s.isNotEmpty),
                         ..._serverSubjects,
-                      }.toList()..sort())
-                          .map((s) => DropdownMenuItem(value: s, child: Text(s))),
+                      }.toList()
+                            ..sort())
+                          .map((s) =>
+                              DropdownMenuItem(value: s, child: Text(s))),
                     ],
                     onChanged: (v) {
                       setSheetState(() => tempSubject = v ?? '');
@@ -638,8 +720,8 @@ class _SearchPageState extends State<SearchPage> {
                   ),
                   SizedBox(height: AppSpacing.lg.h),
                   Text(l10n.filterSortByHeader,
-                      style: tt.titleSmall?.copyWith(
-                          color: cs.onSurfaceVariant)),
+                      style:
+                          tt.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
                   SizedBox(height: AppSpacing.sm.h),
                   Wrap(
                     spacing: 8.w,
@@ -675,14 +757,14 @@ class _SearchPageState extends State<SearchPage> {
                       Expanded(
                         child: FilledButton(
                           onPressed: () {
-                              setState(() {
-                                _selectedTypes = tempTypes;
-                                _selectedGrades = tempGrades;
-                                _subjectFilter = tempSubject;
-                                _sortBy = tempSort;
-                              });
-                              _applyFilters();
-                              Navigator.pop(ctx);
+                            setState(() {
+                              _selectedTypes = tempTypes;
+                              _selectedGrades = tempGrades;
+                              _subjectFilter = tempSubject;
+                              _sortBy = tempSort;
+                            });
+                            _applyFilters();
+                            Navigator.pop(ctx);
                           },
                           child: Text(l10n.filterApplyButton),
                         ),
@@ -701,11 +783,16 @@ class _SearchPageState extends State<SearchPage> {
   String _sortLabel(String sortBy) {
     final l10n = AppLocalizations.of(context)!;
     switch (sortBy) {
-      case 'title_asc': return l10n.sortTitleAsc;
-      case 'title_desc': return l10n.sortTitleDesc;
-      case 'type': return l10n.sortByType;
-      case 'grade': return l10n.sortByGrade;
-      default: return sortBy.replaceAll('_', ' ');
+      case 'title_asc':
+        return l10n.sortTitleAsc;
+      case 'title_desc':
+        return l10n.sortTitleDesc;
+      case 'type':
+        return l10n.sortByType;
+      case 'grade':
+        return l10n.sortByGrade;
+      default:
+        return sortBy.replaceAll('_', ' ');
     }
   }
 
@@ -742,7 +829,8 @@ class _SearchPageState extends State<SearchPage> {
     }
     if (query.length >= 3) {
       try {
-        final result = await ZimSyncService.instance.searchOnServer(query, limit: 30);
+        final result =
+            await ZimSyncService.instance.searchOnServer(query, limit: 30);
         if (myId != _zimRequestId) return;
         _zimArticles = result.articles;
       } catch (_) {}
@@ -758,19 +846,27 @@ class _SearchPageState extends State<SearchPage> {
     final results = <Map<String, dynamic>>[];
     for (final r in _allResources) {
       if (r.type == ResourceType.kiwix) continue;
-      final keywords = '${r.title} ${r.subject} ${r.grade} ${r.type.name}'.toLowerCase();
+      final keywords =
+          '${r.title} ${r.subject} ${r.grade} ${r.type.name}'.toLowerCase();
       if (query.isNotEmpty && !keywords.contains(query)) continue;
       if (_selectedTypes.isNotEmpty) {
-        final effectiveType = r.type == ResourceType.pastPaper ? ResourceType.pyq : r.type;
+        final effectiveType =
+            r.type == ResourceType.pastPaper ? ResourceType.pyq : r.type;
         if (!_selectedTypes.contains(effectiveType)) continue;
       }
-      if (_selectedGrades.isNotEmpty && !_selectedGrades.contains(r.grade) && r.grade.isNotEmpty) continue;
-      if (_subjectFilter.isNotEmpty && !r.subject.toLowerCase().contains(_subjectFilter.toLowerCase())) continue;
+      if (_selectedGrades.isNotEmpty &&
+          !_selectedGrades.contains(r.grade) &&
+          r.grade.isNotEmpty) continue;
+      if (_subjectFilter.isNotEmpty &&
+          !r.subject.toLowerCase().contains(_subjectFilter.toLowerCase()))
+        continue;
       results.add({'title': r.title, 'originalObject': r, 'isZim': false});
     }
     if (query.length >= 3 && ConnectivityService().isOnline) {
       for (final article in _zimArticles) {
-        final title = article.title.isNotEmpty ? article.title : l10n.zimUntitledArticleFallback;
+        final title = article.title.isNotEmpty
+            ? article.title
+            : l10n.zimUntitledArticleFallback;
         if (article.articleId.isEmpty) continue;
         results.add({
           'title': title,
@@ -786,7 +882,8 @@ class _SearchPageState extends State<SearchPage> {
     // Server-ranked index per article id, built once: the sort comparator
     // runs O(n log n) lookups, a linear scan there is O(n·m).
     final zimRank = <String, int>{
-      for (var i = 0; i < _zimArticles.length; i++) _zimArticles[i].key.resourceId: i,
+      for (var i = 0; i < _zimArticles.length; i++)
+        _zimArticles[i].key.resourceId: i,
     };
 
     results.sort((a, b) {
@@ -809,10 +906,14 @@ class _SearchPageState extends State<SearchPage> {
         if (aDl != bDl) return aDl ? -1 : 1;
       }
       switch (_sortBy) {
-        case 'title_desc': return (ob.title ?? '').compareTo(oa.title ?? '');
-        case 'type': return (oa.type?.index ?? 0).compareTo(ob.type?.index ?? 0);
-        case 'grade': return (oa.grade ?? '').compareTo(ob.grade ?? '');
-        default: return (oa.title ?? '').compareTo(ob.title ?? '');
+        case 'title_desc':
+          return (ob.title ?? '').compareTo(oa.title ?? '');
+        case 'type':
+          return (oa.type?.index ?? 0).compareTo(ob.type?.index ?? 0);
+        case 'grade':
+          return (oa.grade ?? '').compareTo(ob.grade ?? '');
+        default:
+          return (oa.title ?? '').compareTo(ob.title ?? '');
       }
     });
 
@@ -847,7 +948,8 @@ class _SearchPageState extends State<SearchPage> {
                       SizedBox(height: AppSpacing.lg.h),
                       Text(_loadError!,
                           textAlign: TextAlign.center,
-                          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                          style: tt.bodyMedium
+                              ?.copyWith(color: cs.onSurfaceVariant)),
                       SizedBox(height: AppSpacing.lg.h),
                       FilledButton.tonalIcon(
                         onPressed: _loadResources,
@@ -862,235 +964,319 @@ class _SearchPageState extends State<SearchPage> {
                 onRefresh: _loadResources,
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+                    constraints: const BoxConstraints(
+                        maxWidth: AppSpacing.maxContentWidth),
                     child: Padding(
-      padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg.w),
-      child: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(child: SizedBox(height: AppSpacing.sm.h)),
-          SliverToBoxAdapter(
-            child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (value) {
-      ActivityTracker()
-          .logAction('search', metadata: value)
-          .catchError((_) {});
-      _searchQuery = value;
-      _searchDebounce?.cancel();
-      _searchDebounce = Timer(const Duration(milliseconds: 300), () {
-        if (mounted) {
-          _applyFilters();
-          _fetchZimResults();
-        }
-      });
-    },
-                    style: tt.bodyLarge?.copyWith(color: cs.onSurface),
-                    decoration: InputDecoration(
-                      hintText: l10n.searchFieldHint,
-                      prefixIcon: Icon(Icons.search_rounded,
-                          color: cs.onSurfaceVariant),
-                      filled: true,
-                      fillColor: cs.surfaceContainerHighest,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16.r),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: EdgeInsets.symmetric(
-                          horizontal: AppSpacing.lg.w,
-                          vertical: AppSpacing.md.h),
-                    ),
-                  ),
-                ),
-              SizedBox(width: AppSpacing.sm.w),
-              IconButton(
-                icon: Icon(
-                  _hasActiveFilters
-                      ? Icons.filter_alt_rounded
-                      : Icons.filter_alt_outlined,
-                  color: _hasActiveFilters
-                      ? cs.primary
-                      : cs.onSurfaceVariant,
-                ),
-                onPressed: _showFilterSheet,
-              ),
-            ],
-          ),
-          ),
-          SliverToBoxAdapter(child: SizedBox(height: AppSpacing.md.h)),
-          if (_hasActiveFilters)
-            SliverToBoxAdapter(
-              child: Padding(
-              padding: EdgeInsets.only(bottom: AppSpacing.sm.h),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _sortBy != 'title_asc'
-                          ? l10n.filtersActiveSorted(_sortLabel(_sortBy))
-                          : l10n.filtersActiveLabel,
-                      style: tt.titleSmall?.copyWith(
-                          color: cs.primary),
-                    ),
-                  ),
-                  TextButton.icon(
-                    icon: Icon(Icons.clear_all, size: 16.sp),
-                    label: Text(l10n.clearFiltersButton),
-                    onPressed: _resetFilters,
-                    style: TextButton.styleFrom(
-                      foregroundColor: cs.error,
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            ),
-          if (_searchQuery.trim().isEmpty && !_hasActiveFilters && _filteredResults.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.only(top: AppSpacing.lg.h, bottom: AppSpacing.sm.h),
-                child: Text(l10n.sectionAllResources,
-                    style: tt.titleMedium?.copyWith(
-                        color: cs.onSurface)),
-              ),
-            ),
-          _filteredResults.isEmpty
-              ? SliverFillRemaining(
-                  child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                  _searchQuery.trim().isEmpty && !_hasActiveFilters
-                      ? l10n.emptyNoResources
-                      : l10n.emptyNoSearchResults,
-                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ))
-              : SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final item = _filteredResults[index];
-                      final isZim = item['isZim'] == true;
-                      // Typed: `.name` on enums only resolves statically in
-                      // this Dart SDK — dynamic dispatch throws NoSuchMethodError.
-                      final ResourceModel original =
-                          item['originalObject'] as ResourceModel;
-                      final ZimArticle? zimArticle = item['zimArticle'];
-
-                      final isOfflineUnavailable = !isZim && !ConnectivityService().isOnline && !_downloadedIds.contains(original.id.toString());
-
-                      if (isZim) {
-                        return _buildZimResultTile(item, zimArticle, cs, tt, l10n);
-                      }
-                      final subtitle = [
-                        original.subject,
-                        original.grade,
-                      ].where((s) => s.toString().trim().isNotEmpty)
-                          .map((s) => s.toString())
-                          .join(' \u00B7 ');
-                      return ResourceCard(
-                        resourceId: original.id.toString(),
-                        title: (item['title'] as String?) ?? original.title,
-                        type: original.type,
-                        fileSize: original.fileSize,
-                        pageCount: original.pageCount,
-                        durationSeconds: original.durationSeconds,
-                        subtitle: subtitle.isEmpty ? null : subtitle,
-                        isReady: _downloadedIds.contains(original.id.toString()),
-                        opacity: isOfflineUnavailable ? 0.45 : 1.0,
-                        backgroundColor: isOfflineUnavailable ? cs.surfaceContainerHighest : null,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: Icon(
-                                _savedStatuses[original.id] ?? false
-                                    ? Icons.bookmark
-                                    : Icons.bookmark_border,
-                                color: cs.primary,
-                              ),
-                              onPressed: () async {
-                                final messenger =
-                                    ScaffoldMessenger.of(context);
-                                final wasSaved =
-                                    _savedStatuses[original.id] ?? false;
-                                await _toggleSaveStatus(original);
-                                if (mounted) {
-                                  setState(() => _savedStatuses[original.id] =
-                                      !wasSaved);
-                                }
-                                messenger.hideCurrentSnackBar();
-                                messenger.showSnackBar(
-                                  SnackBar(
-                                    content: Text(wasSaved
-                                        ? l10n.snackbarRemovedFromSaved
-                                        : l10n.snackbarAddedToSaved),
-                                    duration:
-                                        const Duration(milliseconds: 600),
+                      padding:
+                          EdgeInsets.symmetric(horizontal: AppSpacing.lg.w),
+                      child: CustomScrollView(
+                        slivers: [
+                          SliverToBoxAdapter(
+                              child: SizedBox(height: AppSpacing.sm.h)),
+                          SliverToBoxAdapter(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _searchController,
+                                    onChanged: (value) {
+                                      ActivityTracker()
+                                          .logAction('search', metadata: value)
+                                          .catchError((_) {});
+                                      _searchQuery = value;
+                                      _searchDebounce?.cancel();
+                                      _searchDebounce = Timer(
+                                          const Duration(milliseconds: 300),
+                                          () {
+                                        if (mounted) {
+                                          _applyFilters();
+                                          _fetchZimResults();
+                                        }
+                                      });
+                                    },
+                                    style: tt.bodyLarge
+                                        ?.copyWith(color: cs.onSurface),
+                                    decoration: InputDecoration(
+                                      hintText: l10n.searchFieldHint,
+                                      prefixIcon: Icon(Icons.search_rounded,
+                                          color: cs.onSurfaceVariant),
+                                      filled: true,
+                                      fillColor: cs.surfaceContainerHighest,
+                                      border: OutlineInputBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(16.r),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                      contentPadding: EdgeInsets.symmetric(
+                                          horizontal: AppSpacing.lg.w,
+                                          vertical: AppSpacing.md.h),
+                                    ),
                                   ),
-                                );
-                              },
+                                ),
+                                SizedBox(width: AppSpacing.sm.w),
+                                IconButton(
+                                  icon: Icon(
+                                    _hasActiveFilters
+                                        ? Icons.filter_alt_rounded
+                                        : Icons.filter_alt_outlined,
+                                    color: _hasActiveFilters
+                                        ? cs.primary
+                                        : cs.onSurfaceVariant,
+                                  ),
+                                  onPressed: _showFilterSheet,
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: AppSpacing.xs),
-                            _buildDownloadButton(original, cs),
-                          ],
-                        ),
-                        onTap: () {
-                          if (isOfflineUnavailable) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                              content: Text(l10n.snackbarNotDownloaded(original.title)),
-                              action: SnackBarAction(label: l10n.snackbarQueueAction, onPressed: () {
-                                final base = ApiClient.fileBaseUrl;
-                                final url = original.pdfUrl ?? '$base/files/${original.id}';
-                                final ext = url.contains('.') ? '.${url.split('.').last.split('?').first}' : '.pdf';
-                                DownloadQueue().enqueue(original.id.toString(), url, '${original.title}$ext',
-                                  title: original.title, subject: original.subject,
-                                  grade: original.grade, type: original.type.name,
-                                );
-                              }),
-                            ));
-                            return;
-                          }
-                          unawaited(RecentResources.record(original.id.toString(), original.title, original.type.name));
-                          unawaited(ActivityTracker().logAction('view', resourceId: original.id.toString(), metadata: original.title));
-                          if (original.type == ResourceType.quiz) {
-                            Navigator.push(context, luminaRoute(
-                              builder: (_) => QuizPlayerPage.fromResource(original),
-                            ));
-                          } else if (original.type == ResourceType.videos) {
-                            final url = original.pdfUrl?.isNotEmpty == true
-                                ? original.pdfUrl!
-                                : '${ApiClient.fileBaseUrl}/files/${original.id}';
-                            Navigator.push(context, luminaRoute(
-                              builder: (_) => VideoPlayerPage(title: original.title, videoUrl: url, subject: original.subject),
-                            ));
-                          } else {
-                            final url = original.pdfUrl?.isNotEmpty == true
-                                ? original.pdfUrl!
-                                : '${ApiClient.fileBaseUrl}/files/${original.id}';
-                            Navigator.push(context, luminaRoute(
-                              builder: (_) => PdfViewerPage(title: original.title, pdfUrl: url, subject: original.subject),
-                            ));
-                          }
-                        },
-                      );
-                    },
-                    childCount: _filteredResults.length,
+                          ),
+                          SliverToBoxAdapter(
+                              child: SizedBox(height: AppSpacing.md.h)),
+                          if (_hasActiveFilters)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding:
+                                    EdgeInsets.only(bottom: AppSpacing.sm.h),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        _sortBy != 'title_asc'
+                                            ? l10n.filtersActiveSorted(
+                                                _sortLabel(_sortBy))
+                                            : l10n.filtersActiveLabel,
+                                        style: tt.titleSmall
+                                            ?.copyWith(color: cs.primary),
+                                      ),
+                                    ),
+                                    TextButton.icon(
+                                      icon: Icon(Icons.clear_all, size: 16.sp),
+                                      label: Text(l10n.clearFiltersButton),
+                                      onPressed: _resetFilters,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: cs.error,
+                                        padding: EdgeInsets.zero,
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (_searchQuery.trim().isEmpty &&
+                              !_hasActiveFilters &&
+                              _filteredResults.isNotEmpty)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                    top: AppSpacing.lg.h,
+                                    bottom: AppSpacing.sm.h),
+                                child: Text(l10n.sectionAllResources,
+                                    style: tt.titleMedium
+                                        ?.copyWith(color: cs.onSurface)),
+                              ),
+                            ),
+                          _filteredResults.isEmpty
+                              ? SliverFillRemaining(
+                                  child: Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        _searchQuery.trim().isEmpty &&
+                                                !_hasActiveFilters
+                                            ? l10n.emptyNoResources
+                                            : l10n.emptyNoSearchResults,
+                                        style: tt.bodyMedium?.copyWith(
+                                            color: cs.onSurfaceVariant),
+                                      ),
+                                    ],
+                                  ),
+                                ))
+                              : SliverList(
+                                  delegate: SliverChildBuilderDelegate(
+                                    (context, index) {
+                                      final item = _filteredResults[index];
+                                      final isZim = item['isZim'] == true;
+                                      // Typed: `.name` on enums only resolves statically in
+                                      // this Dart SDK — dynamic dispatch throws NoSuchMethodError.
+                                      final ResourceModel original =
+                                          item['originalObject']
+                                              as ResourceModel;
+                                      final ZimArticle? zimArticle =
+                                          item['zimArticle'];
+
+                                      final isOfflineUnavailable = !isZim &&
+                                          !ConnectivityService().isOnline &&
+                                          !_downloadedIds
+                                              .contains(original.id.toString());
+
+                                      if (isZim) {
+                                        return _buildZimResultTile(
+                                            item, zimArticle, cs, tt, l10n);
+                                      }
+                                      final subtitle = [
+                                        original.subject,
+                                        original.grade,
+                                      ]
+                                          .where((s) =>
+                                              s.toString().trim().isNotEmpty)
+                                          .map((s) => s.toString())
+                                          .join(' \u00B7 ');
+                                      return ResourceCard(
+                                        resourceId: original.id.toString(),
+                                        title: (item['title'] as String?) ??
+                                            original.title,
+                                        type: original.type,
+                                        fileSize: original.fileSize,
+                                        pageCount: original.pageCount,
+                                        durationSeconds:
+                                            original.durationSeconds,
+                                        subtitle:
+                                            subtitle.isEmpty ? null : subtitle,
+                                        isReady: _downloadedIds
+                                            .contains(original.id.toString()),
+                                        opacity:
+                                            isOfflineUnavailable ? 0.45 : 1.0,
+                                        backgroundColor: isOfflineUnavailable
+                                            ? cs.surfaceContainerHighest
+                                            : null,
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            IconButton(
+                                              icon: Icon(
+                                                _savedStatuses[original.id] ??
+                                                        false
+                                                    ? Icons.bookmark
+                                                    : Icons.bookmark_border,
+                                                color: cs.primary,
+                                              ),
+                                              onPressed: () async {
+                                                final messenger =
+                                                    ScaffoldMessenger.of(
+                                                        context);
+                                                final wasSaved = _savedStatuses[
+                                                        original.id] ??
+                                                    false;
+                                                await _toggleSaveStatus(
+                                                    original);
+                                                if (mounted) {
+                                                  setState(() => _savedStatuses[
+                                                      original.id] = !wasSaved);
+                                                }
+                                                messenger.hideCurrentSnackBar();
+                                                messenger.showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(wasSaved
+                                                        ? l10n
+                                                            .snackbarRemovedFromSaved
+                                                        : l10n
+                                                            .snackbarAddedToSaved),
+                                                    duration: const Duration(
+                                                        milliseconds: 600),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                            const SizedBox(
+                                                width: AppSpacing.xs),
+                                            _buildDownloadButton(original, cs),
+                                          ],
+                                        ),
+                                        onTap: () {
+                                          if (isOfflineUnavailable) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(SnackBar(
+                                              content: Text(
+                                                  l10n.snackbarNotDownloaded(
+                                                      original.title)),
+                                              action: SnackBarAction(
+                                                  label:
+                                                      l10n.snackbarQueueAction,
+                                                  onPressed: () {
+                                                    final base =
+                                                        ApiClient.fileBaseUrl;
+                                                    final url = original
+                                                            .pdfUrl ??
+                                                        '$base/files/${original.id}';
+                                                    final ext = url
+                                                            .contains('.')
+                                                        ? '.${url.split('.').last.split('?').first}'
+                                                        : '.pdf';
+                                                    DownloadQueue().enqueue(
+                                                      original.id.toString(),
+                                                      url,
+                                                      '${original.title}$ext',
+                                                      title: original.title,
+                                                      subject: original.subject,
+                                                      grade: original.grade,
+                                                      type: original.type.name,
+                                                    );
+                                                  }),
+                                            ));
+                                            return;
+                                          }
+                                          unawaited(RecentResources.record(
+                                              original.id.toString(),
+                                              original.title,
+                                              original.type.name));
+                                          unawaited(ActivityTracker().logAction(
+                                              'view',
+                                              resourceId:
+                                                  original.id.toString(),
+                                              metadata: original.title));
+                                          if (original.type ==
+                                              ResourceType.quiz) {
+                                            Navigator.push(
+                                                context,
+                                                luminaRoute(
+                                                  builder: (_) => QuizPlayerPage
+                                                      .fromResource(original),
+                                                ));
+                                          } else if (original.type ==
+                                              ResourceType.videos) {
+                                            final url = original
+                                                        .pdfUrl?.isNotEmpty ==
+                                                    true
+                                                ? original.pdfUrl!
+                                                : '${ApiClient.fileBaseUrl}/files/${original.id}';
+                                            Navigator.push(
+                                                context,
+                                                luminaRoute(
+                                                  builder: (_) =>
+                                                      VideoPlayerPage(
+                                                          title: original.title,
+                                                          videoUrl: url,
+                                                          subject:
+                                                              original.subject),
+                                                ));
+                                          } else {
+                                            final url = original
+                                                        .pdfUrl?.isNotEmpty ==
+                                                    true
+                                                ? original.pdfUrl!
+                                                : '${ApiClient.fileBaseUrl}/files/${original.id}';
+                                            Navigator.push(
+                                                context,
+                                                luminaRoute(
+                                                  builder: (_) => PdfViewerPage(
+                                                      title: original.title,
+                                                      pdfUrl: url,
+                                                      subject:
+                                                          original.subject),
+                                                ));
+                                          }
+                                        },
+                                      );
+                                    },
+                                    childCount: _filteredResults.length,
+                                  ),
+                                ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-        ],
-      ),
-    ),
-                ),
-                ),
-    );
+              );
 
     if (widget.embedded) return body;
     return Scaffold(
@@ -1122,7 +1308,9 @@ class _SearchPageState extends State<SearchPage> {
               borderRadius: BorderRadius.circular(6.r),
               child: Image.network(
                 '${ApiClient.baseUrl}/zim/thumbnail?article_id=${Uri.encodeQueryComponent(zimArticle.articleId)}&archive_id=${Uri.encodeQueryComponent(zimArticle.archiveId)}',
-                width: 48, height: 48, fit: BoxFit.cover,
+                width: 48,
+                height: 48,
+                fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => CircleAvatar(
                   backgroundColor: cs.primaryContainer,
                   child: Icon(Icons.article, color: cs.primary),

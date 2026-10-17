@@ -13,6 +13,10 @@ class DBHelper {
   static final DBHelper instance = DBHelper._init();
   static Map<String, Database> _databases = {};
   static String _activeProfileId = 'anonymous';
+  static const _downloadedQuizHasPayload =
+      '''(COALESCE(downloads.type, '') != 'quiz' OR EXISTS (
+      SELECT 1 FROM quiz_cache WHERE quiz_cache.cache_key =
+      downloads.resource_id || '_' || downloads.resource_id))''';
 
   DBHelper._init();
   factory DBHelper() => instance;
@@ -46,7 +50,9 @@ class DBHelper {
     final values = _databases.values.toList();
     _databases = {};
     for (final db in values) {
-      try { await db.close(); } catch (_) {}
+      try {
+        await db.close();
+      } catch (_) {}
     }
   }
 
@@ -63,17 +69,25 @@ class DBHelper {
 
   static String _safeName(String raw) {
     final value = raw.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    return value.isEmpty ? 'anonymous' : value.substring(0, value.length.clamp(1, 80));
+    return value.isEmpty
+        ? 'anonymous'
+        : value.substring(0, value.length.clamp(1, 80));
   }
 
   Future<Database> _initDB(String filePath) async {
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, filePath);
-    final db = await openDatabase(path, version: 20,
-        onCreate: _createDB, onUpgrade: _upgradeDB);
-    try { await db.execute('CREATE INDEX IF NOT EXISTS idx_activity_subject ON activity(subject)'); } catch (_) {}
+    final db = await openDatabase(path,
+        version: 20, onCreate: _createDB, onUpgrade: _upgradeDB);
     try {
-      final cutoff = DateTime.now().subtract(const Duration(days: 90)).toIso8601String().substring(0, 10);
+      await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_activity_subject ON activity(subject)');
+    } catch (_) {}
+    try {
+      final cutoff = DateTime.now()
+          .subtract(const Duration(days: 90))
+          .toIso8601String()
+          .substring(0, 10);
       await db.delete('activity', where: 'date < ?', whereArgs: [cutoff]);
     } catch (_) {}
     return db;
@@ -382,11 +396,16 @@ class DBHelper {
       quiz_json TEXT NOT NULL,
       cached_at INTEGER NOT NULL
     )''');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_activity_subject ON activity(subject)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_cr_course_id ON course_resources(course_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_ct_course_id ON course_topics(course_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_cp_student ON course_progress(student_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_qa_student ON quiz_attempts(student_id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_activity_subject ON activity(subject)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_cr_course_id ON course_resources(course_id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_ct_course_id ON course_topics(course_id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_cp_student ON course_progress(student_id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_qa_student ON quiz_attempts(student_id)');
     await db.execute('''CREATE TABLE IF NOT EXISTS flashcard_decks_local (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -456,7 +475,8 @@ class DBHelper {
     await db.delete(table, where: 'resource_id = ?', whereArgs: [resourceId]);
   }
 
-  Future<void> removeBookmark(String resourceId) => _deleteResourceRow('bookmarks', resourceId);
+  Future<void> removeBookmark(String resourceId) =>
+      _deleteResourceRow('bookmarks', resourceId);
   Future<Set<String>> getBookmarkedIds() => _resourceIdSet('bookmarks');
 
   Future<List<Map<String, dynamic>>> getBookmarkedResources() async {
@@ -464,69 +484,105 @@ class DBHelper {
     return await db.query('bookmarks', orderBy: 'bookmarked_at DESC');
   }
 
-  Future<Map<String, Map<String, dynamic>>> getCatalogEntries(Set<String> ids) async {
+  Future<Map<String, Map<String, dynamic>>> getCatalogEntries(
+      Set<String> ids) async {
     if (ids.isEmpty) return {};
     final db = await database;
     final placeholders = List.filled(ids.length, '?').join(',');
-    final rows = await db.query('catalog', where: 'id IN ($placeholders)', whereArgs: ids.toList());
+    final rows = await db.query('catalog',
+        where: 'id IN ($placeholders)', whereArgs: ids.toList());
     return {for (final r in rows) r['id'] as String: r};
   }
 
-  Future<void> insertDownload(String resourceId, String localPath, String title, String subject, String grade, String type, {double mtime = 0}) async {
+  Future<void> insertDownload(String resourceId, String localPath, String title,
+      String subject, String grade, String type,
+      {double mtime = 0}) async {
     final db = await database;
-    await db.insert('downloads', {
-      'resource_id': resourceId,
-      'local_path': localPath,
-      'title': title,
-      'subject': subject,
-      'grade': grade,
-      'type': type,
-      'mtime': mtime,
-      'downloaded_at': DateTime.now().millisecondsSinceEpoch,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert(
+        'downloads',
+        {
+          'resource_id': resourceId,
+          'local_path': localPath,
+          'title': title,
+          'subject': subject,
+          'grade': grade,
+          'type': type,
+          'mtime': mtime,
+          'downloaded_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<void> removeDownload(String resourceId) => _deleteResourceRow('downloads', resourceId);
-  Future<Set<String>> getDownloadedIds({Database? database}) =>
-      _resourceIdSet('downloads', database: database);
+  Future<void> removeDownload(String resourceId) =>
+      _deleteResourceRow('downloads', resourceId);
+  Future<Set<String>> getDownloadedIds({Database? database}) => _resourceIdSet(
+        'downloads',
+        database: database,
+        where: _downloadedQuizHasPayload,
+      );
 
   Future<Set<String>> getCourseResourceIds() async {
     final db = await database;
     final rows = await db.query('course_resources', columns: ['id']);
-    return rows.map((r) => r['id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
+    return rows
+        .map((r) => r['id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
   }
 
   Future<List<Map<String, dynamic>>> getDownloadedResources() async {
     final db = await database;
-    return await db.query('downloads', orderBy: 'downloaded_at DESC');
+    return await db.query(
+      'downloads',
+      where: _downloadedQuizHasPayload,
+      orderBy: 'downloaded_at DESC',
+    );
   }
 
   Future<Map<String, dynamic>?> getDownloadedResource(String resourceId) async {
     final db = await database;
-    final rows = await db.query('downloads', where: 'resource_id = ?', whereArgs: [resourceId], limit: 1);
+    final rows = await db.query(
+      'downloads',
+      where: 'resource_id = ? AND $_downloadedQuizHasPayload',
+      whereArgs: [resourceId],
+      limit: 1,
+    );
     return rows.isEmpty ? null : rows.first;
   }
 
-  Future<Set<String>> getRemovedDownloadIds() => _resourceIdSet('downloads', where: 'server_removed = 1');
+  Future<Set<String>> getRemovedDownloadIds() =>
+      _resourceIdSet('downloads', where: 'server_removed = 1');
 
-  Future<void> addPendingDownload(String resourceId, String url, String fileName, {String title = '', String subject = '', String grade = '', String type = '', double mtime = 0, String groupId = '', String groupTitle = ''}) async {
+  Future<void> addPendingDownload(
+      String resourceId, String url, String fileName,
+      {String title = '',
+      String subject = '',
+      String grade = '',
+      String type = '',
+      double mtime = 0,
+      String groupId = '',
+      String groupTitle = ''}) async {
     final db = await database;
-    await db.insert('pending_downloads', {
-      'resource_id': resourceId,
-      'url': url,
-      'file_name': fileName,
-      'title': title,
-      'subject': subject,
-      'grade': grade,
-      'type': type,
-      'mtime': mtime,
-      'added_at': DateTime.now().millisecondsSinceEpoch,
-      'group_id': groupId,
-      'group_title': groupTitle,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert(
+        'pending_downloads',
+        {
+          'resource_id': resourceId,
+          'url': url,
+          'file_name': fileName,
+          'title': title,
+          'subject': subject,
+          'grade': grade,
+          'type': type,
+          'mtime': mtime,
+          'added_at': DateTime.now().millisecondsSinceEpoch,
+          'group_id': groupId,
+          'group_title': groupTitle,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<void> removePendingDownload(String resourceId) => _deleteResourceRow('pending_downloads', resourceId);
+  Future<void> removePendingDownload(String resourceId) =>
+      _deleteResourceRow('pending_downloads', resourceId);
   Future<Set<String>> getPendingIds() => _resourceIdSet('pending_downloads');
 
   Future<List<Map<String, dynamic>>> getAllPendingDownloads() async {
@@ -540,17 +596,24 @@ class DBHelper {
       Database? database}) async {
     if (articleId.isEmpty || archiveId.isEmpty) return;
     final db = database ?? await this.database;
-    final updated = await db.update('zim_articles_local', {
-      'is_downloaded': 1,
-      if (title.isNotEmpty) 'title': title,
-    }, where: 'article_id = ? AND archive_id = ?', whereArgs: [articleId, archiveId]);
+    final updated = await db.update(
+        'zim_articles_local',
+        {
+          'is_downloaded': 1,
+          if (title.isNotEmpty) 'title': title,
+        },
+        where: 'article_id = ? AND archive_id = ?',
+        whereArgs: [articleId, archiveId]);
     if (updated == 0) {
-      await db.insert('zim_articles_local', {
-        'article_id': articleId,
-        'title': title,
-        'archive_id': archiveId,
-        'is_downloaded': 1,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await db.insert(
+          'zim_articles_local',
+          {
+            'article_id': articleId,
+            'title': title,
+            'archive_id': archiveId,
+            'is_downloaded': 1,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
   }
 
@@ -561,12 +624,15 @@ class DBHelper {
   /// mapping on view/bookmark means the Saved tab can later resolve the
   /// archive for an offline download. Never clears an existing
   /// `is_downloaded = 1` flag.
-  Future<void> upsertZimArticleMeta(String articleId, String archiveId, String title) async {
+  Future<void> upsertZimArticleMeta(
+      String articleId, String archiveId, String title) async {
     if (articleId.isEmpty || archiveId.isEmpty) return;
     final db = await database;
     final existing = await db.query('zim_articles_local',
-        columns: ['is_downloaded'], where: 'article_id = ? AND archive_id = ?',
-        whereArgs: [articleId, archiveId], limit: 1);
+        columns: ['is_downloaded'],
+        where: 'article_id = ? AND archive_id = ?',
+        whereArgs: [articleId, archiveId],
+        limit: 1);
     if (existing.isEmpty) {
       await db.insert('zim_articles_local', {
         'article_id': articleId,
@@ -575,69 +641,153 @@ class DBHelper {
         'is_downloaded': 0,
       });
     } else {
-      await db.update('zim_articles_local', {
-        if (title.isNotEmpty) 'title': title,
-      }, where: 'article_id = ? AND archive_id = ?', whereArgs: [articleId, archiveId]);
+      await db.update(
+          'zim_articles_local',
+          {
+            if (title.isNotEmpty) 'title': title,
+          },
+          where: 'article_id = ? AND archive_id = ?',
+          whereArgs: [articleId, archiveId]);
     }
   }
 
-  Future<void> recordQuizDownload(String resourceId, String title, String subject, String grade) async {
+  /// Saves a downloaded quiz payload and its offline-library row atomically.
+  Future<void> cacheDownloadedQuiz(
+    String resourceId,
+    Map<String, dynamic> quizJson, {
+    required String title,
+    required String subject,
+    required String grade,
+  }) async {
     final db = await database;
-    await db.insert('downloads', {
-      'resource_id': resourceId,
-      'local_path': 'quiz_cache',
-      'title': title,
-      'subject': subject,
-      'grade': grade,
-      'type': 'quiz',
-      'downloaded_at': DateTime.now().millisecondsSinceEpoch,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final cacheKey = '${resourceId}_$resourceId';
+    final encodedQuiz = jsonEncode(quizJson);
+    await db.transaction((txn) async {
+      await txn.insert(
+        'quiz_cache',
+        {'cache_key': cacheKey, 'quiz_json': encodedQuiz, 'cached_at': now},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.insert(
+        'downloads',
+        {
+          'resource_id': resourceId,
+          'local_path': 'quiz_cache',
+          'title': title,
+          'subject': subject,
+          'grade': grade,
+          'type': 'quiz',
+          'downloaded_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await _trimUnpinnedQuizCache(txn);
+    });
+  }
+
+  /// Removes a downloaded quiz row and payload without touching its attempts.
+  Future<void> removeDownloadedQuiz(String resourceId, {Database? database}) async {
+    final db = database ?? await this.database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        'downloads',
+        where: "resource_id = ? AND type = 'quiz'",
+        whereArgs: [resourceId],
+      );
+      await txn.delete(
+        'quiz_cache',
+        where: 'cache_key = ?',
+        whereArgs: ['${resourceId}_$resourceId'],
+      );
+      await _trimUnpinnedQuizCache(txn);
+    });
   }
 
   Future<Set<String>> getDownloadedZimArticleIds({Database? database}) async {
     final db = database ?? await this.database;
     final rows = await db.query('zim_articles_local',
         columns: ['article_id', 'archive_id'], where: 'is_downloaded = 1');
-    return rows.map((row) => ZimArticleKey(
-      archiveId: (row['archive_id'] ?? '').toString(),
-      articleId: (row['article_id'] ?? '').toString(),
-    ).resourceId).where((id) => id != 'zim_').toSet();
+    return rows
+        .map((row) => ZimArticleKey(
+              archiveId: (row['archive_id'] ?? '').toString(),
+              articleId: (row['article_id'] ?? '').toString(),
+            ).resourceId)
+        .where((id) => id != 'zim_')
+        .toSet();
   }
 
   Future<List<Map<String, dynamic>>> getDownloadedZimArticles() async {
     final db = await database;
-    final rows = await db.query('zim_articles_local', where: 'is_downloaded = 1');
-    return rows.map((r) => {
-      'resource_id': ZimArticleKey(
-        archiveId: (r['archive_id'] ?? '').toString(),
-        articleId: (r['article_id'] ?? '').toString(),
-      ).resourceId,
-      'title': r['title'] as String? ?? '',
-      'subject': 'Wikipedia',
-      'type': 'kiwix',
-      'local_path': '',
-      'is_zim': true,
-      'article_id': r['article_id'] as String? ?? '',
-      'archive_id': r['archive_id'] as String? ?? '',
-    }).toList();
+    final rows =
+        await db.query('zim_articles_local', where: 'is_downloaded = 1');
+    return rows
+        .map((r) => {
+              'resource_id': ZimArticleKey(
+                archiveId: (r['archive_id'] ?? '').toString(),
+                articleId: (r['article_id'] ?? '').toString(),
+              ).resourceId,
+              'title': r['title'] as String? ?? '',
+              'subject': 'Wikipedia',
+              'type': 'kiwix',
+              'local_path': '',
+              'is_zim': true,
+              'article_id': r['article_id'] as String? ?? '',
+              'archive_id': r['archive_id'] as String? ?? '',
+            })
+        .toList();
   }
 
   Future<void> cacheQuiz(String cacheKey, Map<String, dynamic> quizJson) async {
     final db = await database;
-    await db.insert('quiz_cache', {'cache_key': cacheKey, 'quiz_json': jsonEncode(quizJson), 'cached_at': DateTime.now().millisecondsSinceEpoch}, conflictAlgorithm: ConflictAlgorithm.replace);
-    await db.rawDelete('DELETE FROM quiz_cache WHERE cache_key NOT IN (SELECT cache_key FROM quiz_cache ORDER BY cached_at DESC LIMIT 30)');
+    await db.transaction((txn) async {
+      await txn.insert(
+        'quiz_cache',
+        {
+          'cache_key': cacheKey,
+          'quiz_json': jsonEncode(quizJson),
+          'cached_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await _trimUnpinnedQuizCache(txn);
+    });
+  }
+
+  Future<void> _trimUnpinnedQuizCache(DatabaseExecutor executor) async {
+    await executor.rawDelete('''
+      DELETE FROM quiz_cache
+      WHERE cache_key IN (
+        SELECT cached.cache_key
+        FROM quiz_cache AS cached
+        WHERE NOT EXISTS (
+          SELECT 1 FROM downloads AS pinned
+          WHERE pinned.type = 'quiz'
+            AND cached.cache_key = pinned.resource_id || '_' || pinned.resource_id
+        )
+        ORDER BY cached.cached_at DESC
+        LIMIT -1 OFFSET 30
+      )
+    ''');
   }
 
   Future<Map<String, dynamic>?> getCachedQuiz(String cacheKey) async {
     final db = await database;
-    final rows = await db.query('quiz_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
+    final rows = await db
+        .query('quiz_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
     if (rows.isEmpty) return null;
-    try { return jsonDecode(rows.first['quiz_json'] as String) as Map<String, dynamic>; } catch (_) { return null; }
+    try {
+      return jsonDecode(rows.first['quiz_json'] as String)
+          as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> removeCachedQuiz(String cacheKey) async {
     final db = await database;
-    await db.delete('quiz_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
+    await db
+        .delete('quiz_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
   }
 
   Future<Set<String>> getCachedQuizKeys() async {

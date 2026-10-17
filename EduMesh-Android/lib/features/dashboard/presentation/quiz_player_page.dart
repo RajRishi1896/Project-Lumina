@@ -83,6 +83,7 @@ class QuizPlayerPage extends StatefulWidget {
 }
 
 class _QuizPlayerPageState extends State<QuizPlayerPage> {
+  final _sessionGeneration = ApiClient.sessionGeneration;
   Quiz? _quiz;
   List<QuizQuestion> _questions = [];
   final Map<int, String?> _answers = {};
@@ -280,7 +281,9 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
 
     final cacheKey = '${widget.course.id}_${widget.resource.id}';
     try {
-      final resp = await ApiClient.get(_quizUrl);
+      final resp = await ApiClient.get(_quizUrl,
+          sessionGeneration: _sessionGeneration);
+      if (_sessionGeneration != ApiClient.sessionGeneration) return;
       if (resp.statusCode == 200 && resp.data is Map) {
         final quizData = resp.data as Map<String, dynamic>;
         await DBHelper().cacheQuiz(cacheKey, quizData);
@@ -308,6 +311,7 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
       }
     } catch (_) {}
 
+    if (_sessionGeneration != ApiClient.sessionGeneration) return;
     final cached = await DBHelper().getCachedQuiz(cacheKey);
     if (cached != null) {
       _applyQuiz(Quiz.fromJson(cached), answerKey: _extractAnswerKey(cached));
@@ -362,7 +366,7 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
   }
 
   Future<void> _submitQuiz({bool autoSubmit = false}) async {
-    if (_submitted) return;
+    if (_submitted || _sessionGeneration != ApiClient.sessionGeneration) return;
     _timer?.cancel();
     _submitted = true;
     _showResults = true;
@@ -399,6 +403,7 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
         '${widget.course.id}_${widget.resource.id}_${DateTime.now().millisecondsSinceEpoch}';
 
     final studentId = (await AuthService().getUniqueUserId()) ?? '';
+    if (_sessionGeneration != ApiClient.sessionGeneration) return;
 
     final attempt = <String, dynamic>{
       'attempt_id': attemptId,
@@ -424,6 +429,7 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
       serverResponse = await CourseService()
           .submitQuiz(widget.course.id, widget.resource.id, attempt);
     }
+    if (_sessionGeneration != ApiClient.sessionGeneration) return;
     _applyServerResults(serverResponse);
 
     if (_score > _bestScore) {
