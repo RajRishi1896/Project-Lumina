@@ -28,6 +28,7 @@ app.*.map.json
 
 # === Runtime Data (regenerated on startup) ===
 Debian Server/data/
+Debian Server/backups/
 **/test*.db
 # TLS private keys and PEM bundles, wherever they land outside data/
 *.key

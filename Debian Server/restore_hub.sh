@@ -1,6 +1,7 @@
 #!/bin/bash
 # Purpose: Restore the Lumina Hub from a backup created by backup_hub.sh.
-# Usage:   sudo bash ./restore_hub.sh backups/20260715_120000
+# Usage:   sudo bash ./restore_hub.sh backups/20260716_020000_a1B2cD
+# Replace the example with the exact path printed by backup_hub.sh.
 # Args:    $1 = path to backup directory (required)
 # Idempotent: No, overwrites existing data after a checked service stop.
 set -euo pipefail

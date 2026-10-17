@@ -18,9 +18,11 @@ if ! command -v sqlite3 >/dev/null 2>&1; then
 fi
 
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-BACKUP_DIR="$HUB_DIR/backups/$TIMESTAMP"
-mkdir -p "$BACKUP_DIR"
-chmod 700 "$HUB_DIR/backups" "$BACKUP_DIR"
+BACKUP_ROOT="$HUB_DIR/backups"
+mkdir -p "$BACKUP_ROOT"
+chmod 700 "$BACKUP_ROOT"
+BACKUP_DIR=$(mktemp -d "$BACKUP_ROOT/${TIMESTAMP}_XXXXXX")
+chmod 700 "$BACKUP_DIR"
 
 echo "[INFO] Starting backup to $BACKUP_DIR ..."
 
