@@ -610,8 +610,9 @@
             if (type === 'kiwix') {
                 url = '/teacher/upload-zim';
             } else {
-                url = '/teacher/upload?title=' + encodeURIComponent(title) + '&type=' + type + '&subject=' + encodeURIComponent(subject) + '&grade=' + grade;
-                if (topicId) url += '&topic_id=' + encodeURIComponent(topicId);
+                const params = new URLSearchParams({title: title, type: type, subject: subject, grade: grade});
+                if (topicId) params.set('topic_id', topicId);
+                url = '/teacher/upload?' + params.toString();
             }
 
             const xhr = new XMLHttpRequest();

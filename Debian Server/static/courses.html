@@ -565,6 +565,12 @@
         }
 
         /** Load subjects and populate dropdowns */
+        function courseGradeNumber(name) {
+            if (name === 'General') return 0;
+            const match = /^(?:Grade )?([1-9]|1[0-3])$/.exec(name);
+            return match ? Number(match[1]) : null;
+        }
+
         async function loadSubjects() {
             try {
                 const [subRes, gradeRes] = await Promise.all([
@@ -582,14 +588,23 @@
                     filter.innerHTML = '<option value="ALL">' + __('courses.filter_all') + '</option>' +
                         subjects.map(function(s) { return '<option value="' + esc(s.name) + '">' + esc(s.name) + '</option>'; }).join('');
                 }
-                let gradeOpts = '<option value="ALL" data-i18n="courses.filter_all">All</option>';
-                let gopts = '';
-                grades.forEach(function(g) {
-                    const n = g.name;
-                    const num = parseInt(n.replace(/\D/g, '')) || 0;
-                    gradeOpts += '<option value="' + num + '">' + esc(n) + '</option>';
-                    gopts += '<option value="' + num + '">' + esc(n) + '</option>';
+                const candidates = grades.map(function(g) {
+                    return {name: g.name, number: courseGradeNumber(g.name)};
+                }).filter(function(g) { return g.number !== null; });
+                const gradeCounts = new Map();
+                candidates.forEach(function(g) {
+                    gradeCounts.set(g.number, (gradeCounts.get(g.number) || 0) + 1);
                 });
+                const representableGrades = candidates.filter(function(g) {
+                    return gradeCounts.get(g.number) === 1;
+                });
+                const gradeOpts = '<option value="ALL" data-i18n="courses.filter_all">All</option>' +
+                    representableGrades.map(function(g) {
+                        return '<option value="' + g.number + '">' + esc(g.name) + '</option>';
+                    }).join('');
+                const gopts = representableGrades.map(function(g) {
+                    return '<option value="' + g.number + '">' + esc(g.name) + '</option>';
+                }).join('');
                 const gradeFilter = document.getElementById('courseFilterGrade');
                 if (gradeFilter) gradeFilter.innerHTML = gradeOpts;
                 const gradeSelect = document.getElementById('courseGrade');
