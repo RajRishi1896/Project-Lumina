@@ -8,29 +8,64 @@ from app.async_db import db_fetch_one, db_exec, db_run
 
 # ponytail: per-token session cache. Avoids DB hit on every authenticated request.
 # TTL 60s, max 2000 entries. Upgrade to Redis-backed if multi-node.
-_session_cache: dict[str, tuple[dict, float]] = {}
+_session_cache: dict[str, tuple[dict, float] | tuple[dict, float, str | float | int | None]] = {}
 _SESSION_CACHE_TTL = 60  # seconds
 _SESSION_CACHE_MAX = 2000
+
+
+def _is_expiry_passed(expiry: str | float | int | None, now: float) -> bool:
+    """Return True when a session expiry timestamp or ISO string has passed."""
+    if expiry is None:
+        return False
+    if isinstance(expiry, (int, float)):
+        return now >= float(expiry)
+    try:
+        dt = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return now >= dt.timestamp()
+    except (ValueError, TypeError):
+        return True
 
 
 def _cache_get(token: str) -> dict | None:
     """Return a cached session dict for ``token``, or None if absent/expired."""
     entry = _session_cache.get(token)
-    if entry and (time.time() - entry[1]) < _SESSION_CACHE_TTL:
-        return entry[0]
+    if entry is not None:
+        now = time.time()
+        user = entry[0]
+        cached_at = entry[1]
+        expiry = entry[2] if len(entry) > 2 else user.get("expiry")
+        if (now - cached_at) < _SESSION_CACHE_TTL and not _is_expiry_passed(expiry, now):
+            return user
     _session_cache.pop(token, None)
     return None
 
 
-def _cache_put(token: str, user: dict):
-    """Store a session in the cache, evicting stale entries when over the cap."""
+def _cache_put(token: str, user: dict, expiry: str | float | int | None = None):
+    """Store a session in the cache, evicting stale or oldest entries when over the cap."""
+    now = time.time()
+    effective_expiry = expiry if expiry is not None else user.get("expiry")
+    if _is_expiry_passed(effective_expiry, now):
+        _session_cache.pop(token, None)
+        return
+    _session_cache.pop(token, None)
+    _session_cache[token] = (user, now, effective_expiry)
     if len(_session_cache) > _SESSION_CACHE_MAX:
-        # ponytail: evict oldest quarter
-        cutoff = time.time() - _SESSION_CACHE_TTL
-        stale = [k for k, v in _session_cache.items() if v[1] < cutoff]
-        for k in stale[:len(stale) // 2 + 1]:
+        cutoff = now - _SESSION_CACHE_TTL
+        stale = [
+            k for k, v in _session_cache.items()
+            if v[1] < cutoff or _is_expiry_passed(v[2] if len(v) > 2 else v[0].get("expiry"), now)
+        ]
+        for k in stale:
             _session_cache.pop(k, None)
-    _session_cache[token] = (user, time.time())
+        if len(_session_cache) > _SESSION_CACHE_MAX:
+            # ponytail: evict oldest quarter (or enough to bring size within cap)
+            evict_count = max(len(_session_cache) - _SESSION_CACHE_MAX, _SESSION_CACHE_MAX // 4)
+            oldest = sorted(_session_cache.items(), key=lambda item: item[1][1])[:evict_count]
+            for k, _ in oldest:
+                if k != token or len(_session_cache) > _SESSION_CACHE_MAX:
+                    _session_cache.pop(k, None)
 
 
 def _cache_invalidate_user(username: str):
@@ -125,7 +160,7 @@ async def _extract_user(request: Request) -> dict:
         return cached
 
     row = await db_fetch_one(
-        "SELECT username, role, last_accessed FROM sessions WHERE token = ? "
+        "SELECT username, role, last_accessed, expiry FROM sessions WHERE token = ? "
         "AND role IN ('admin', 'teacher', 'student') AND used = 0 "
         "AND julianday(expiry) > julianday('now')",
         (token,)
@@ -138,7 +173,7 @@ async def _extract_user(request: Request) -> dict:
                 import logging as _log
                 _log.warning("Failed to update last_accessed for token")
         result = {"username": row["username"], "role": row["role"]}
-        _cache_put(token, result)
+        _cache_put(token, result, row["expiry"])
         request.state._user = result
         return result
 
@@ -260,6 +295,7 @@ async def invalidate_tokens_for_user(username: str):
         conn.execute("DELETE FROM persistent_keys WHERE username = ?", (username,))
         conn.commit()
     await db_run(_delete_tokens)
+    _cache_invalidate_user(username)
 
 
 async def verify_student(request: Request) -> str:
