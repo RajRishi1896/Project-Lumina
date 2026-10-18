@@ -240,6 +240,7 @@
         const _initStudents = function() {
             loadStudents();
             loadWhoAmI();
+            checkSelfResetRequired();
             document.getElementById('btn-loadStudents')?.addEventListener('click', loadStudents);
             document.getElementById('studentContainer')?.addEventListener('click', function(e) {
                 const card = e.target.closest('.student-card');

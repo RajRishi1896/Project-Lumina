@@ -7,6 +7,7 @@
     --saffron: #FFD300;
     --success: #38A169;
     --danger: #E53E3E;
+    --warning: #D97706;
     --text-primary: #1D1B20;
     --text-secondary: #475569;
     --text-muted: #64748B;
@@ -17,6 +18,11 @@
     --bg-sidebar: #1A2B44;
     --bg-input: #FFFFFF;
     --outline: #E2E8F0;
+    --border: var(--outline);
+    --surface-container: var(--bg-page);
+    --surface-container-highest: var(--outline);
+    --primary-container: rgba(0, 112, 131, 0.12);
+    --on-primary-container: var(--teal);
     --on-surface: var(--text-primary);
     --radius: 12px;
     --radius-sm: 8px;
@@ -34,6 +40,7 @@
     --saffron: #F8BC4B;
     --success: #38A169;
     --danger: #EF4444;
+    --warning: var(--saffron);
     --text-primary: #CDD6F4;
     --text-secondary: #A6ADC8;
     --text-muted: #9BA1B6;
@@ -43,6 +50,11 @@
     --bg-sidebar: #11111B;
     --bg-input: #181825;
     --outline: #2B2C40;
+    --border: var(--outline);
+    --surface-container: var(--bg-surface);
+    --surface-container-highest: var(--outline);
+    --primary-container: rgba(0, 112, 131, 0.24);
+    --on-primary-container: var(--text-primary);
     --on-surface: var(--text-primary);
     --card-shadow: 0 1px 3px rgba(0,0,0,0.3);
     --card-shadow-hover: 0 4px 12px rgba(0,0,0,0.4);

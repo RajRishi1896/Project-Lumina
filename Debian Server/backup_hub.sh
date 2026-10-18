@@ -29,7 +29,8 @@ echo "[INFO] Starting backup to $BACKUP_DIR ..."
 # 1. Database (WAL-safe snapshot)
 echo "[INFO] Backing up database..."
 if [ -f "$HUB_DIR/data/hub.db" ]; then
-    if ! sqlite3 "$HUB_DIR/data/hub.db" ".backup '$BACKUP_DIR/hub.db'"; then
+    BACKUP_DB_SQL=${BACKUP_DIR//\'/\'\'}/hub.db
+    if ! sqlite3 "$HUB_DIR/data/hub.db" ".backup '$BACKUP_DB_SQL'"; then
         echo "[ERROR] SQLite could not create $BACKUP_DIR/hub.db" >&2
         exit 1
     fi

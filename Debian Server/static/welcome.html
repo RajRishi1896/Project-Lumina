@@ -327,7 +327,10 @@
                 if (res.ok) {
                     const data = await res.json();
                     if (data.name === data.username) {
-                        document.getElementById('namePromptModal').style.display = 'flex';
+                        const nameModal = document.getElementById('namePromptModal');
+                        nameModal.classList.remove('hidden');
+                        nameModal.style.display = 'flex';
+                        document.getElementById('namePromptInput')?.focus();
                     } else {
                         window.location.href = '/static/index';
                     }

@@ -155,7 +155,10 @@
         }
 
         /** Page init (registered in _pageInitRegistry): loads dashboard stats. */
-        (window._pageInitRegistry = window._pageInitRegistry || {}).home = function() { loadStats(); };
+        (window._pageInitRegistry = window._pageInitRegistry || {}).home = function() {
+            loadStats();
+            checkSelfResetRequired();
+        };
     </script>
 </body>
 </html>

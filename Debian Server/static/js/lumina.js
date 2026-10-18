@@ -717,8 +717,18 @@ function toggleTheme() { setTheme(getPreferredTheme() === 'dark' ? 'light' : 'da
  * @returns {void}
  */
 function showAlert(msg, isError) {
-    const container = document.getElementById('globalToastContainer');
-    if (!container) return;
+    let container = document.getElementById('globalToastContainer');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'globalToastContainer';
+        container.className = 'toast-container';
+        container.setAttribute('role', 'status');
+        container.setAttribute('aria-live', 'polite');
+        document.body.appendChild(container);
+    } else {
+        container.setAttribute('role', 'status');
+        container.setAttribute('aria-live', 'polite');
+    }
     const toast = document.createElement('div');
     toast.style.cssText = 'background:' + (isError ? 'var(--danger)' : 'var(--success)') + ';color:#fff;padding:0.85rem 1.25rem;border-radius:8px;font-weight:600;font-size:0.85rem;box-shadow:0 4px 12px rgba(0,0,0,0.2);pointer-events:auto;animation:slideIn 0.25s ease;';
     toast.textContent = msg;
@@ -738,6 +748,8 @@ function showAlert(msg, isError) {
 function showNotification(notifId, msg, isError) {
     const el = document.getElementById(notifId);
     if (!el) return;
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
     el.textContent = msg;
     el.style.display = 'block';
     el.style.background = isError ? 'rgba(229,62,62,0.08)' : 'rgba(56,161,105,0.08)';
@@ -1334,10 +1346,46 @@ function navigateTo(url) {
     window.location.assign(url);
 }
 
+/**
+ * Observes page-local `.modal-overlay.popup` dialogs for `.hidden` class changes
+ * and automatically wires focus trapping and Escape-to-close.
+ * @returns {void}
+ */
+function initModalFocusTraps() {
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(function(mutations) {
+        for (let i = 0; i < mutations.length; i++) {
+            const modal = mutations[i].target;
+            if (!modal || !modal.classList) continue;
+            if (modal.id === 'globalConfirmModal' || modal.id === 'forceResetModal') continue;
+            const isHidden = modal.classList.contains('hidden');
+            if (!isHidden && !modal._focusTrap) {
+                const closeFn = function() {
+                    const closeBtn = modal.querySelector('.modal-close, [id^="btn-close"], [id$="CancelBtn"]')
+                        || modal.querySelector('[id^="btn-cancel"], [class*="btn-close"]');
+                    if (closeBtn) closeBtn.click();
+                    else modal.classList.add('hidden');
+                };
+                modal._focusTrap = createFocusTrap(modal, document.activeElement, closeFn);
+                modal._focusTrap.activate();
+            } else if (isHidden && modal._focusTrap) {
+                const trap = modal._focusTrap;
+                modal._focusTrap = null;
+                trap.deactivate();
+            }
+        }
+    });
+    document.querySelectorAll('.modal-overlay.popup').forEach(function(modal) {
+        if (modal.id === 'globalConfirmModal' || modal.id === 'forceResetModal') return;
+        observer.observe(modal, { attributes: true, attributeFilter: ['class'] });
+    });
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     try {
         initNav();
         renderModals();
+        initModalFocusTraps();
         if (!document.getElementById('welcomeLangBtn') && !document.querySelector('.lang-nav-wrap')) {
             initLangPicker();
         }
