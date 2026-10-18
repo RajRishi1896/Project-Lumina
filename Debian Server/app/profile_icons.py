@@ -64,3 +64,31 @@ def remove_profile_icons(scholar_id: str) -> None:
             pass
         except OSError:
             logger.warning("Could not remove a deleted profile icon.")
+
+
+def delete_scholar_records(conn, scholar_id: str) -> None:
+    """Delete all dependent scholar rows, adjust enrollments, and remove the scholar."""
+    enrolled_courses = conn.execute(
+        "SELECT course_id, COUNT(*) FROM course_progress "
+        "WHERE student_id = ? GROUP BY course_id",
+        (scholar_id,),
+    ).fetchall()
+    conn.execute("DELETE FROM activity_logs WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM scholar_downloads WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM subject_minutes WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM weekly_study WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM study_sessions WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM course_progress WHERE student_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM student_bookmarks WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM quiz_attempts WHERE student_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM quiz_best_scores WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM flashcard_submissions WHERE student_id = ?", (scholar_id,))
+    for course_id, enrollment_count in enrolled_courses:
+        conn.execute(
+            "UPDATE courses SET enrollment_count = "
+            "MAX(0, enrollment_count - ?) WHERE id = ?",
+            (enrollment_count, course_id),
+        )
+    conn.execute("UPDATE users SET scholar_id = NULL WHERE scholar_id = ?", (scholar_id,))
+    conn.execute("DELETE FROM scholars WHERE id = ?", (scholar_id,))
+

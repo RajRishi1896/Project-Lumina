@@ -26,7 +26,7 @@ from app.models import (
     TeacherProfileResponse,
     TeacherSummary,
 )
-from app.profile_icons import remove_profile_icons
+from app.profile_icons import delete_scholar_records, remove_profile_icons
 
 router = APIRouter()
 
@@ -224,28 +224,7 @@ async def delete_teacher_profile(username: str, request: Request = None, admin_u
         paired_scholar_id = None
         if user["role"] == "teacher" and scholar_id and scholar_id.startswith("LUMINA_01-T"):
             paired_scholar_id = scholar_id
-            enrolled_courses = conn.execute(
-                "SELECT course_id, COUNT(*) FROM course_progress "
-                "WHERE student_id = ? GROUP BY course_id",
-                (scholar_id,),
-            ).fetchall()
-            conn.execute("DELETE FROM activity_logs WHERE scholar_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM scholar_downloads WHERE scholar_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM subject_minutes WHERE scholar_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM weekly_study WHERE scholar_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM study_sessions WHERE scholar_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM course_progress WHERE student_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM student_bookmarks WHERE scholar_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM quiz_attempts WHERE student_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM quiz_best_scores WHERE scholar_id = ?", (scholar_id,))
-            conn.execute("DELETE FROM flashcard_submissions WHERE student_id = ?", (scholar_id,))
-            for course_id, enrollment_count in enrolled_courses:
-                conn.execute(
-                    "UPDATE courses SET enrollment_count = "
-                    "MAX(0, enrollment_count - ?) WHERE id = ?",
-                    (enrollment_count, course_id),
-                )
-            conn.execute("DELETE FROM scholars WHERE id = ?", (scholar_id,))
+            delete_scholar_records(conn, scholar_id)
         conn.execute("DELETE FROM users WHERE username = ?", (username,))
         conn.commit()
         return paired_scholar_id
