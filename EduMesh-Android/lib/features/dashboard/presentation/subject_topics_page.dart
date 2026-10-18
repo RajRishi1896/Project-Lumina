@@ -140,7 +140,9 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
 
   Future<void> _openResource(ResourceModel item) async {
     if (item.type == ResourceType.videos) {
-      final url = item.pdfUrl ?? '/files/${item.id}';
+      final localPath = await DownloadService().getLocalPath(item.id.toString());
+      if (!mounted) return;
+      final url = localPath ?? item.pdfUrl ?? '/files/${item.id}';
       unawaited(Navigator.push(context, luminaRoute(
         builder: (_) => VideoPlayerPage(title: item.title, videoUrl: url, subject: item.subject),
       )));
@@ -181,7 +183,9 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
         )));
       }
     } else {
-      final url = item.pdfUrl ?? '/files/${item.id}';
+      final localPath = await DownloadService().getLocalPath(item.id.toString());
+      if (!mounted) return;
+      final url = localPath ?? item.pdfUrl ?? '/files/${item.id}';
       unawaited(Navigator.push(context, luminaRoute(
         builder: (_) => PdfViewerPage(title: item.title, pdfUrl: url, subject: item.subject),
       )));
@@ -371,7 +375,7 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
     final grouped = _groupByTopic();
     final isOffline = !ConnectivityService().isOnline;
 
-    final widgets = <Widget>[];
+    final rows = <({String? header, bool firstHeader, ResourceModel? item})>[];
     final entries = grouped.entries.toList();
     // ponytail: fully-available rows skip the ghost-dim Opacity layer.
     Widget resourceRow(ResourceModel item) {
@@ -411,29 +415,40 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
       final entry = entries[i];
       if (entry.key.isEmpty) {
         for (final item in entry.value) {
-          widgets.add(resourceRow(item));
+          rows.add((header: null, firstHeader: false, item: item));
         }
         continue;
       }
-      widgets.add(
-        Padding(
-          padding: EdgeInsets.only(top: i == 0 ? 0 : AppSpacing.lg.h, bottom: AppSpacing.sm.h),
-          child: Text(entry.key,
-              style: tt.titleSmall?.copyWith(
-                  color: cs.onSurface, fontWeight: AppSpacing.weightStrong)),
-        ),
-      );
+      rows.add((header: entry.key, firstHeader: i == 0, item: null));
       for (final item in entry.value) {
-        widgets.add(resourceRow(item));
+        rows.add((header: null, firstHeader: false, item: item));
       }
     }
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
         child: ListView.builder(
-      padding: EdgeInsets.all(AppSpacing.xl.w),
-      itemCount: widgets.length,
-      itemBuilder: (_, i) => widgets[i],
+          padding: EdgeInsets.all(AppSpacing.xl.w),
+          itemCount: rows.length,
+          itemBuilder: (_, i) {
+            final row = rows[i];
+            if (row.header != null) {
+              return Padding(
+                padding: EdgeInsets.only(
+                  top: row.firstHeader ? 0 : AppSpacing.lg.h,
+                  bottom: AppSpacing.sm.h,
+                ),
+                child: Text(
+                  row.header!,
+                  style: tt.titleSmall?.copyWith(
+                    color: cs.onSurface,
+                    fontWeight: AppSpacing.weightStrong,
+                  ),
+                ),
+              );
+            }
+            return resourceRow(row.item!);
+          },
         ),
       ),
     );

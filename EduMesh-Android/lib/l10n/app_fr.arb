@@ -1424,10 +1424,6 @@
   "@shareSettingsDescription": {
     "description": "Settings sheet toggle subtitle explaining the share setting to the student."
   },
-  "flashcardDueToday": "À réviser aujourd'hui",
-  "@flashcardDueToday": {
-    "description": "Dashboard chip label: number of flashcard cards due for review today."
-  },
   "flashcardMyDecks": "Mes paquets",
   "@flashcardMyDecks": {
     "description": "Flashcard page title: the student's list of study decks."

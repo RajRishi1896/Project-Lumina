@@ -41,6 +41,24 @@ class PdfViewerPage extends StatefulWidget {
     this.onLastPage,
   });
 
+  /// FNV-1a over the full URL: deterministic across restarts, and distinct
+  /// URLs never collide (the old regex-to-'_' scheme collapsed
+  /// `/files/a_b.pdf` and `/files/a.b.pdf` onto one cache file).
+  static String cacheKeyForUrl(String pdfUrl) {
+    var hash = 0xcbf29ce484222325;
+    for (final unit in pdfUrl.codeUnits) {
+      hash ^= unit;
+      hash *= 0x100000001b3;
+    }
+    return 'fnv1a_${hash.toRadixString(16)}';
+  }
+
+  /// Temporary view-time cache file for [pdfUrl].
+  static Future<File> cacheFileForUrl(String pdfUrl) async {
+    final dir = await getTemporaryDirectory();
+    return File('${dir.path}/pdf_cache_${cacheKeyForUrl(pdfUrl)}');
+  }
+
   @override
   State<PdfViewerPage> createState() => _PdfViewerPageState();
 }
@@ -78,22 +96,8 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
     return PdfDocument.openFile(widget.pdfUrl);
   }
 
-  /// FNV-1a over the full URL: deterministic across restarts, and distinct
-  /// URLs never collide (the old regex-to-'_' scheme collapsed
-  /// `/files/a_b.pdf` and `/files/a.b.pdf` onto one cache file).
-  String get _cacheKey {
-    var hash = 0xcbf29ce484222325;
-    for (final unit in widget.pdfUrl.codeUnits) {
-      hash ^= unit;
-      hash *= 0x100000001b3;
-    }
-    return 'fnv1a_${hash.toRadixString(16)}';
-  }
-
-  Future<File> _getCachedPdfFile() async {
-    final dir = await getTemporaryDirectory();
-    return File('${dir.path}/pdf_cache_$_cacheKey');
-  }
+  Future<File> _getCachedPdfFile() =>
+      PdfViewerPage.cacheFileForUrl(widget.pdfUrl);
 
   /// Caps the view-time PDF cache at [_maxPdfCacheFiles] by deleting the
   /// oldest entries. Browsing many PDFs must not grow the app unboundedly.

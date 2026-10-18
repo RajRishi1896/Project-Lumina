@@ -368,6 +368,26 @@ class DownloadService {
     }
   }
 
+  /// Returns the local file path for a downloaded resource if it exists on disk.
+  Future<String?> getLocalPath(String resourceId) async {
+    try {
+      final db = await DBHelper().database;
+      final rows = await db.query('downloads',
+          columns: ['local_path'],
+          where: 'resource_id = ?',
+          whereArgs: [resourceId],
+          limit: 1);
+      final localPath =
+          rows.isEmpty ? null : rows.first['local_path'] as String?;
+      if (localPath == null || localPath.isEmpty || localPath == 'quiz_cache') {
+        return null;
+      }
+      return await File(localPath).exists() ? localPath : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Delete a downloaded file and its DB record.
   Future<void> deleteDownload(String resourceId) async {
     try {

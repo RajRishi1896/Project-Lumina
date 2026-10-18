@@ -425,10 +425,6 @@
   "@shareSettingsDescription": {
     "description": "Settings sheet toggle subtitle explaining the share setting to the student."
   },
-  "flashcardDueToday": "இன்று மீதம்",
-  "@flashcardDueToday": {
-    "description": "Dashboard chip label: number of flashcard cards due for review today."
-  },
   "flashcardMyDecks": "என் டெக்குகள்",
   "@flashcardMyDecks": {
     "description": "Flashcard page title: the student's list of study decks."

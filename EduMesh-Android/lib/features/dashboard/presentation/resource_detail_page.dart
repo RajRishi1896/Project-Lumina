@@ -313,8 +313,7 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
   Future<bool> _promoteCachedPdf(ResourceModel item, String resourceId) async {
     final rawUrl = item.pdfUrl;
     if (rawUrl == null || rawUrl.isEmpty) return false;
-    final key = rawUrl.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
-    final cacheFile = File('${(await getTemporaryDirectory()).path}/pdf_cache_$key');
+    final cacheFile = await PdfViewerPage.cacheFileForUrl(rawUrl);
     if (!await cacheFile.exists()) return false;
     final ext = rawUrl.contains('.') ? '.${rawUrl.split('.').last.split('?').first}' : '.pdf';
     final path = await DownloadService().promoteCachedFile(

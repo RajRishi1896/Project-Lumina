@@ -55,7 +55,13 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         final grades = (res.data as List).map((g) => (g as Map)['name']?.toString() ?? '').where((n) => n.isNotEmpty).toList();
         if (grades.isNotEmpty) {
           await prefs.setStringList('cached_grades', grades);
-          if (mounted) setState(() { _grades = grades; _selectedGrade = grades.first; _loading = false; });
+          if (mounted) {
+            setState(() {
+              _grades = grades;
+              _selectedGrade = grades.contains(_selectedGrade) ? _selectedGrade : grades.first;
+              _loading = false;
+            });
+          }
         } else {
           if (mounted) setState(() { _grades = [_fallbackGrade]; _selectedGrade = _fallbackGrade; _loading = false; });
         }

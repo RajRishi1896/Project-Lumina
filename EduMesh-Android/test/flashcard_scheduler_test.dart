@@ -113,7 +113,7 @@ void main() {
       for (final current in [1, 2, 4, 8, 16, 32, 64]) {
         final step = scheduleNext(grade, 2.5, current, 0).intervalDays;
         if (previous != null) {
-          expect(step, greaterThanOrEqualTo(previous!),
+          expect(step, greaterThanOrEqualTo(previous),
               reason: '$grade step must not shrink as interval grows $current');
         }
         previous = step;

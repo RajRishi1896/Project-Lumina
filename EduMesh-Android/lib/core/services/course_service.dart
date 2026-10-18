@@ -192,8 +192,10 @@ class CourseService extends ChangeNotifier {
       }
       await txn.delete('course_resources', where: 'course_id = ?', whereArgs: [courseId]);
       for (final r in resourceMaps) {
+        final id = (r['id'] ?? '').toString();
+        final newQv = (r['quiz_version'] as num?)?.toInt() ?? 1;
         await txn.insert('course_resources', {
-          'id': (r['id'] ?? '').toString(),
+          'id': id,
           'course_id': courseId,
           'resource_type': (r['resource_type'] ?? 'textbook').toString(),
           'title': (r['title'] ?? '').toString(),
@@ -205,8 +207,17 @@ class CourseService extends ChangeNotifier {
           'position': (r['position'] as num?)?.toInt() ?? 0,
           'topic_id': (r['topic_id'] ?? '').toString(),
           'updated_at': (r['updated_at'] ?? '').toString(),
-          'quiz_version': (r['quiz_version'] as num?)?.toInt() ?? 1,
+          'quiz_version': newQv,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
+        // Drop stale quiz payloads atomically with the course version bump.
+        if (id.isNotEmpty &&
+            (r['resource_type']?.toString() ?? '').toLowerCase() == 'quiz') {
+          final oldQv = (oldResources[id]?['quiz_version'] as num?)?.toInt() ?? 1;
+          if (newQv > oldQv) {
+            await txn.delete('quiz_cache',
+                where: 'cache_key = ?', whereArgs: ['${courseId}_$id']);
+          }
+        }
       }
       // completed_count keeps its meaning (rows completed); total tracks live.
       await txn.update('course_progress', {'total_resources': resourceMaps.length},
@@ -226,20 +237,6 @@ class CourseService extends ChangeNotifier {
           await ProfileScopedPrefs.setStringList(courseDonePrefsKey(courseId), pruned);
         }
       } catch (_) {}
-    }
-    // Drop stale quiz payloads for bumped quizzes so the next open refetches.
-    for (final r in resourceMaps) {
-      final id = (r['id'] ?? '').toString();
-      if (id.isEmpty) continue;
-      final isQuiz = (r['resource_type']?.toString() ?? '').toLowerCase() == 'quiz';
-      if (!isQuiz) continue;
-      final oldQv = (oldResources[id]?['quiz_version'] as num?)?.toInt() ?? 1;
-      final newQv = (r['quiz_version'] as num?)?.toInt() ?? 1;
-      if (newQv > oldQv) {
-        try {
-          await DBHelper().removeCachedQuiz('${courseId}_$id');
-        } catch (_) {}
-      }
     }
     // Re-enqueue previously downloaded files whose bytes changed upstream.
     final changedIds = <String>[];

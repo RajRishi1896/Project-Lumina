@@ -168,19 +168,21 @@ class _FlashcardEditPageState extends State<FlashcardEditPage> {
   Future<void> _downloadDeck() async {
     if (_syncing || _synced) return;
     setState(() => _syncing = true);
-    await FlashcardService().syncClassDecks();
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    if (!mounted) return;
-    setState(() {
-      _syncing = false;
-      _synced = true;
-    });
-    final deck = widget.deckId == null
-        ? null
-        : await FlashcardService().getDeck(widget.deckId!);
-    if (deck != null && mounted) {
-      _titleController.text = deck.title;
-      _subjectController.text = deck.subject;
+    try {
+      await FlashcardService().syncClassDecks();
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      if (!mounted) return;
+      setState(() => _synced = true);
+      final deck = widget.deckId == null
+          ? null
+          : await FlashcardService().getDeck(widget.deckId!);
+      if (deck != null && mounted) {
+        _titleController.text = deck.title;
+        _subjectController.text = deck.subject;
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _syncing = false);
     }
   }
 
@@ -279,7 +281,7 @@ class _FlashcardEditPageState extends State<FlashcardEditPage> {
                 if (value == 'reset') _resetProgress();
               },
               itemBuilder: (ctx) => [
-                PopupMenuItem(value: 'send', child: Text(l10n.flashcardDeckSent)),
+                PopupMenuItem(value: 'send', child: Text(l10n.flashcardSendToTeacher)),
                 PopupMenuItem(value: 'reset', child: Text(l10n.flashcardResetProgress)),
                 PopupMenuItem(
                     value: 'delete', child: Text(l10n.flashcardDeleteDeck)),

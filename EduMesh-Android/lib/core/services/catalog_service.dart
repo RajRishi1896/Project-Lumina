@@ -99,11 +99,37 @@ class CatalogService {
           .map((item) => (item['id'] ?? '').toString())
           .where((id) => id.isNotEmpty)
           .toSet();
+      if (freshIds.isNotEmpty) {
+        final prevRemoved = await db.query('downloads',
+            columns: ['resource_id'], where: 'server_removed = 1');
+        final restoredIds = prevRemoved
+            .map((r) => (r['resource_id'] ?? '').toString())
+            .where(freshIds.contains)
+            .toList();
+        if (restoredIds.isNotEmpty) {
+          await db.update(
+            'downloads',
+            {'server_removed': 0},
+            where:
+                'resource_id IN (${List.filled(restoredIds.length, '?').join(',')})',
+            whereArgs: restoredIds,
+          );
+        }
+      }
+      final courseRows = await db.query('course_resources', columns: ['id']);
+      final courseIds = courseRows
+          .map((r) => (r['id'] ?? '').toString())
+          .where((id) => id.isNotEmpty)
+          .toSet();
       final rows = await db.query('downloads',
           columns: ['resource_id', 'title'], where: 'server_removed = 0');
-      final removedRows = rows
-          .where((r) => !freshIds.contains(r['resource_id'] as String? ?? ''))
-          .toList();
+      final removedRows = rows.where((r) {
+        final id = r['resource_id'] as String? ?? '';
+        return id.isNotEmpty &&
+            !id.startsWith('zim_') &&
+            !courseIds.contains(id) &&
+            !freshIds.contains(id);
+      }).toList();
       if (removedRows.isEmpty) return;
       final removedIds = removedRows.map((r) => r['resource_id'] as String).toList();
       await db.update(
