@@ -264,11 +264,20 @@ async def update_course(course_id: str, data: CourseCreate, teacher_user: str = 
     if data.status == "published":
         await _require_course_resources(course_id)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    await db_exec(
-        """UPDATE courses SET title = ?, description = ?, subject = ?, grade = ?, language = ?, updated_at = ?
-           WHERE id = ?""",
-        (data.title, data.description, data.subject, data.grade, data.language, now, course_id)
-    )
+
+    def _update_course(conn):
+        subject_id = resolve_subject_id(conn, data.subject, data.grade)
+        conn.execute(
+            """UPDATE courses SET title = ?, description = ?, subject = ?, subject_id = ?, grade = ?, language = ?, updated_at = ?
+               WHERE id = ?""",
+            (data.title, data.description, data.subject, subject_id, data.grade, data.language, now, course_id),
+        )
+        conn.commit()
+
+    try:
+        await db_run(_update_course)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
     cover_rel = await save_course_cover(COURSES_DIR, course_id, data.cover_image)
     if cover_rel is not None:
         await db_exec("UPDATE courses SET cover_image = ? WHERE id = ?", (cover_rel, course_id))

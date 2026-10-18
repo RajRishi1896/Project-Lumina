@@ -35,6 +35,14 @@ _TYPE_ALIASES = {"khan": "videos", "video": "videos", "textbooks": "textbook",
                  "past_paper": "pastPaper", "pastpaper": "pastPaper"}
 
 
+def _validate_grade(conn, grade: str) -> None:
+    """Validate that grade is 'General', 0..13, or an existing grades row."""
+    grade_str = str(grade)
+    if grade_str != "General" and not (grade_str.isdigit() and 0 <= int(grade_str) <= 13):
+        if not conn.execute("SELECT name FROM grades WHERE name = ?", (grade_str,)).fetchone():
+            raise HTTPException(status_code=400, detail=f"Grade '{grade_str}' is not valid.")  # i18n: user-facing validation message
+
+
 @router.post("/teacher/upload", response_model=UploadResponse,
              summary="Upload a resource", tags=["Resources"],
              description="Uploads a resource file with metadata. Validates extension, subject, grade, language, type, and chapter ownership by subject; enforces duplicate detection unless force_upload is set.",
@@ -75,16 +83,13 @@ async def upload_resource(title: str = Query(..., description="Display title"), 
 
     if len(title) > 120:
         raise HTTPException(status_code=400, detail="Title must be 120 characters or fewer.")  # i18n: user-facing validation message
-    if grade != "General" and not (grade.isdigit() and 0 <= int(grade) <= 13):
-        grade_row = await db_fetch_one("SELECT name FROM grades WHERE name = ?", (grade,))
-        if not grade_row:
-            raise HTTPException(status_code=400, detail=f"Grade '{grade}' is not valid.")  # i18n: user-facing validation message
     if language not in ALLOWED_LANGUAGES:
         raise HTTPException(status_code=400, detail=f"Language '{language}' is not supported.")  # i18n: user-facing validation message
     if type not in ALLOWED_RESOURCE_TYPES:
         raise HTTPException(status_code=400, detail=f"Resource type '{type}' is not supported.")  # i18n: user-facing validation message
 
     def _validate_subject_and_topic(conn):
+        _validate_grade(conn, grade)
         subject_id = resolve_subject_id(conn, subject, grade)
         if not subject_id:
             raise HTTPException(status_code=400, detail=f"Subject '{subject}' not found in the system.")
@@ -181,6 +186,9 @@ async def update_resource(resource_id: str, data: dict, teacher_user: str = Depe
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Resource not found.")  # i18n: user-facing error message
+
+        if "grade" in fields:
+            _validate_grade(conn, fields["grade"])
 
         subject_name = fields.get("subject", row["subject"])
         if "subject" in fields or "grade" in fields:

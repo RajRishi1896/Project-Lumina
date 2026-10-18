@@ -10,8 +10,10 @@ from app.async_db import db_fetch, db_run
 from app.audit import Action, audit
 from app.database import UPLOAD_DIR, gen_uid
 from app.dependencies import verify_admin, verify_teacher, verify_user
+from app.maintenance import cleanup_zim_for_filenames, remove_files_best_effort
 from app.models import GradeInfo, StatusResponse
 from app.routers.resource_catalog import invalidate_catalog_cache
+from zim_handler import invalidate_zim_cache
 
 router = APIRouter()
 
@@ -229,6 +231,7 @@ async def delete_grade(name: str, transfer_to: str | None = None, admin_user: st
         if conn.execute("SELECT 1 FROM grades WHERE name = ?", (name,)).fetchone() is None:
             raise HTTPException(status_code=404, detail="Grade not found.")  # i18n: user-facing error message
         source_values = _grade_values(conn, name)
+        zim_ids = []
         if transfer_to:
             if conn.execute("SELECT COUNT(*) FROM grades WHERE name = ?", (transfer_to,)).fetchone()[0] == 0:
                 raise HTTPException(status_code=400, detail="Target grade does not exist.")  # i18n: user-facing error message
@@ -247,18 +250,22 @@ async def delete_grade(name: str, transfer_to: str | None = None, admin_user: st
                 source_values,
             )
             files = conn.execute(
-                f"SELECT filename FROM resources WHERE grade IN ({placeholders})",
+                f"SELECT filename, resource_type FROM resources WHERE grade IN ({placeholders})",
                 source_values,
             ).fetchall()
-            for (fname,) in files:
-                fp = os.path.join(UPLOAD_DIR, fname) if fname else None
-                if fp and os.path.exists(fp):
-                    os.remove(fp)
             conn.execute(
                 "DELETE FROM student_bookmarks WHERE resource_id IN "
                 f"(SELECT id FROM resources WHERE grade IN ({placeholders}))",
                 source_values,
             )
+            conn.execute(
+                f"DELETE FROM resources WHERE grade IN ({placeholders})",
+                source_values,
+            )
+            zim_ids = cleanup_zim_for_filenames(
+                conn, [fname for fname, rtype in files if rtype == "kiwix" and fname],
+            )
+            remove_files_best_effort([os.path.join(UPLOAD_DIR, fname) for fname, _ in files if fname])
             course_ids = [row[0] for row in conn.execute(
                 f"SELECT id FROM courses WHERE grade IN ({placeholders})",
                 source_values,
@@ -268,16 +275,15 @@ async def delete_grade(name: str, transfer_to: str | None = None, admin_user: st
                 if os.path.isdir(course_dir):
                     shutil.rmtree(course_dir, ignore_errors=True)
             conn.execute(
-                f"DELETE FROM resources WHERE grade IN ({placeholders})",
-                source_values,
-            )
-            conn.execute(
                 f"DELETE FROM courses WHERE grade IN ({placeholders})",
                 source_values,
             )
         conn.execute("DELETE FROM grades WHERE name = ?", (name,))
         conn.commit()
-    await db_run(_delete_grade)
+        return zim_ids
+    zim_ids = await db_run(_delete_grade)
+    for aid in zim_ids:
+        invalidate_zim_cache(aid)
     invalidate_catalog_cache()
     await audit(action=Action.DELETE_GRADE, username=admin_user, resource_type="grade",
                 resource_id=name, resource_name=name,

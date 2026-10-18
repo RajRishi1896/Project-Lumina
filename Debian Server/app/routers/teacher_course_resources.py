@@ -144,13 +144,15 @@ async def upload_course_zip(
                         "SELECT title, description, subject, grade, language FROM courses WHERE id=?", (course_id,)
                     ).fetchone()
                     fallback = dict(cur_row) if cur_row else {}
+                    new_subj = md.get("subject", fallback.get("subject", ""))
+                    new_grade = md.get("grade", fallback.get("grade", 0))
+                    subject_id = resolve_subject_id(conn_sql, new_subj, new_grade)
                     conn_sql.execute(
-                        """UPDATE courses SET title=?, description=?, subject=?, grade=?, language=?, updated_at=datetime('now')
+                        """UPDATE courses SET title=?, description=?, subject=?, subject_id=?, grade=?, language=?, updated_at=datetime('now')
                            WHERE id=?""",
                         (md.get("title", fallback.get("title", "")),
                          md.get("description", fallback.get("description", "")),
-                         md.get("subject", fallback.get("subject", "")),
-                         md.get("grade", fallback.get("grade", 0)),
+                         new_subj, subject_id, new_grade,
                          md.get("language", fallback.get("language", "en")), course_id)
                     )
 

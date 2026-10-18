@@ -8,7 +8,9 @@ from app.database import UPLOAD_DIR, gen_uid
 from app.dependencies import verify_teacher, verify_user, verify_admin
 from app.models import SubjectCreate, SubjectResponse, SubjectCreateResponse, StatusResponse
 from app.audit import audit, Action
+from app.maintenance import cleanup_zim_for_filenames, remove_files_best_effort
 from app.routers.resource_catalog import invalidate_catalog_cache
+from zim_handler import invalidate_zim_cache
 
 from app.routers.grades import router as grades_router
 
@@ -227,6 +229,7 @@ async def delete_subject(subject_id: str, transfer_to: str = Query(
                 raise HTTPException(status_code=404, detail="Subject not found.")  # i18n: user-facing error message
             subject_name = row[0]
             target_name = None
+            zim_ids = []
 
             if transfer_to:
                 target = conn.execute(
@@ -265,16 +268,16 @@ async def delete_subject(subject_id: str, transfer_to: str = Query(
                     "(SELECT id FROM resources WHERE subject_id = ?)",
                     (subject_id,),
                 )
-                files = [r[0] for r in conn.execute("SELECT filename FROM resources WHERE subject_id = ?", (subject_id,)).fetchall()]
-                for fname in files:
-                    if not fname:
-                        continue
-                    try:
-                        os.remove(os.path.join(UPLOAD_DIR, fname))
-                    except FileNotFoundError:
-                        pass
+                rows = conn.execute(
+                    "SELECT filename, resource_type FROM resources WHERE subject_id = ?",
+                    (subject_id,),
+                ).fetchall()
                 conn.execute("DELETE FROM student_bookmarks WHERE resource_id IN (SELECT id FROM resources WHERE subject_id = ?)", (subject_id,))
                 conn.execute("DELETE FROM resources WHERE subject_id = ?", (subject_id,))
+                zim_ids = cleanup_zim_for_filenames(
+                    conn, [r[0] for r in rows if r[1] == "kiwix" and r[0]],
+                )
+                remove_files_best_effort([os.path.join(UPLOAD_DIR, r[0]) for r in rows if r[0]])
                 if not _has_other_subject_with_name(conn, subject_name, subject_id):
                     conn.execute(
                         "UPDATE flashcard_decks SET topic_id = NULL WHERE topic_id IN "
@@ -294,9 +297,11 @@ async def delete_subject(subject_id: str, transfer_to: str = Query(
 
             conn.execute("DELETE FROM subjects WHERE id = ?", (subject_id,))
             conn.commit()
-            return subject_name, target_name
+            return subject_name, target_name, zim_ids
 
-        subject_name, target_name = await db_run(_delete_subject)
+        subject_name, target_name, zim_ids = await db_run(_delete_subject)
+        for aid in zim_ids:
+            invalidate_zim_cache(aid)
         invalidate_catalog_cache()
         await audit(action=Action.DELETE_SUBJECT, username=admin_user, resource_type="subject",
                     resource_id=subject_id, resource_name=subject_name,

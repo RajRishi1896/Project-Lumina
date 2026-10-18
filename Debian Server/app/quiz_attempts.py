@@ -1,4 +1,5 @@
 """Atomic persistence rules shared by course and standalone quiz attempts."""
+import sqlite3
 from app.async_db import db_run
 
 
@@ -46,14 +47,26 @@ async def record_quiz_attempt(  # noqa: PLR0913
                 conn.rollback()
                 return "limit", None
 
-        conn.execute(
-            """INSERT INTO quiz_attempts
-               (id, student_id, course_id, resource_id, attempt_number, score,
-                passed, answers_json, started_at, submitted_at,
-                time_taken_seconds, quiz_version, threshold_at_submission)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            values,
-        )
+        try:
+            conn.execute(
+                """INSERT INTO quiz_attempts
+                   (id, student_id, course_id, resource_id, attempt_number, score,
+                    passed, answers_json, started_at, submitted_at,
+                    time_taken_seconds, quiz_version, threshold_at_submission)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                values,
+            )
+        except sqlite3.IntegrityError:
+            existing = conn.execute(
+                "SELECT * FROM quiz_attempts WHERE id = ?", (attempt_id,),
+            ).fetchone()
+            same_scope = existing is not None and (
+                existing["student_id"] == student_id
+                and existing["course_id"] == course_id
+                and existing["resource_id"] == resource_id
+            )
+            conn.commit()
+            return ("existing", dict(existing)) if same_scope else ("not_found", None)
         row = conn.execute(
             "SELECT * FROM quiz_attempts WHERE id = ?", (attempt_id,),
         ).fetchone()

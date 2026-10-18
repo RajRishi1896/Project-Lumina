@@ -98,7 +98,10 @@ async def _resolve_resource(resource_id: str):
         A tuple of (row, table, file_path), or (None, None, None) if not found.
     """
     row = await db_fetch_one(
-        "SELECT id, filename, resource_type, duration_seconds FROM resources WHERE id = ?", (resource_id,))
+        "SELECT id, filename, resource_type, duration_seconds FROM resources "
+        "WHERE id = ? AND COALESCE(status, 'approved') != 'deleted'",
+        (resource_id,),
+    )
     table = "resources"
     if not row:
         row = await db_fetch_one(

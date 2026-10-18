@@ -10,6 +10,38 @@ from app.database import UPLOAD_DIR, THUMBNAILS_DIR
 from zim_handler import invalidate_zim_cache
 
 
+def remove_files_best_effort(paths: list[str]) -> None:
+    """Remove files if present, ignoring missing files."""
+    for path in paths:
+        if not path:
+            continue
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
+def cleanup_zim_for_filenames(conn, filenames: list[str]) -> list[str]:
+    """Delete ZIM archive/article rows for unreferenced kiwix filenames."""
+    archive_ids: list[str] = []
+    for fname in {f for f in filenames if f}:
+        still_used = conn.execute(
+            "SELECT 1 FROM resources WHERE filename = ? AND resource_type = 'kiwix' LIMIT 1",
+            (fname,),
+        ).fetchone()
+        if still_used:
+            continue
+        zim_rows = conn.execute(
+            "SELECT id FROM zim_archives WHERE filename = ?", (fname,),
+        ).fetchall()
+        for (aid,) in zim_rows:
+            invalidate_zim_cache(aid)
+            conn.execute("DELETE FROM zim_articles WHERE archive_id = ?", (aid,))
+            conn.execute("DELETE FROM zim_archives WHERE id = ?", (aid,))
+            archive_ids.append(aid)
+    return archive_ids
+
+
 async def purge_recycled_resources(days: int = 30) -> dict:
     """Purge resources soft-deleted more than ``days`` days ago.
 
@@ -66,11 +98,7 @@ async def purge_recycled_resources(days: int = 30) -> dict:
                 if zim_archive and zim_archive[1]:
                     paths.add(zim_archive[1])
             try:
-                for path in paths:
-                    try:
-                        os.remove(path)
-                    except FileNotFoundError:
-                        pass
+                remove_files_best_effort(list(paths))
             except OSError as error:
                 # The retained row keeps leftover files private until retry.
                 logging.warning("Recycle purge retained %s: %s", rid, error)
@@ -90,13 +118,10 @@ async def purge_recycled_resources(days: int = 30) -> dict:
         )
         conn.executemany("DELETE FROM scholar_downloads WHERE resource_id = ?", ids)
         conn.executemany("DELETE FROM student_bookmarks WHERE resource_id = ?", ids)
-        for rid, fname, rtype in rows:
-            if rtype == 'kiwix' and fname:
-                zim_row = conn.execute("SELECT id FROM zim_archives WHERE filename = ?", (fname,)).fetchone()
-                if zim_row:
-                    conn.execute("DELETE FROM zim_articles WHERE archive_id = ?", (zim_row[0],))
-                    conn.execute("DELETE FROM zim_archives WHERE id = ?", (zim_row[0],))
         conn.executemany("DELETE FROM resources WHERE id = ?", ids)
+        cleanup_zim_for_filenames(
+            conn, [fname for _rid, fname, rtype in rows if rtype == "kiwix" and fname],
+        )
         conn.commit()
     await db_run(_cleanup)
     # Requests may have warmed the counts while cleanup was in flight.

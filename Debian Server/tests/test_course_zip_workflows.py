@@ -153,28 +153,31 @@ async def test_course_zip_import_removes_files_after_database_rollback(
     """A failed row insert leaves neither committed rows nor extracted files."""
     os.makedirs(COURSES_DIR, exist_ok=True)
     await db_exec(
-        "CREATE TRIGGER fail_zip_resource BEFORE INSERT ON course_resources "
+        "CREATE TRIGGER IF NOT EXISTS fail_zip_resource BEFORE INSERT ON course_resources "
         "BEGIN SELECT RAISE(ABORT, 'forced course import failure'); END",
     )
-    before = set(Path(COURSES_DIR).iterdir())
-    if mode == "existing":
-        course_id = await _seed_course()
-        path = f"/api/teacher/courses/{course_id}/upload-zip"
-        payload = _course_zip(include_partial_files=True)
-    else:
-        path = "/api/teacher/courses/import"
-        payload = _course_zip(include_manifest=True, include_partial_files=True)
+    try:
+        before = set(Path(COURSES_DIR).iterdir())
+        if mode == "existing":
+            course_id = await _seed_course()
+            path = f"/api/teacher/courses/{course_id}/upload-zip"
+            payload = _course_zip(include_partial_files=True)
+        else:
+            path = "/api/teacher/courses/import"
+            payload = _course_zip(include_manifest=True, include_partial_files=True)
 
-    response = await admin_client.post(
-        path, files={"file": ("rollback.zip", payload, "application/zip")},
-    )
+        response = await admin_client.post(
+            path, files={"file": ("rollback.zip", payload, "application/zip")},
+        )
 
-    assert response.status_code == 400, response.text
-    if mode == "new":
-        assert await db_fetch_one(
-            "SELECT id FROM courses WHERE title = 'ZIP import test'",
-        ) is None
-    assert set(Path(COURSES_DIR).iterdir()) == before
+        assert response.status_code == 400, response.text
+        if mode == "new":
+            assert await db_fetch_one(
+                "SELECT id FROM courses WHERE title = 'ZIP import test'",
+            ) is None
+        assert set(Path(COURSES_DIR).iterdir()) == before
+    finally:
+        await db_exec("DROP TRIGGER IF EXISTS fail_zip_resource")
 
 
 def _archive_with_members(*members, subject="General", grade=9):

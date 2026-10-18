@@ -106,7 +106,7 @@ async def get_enrolled_courses(student_id: str = Depends(verify_student)):
                cp.current_position, cp.completed_count, cp.total_resources, cp.completed, cp.enrolled_at
         FROM course_progress cp
         JOIN courses c ON c.id = cp.course_id
-        WHERE cp.student_id = ?
+        WHERE cp.student_id = ? AND c.published != -1
         ORDER BY cp.enrolled_at DESC
     """, (student_id,))
     counts = {}

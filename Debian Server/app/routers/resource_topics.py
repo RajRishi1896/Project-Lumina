@@ -8,7 +8,9 @@ from app.database import UPLOAD_DIR, gen_uid
 from app.dependencies import verify_teacher, can_manage_resource
 from app.models import StatusResponse
 from app.audit import audit, Action
+from app.maintenance import cleanup_zim_for_filenames, remove_files_best_effort
 from app.routers.resource_catalog import invalidate_catalog_cache
+from zim_handler import invalidate_zim_cache
 
 router = APIRouter()
 
@@ -165,6 +167,7 @@ async def delete_resource_topic(topic_id: str,
         _require_topic_access(conn, topic_id, teacher_user, is_admin)
         target_name = None
         resource_count = 0
+        zim_ids = []
         if transfer_to:
             target = conn.execute(
                 "SELECT subject, name FROM resource_topics WHERE id = ?", (transfer_to,),
@@ -177,17 +180,11 @@ async def delete_resource_topic(topic_id: str,
             conn.execute("UPDATE resources SET topic_id = ? WHERE topic_id = ?", (transfer_to, topic_id))
             conn.execute("UPDATE flashcard_decks SET topic_id = ? WHERE topic_id = ?", (transfer_to, topic_id))
         elif delete_resources:
-            resources = conn.execute("SELECT filename FROM resources WHERE topic_id = ?", (topic_id,)).fetchall()
+            resources = conn.execute(
+                "SELECT filename, resource_type FROM resources WHERE topic_id = ?",
+                (topic_id,),
+            ).fetchall()
             resource_count = len(resources)
-            for resource in resources:
-                if not resource["filename"]:
-                    continue
-                try:
-                    os.remove(os.path.join(UPLOAD_DIR, resource["filename"]))
-                except FileNotFoundError:
-                    pass
-                except OSError as error:
-                    raise HTTPException(status_code=500, detail="Could not delete resource files; retry the deletion.") from error
             conn.execute(
                 "DELETE FROM quiz_versions WHERE course_id = '' "
                 "AND resource_id IN (SELECT id FROM resources WHERE topic_id = ?)",
@@ -204,14 +201,27 @@ async def delete_resource_topic(topic_id: str,
                 (topic_id,),
             )
             conn.execute("DELETE FROM resources WHERE topic_id = ?", (topic_id,))
+            zim_ids = cleanup_zim_for_filenames(
+                conn,
+                [r["filename"] for r in resources if r["resource_type"] == "kiwix" and r["filename"]],
+            )
+            try:
+                remove_files_best_effort([
+                    os.path.join(UPLOAD_DIR, r["filename"])
+                    for r in resources if r["filename"]
+                ])
+            except OSError as error:
+                raise HTTPException(status_code=500, detail="Could not delete resource files; retry the deletion.") from error
         else:
             conn.execute("UPDATE resources SET topic_id = '' WHERE topic_id = ?", (topic_id,))
         conn.execute("UPDATE flashcard_decks SET topic_id = NULL WHERE topic_id = ?", (topic_id,))
         conn.execute("DELETE FROM resource_topics WHERE id = ?", (topic_id,))
         conn.commit()
-        return target_name, resource_count
+        return target_name, resource_count, zim_ids
 
-    target_name, resource_count = await db_run(_delete_topic)
+    target_name, resource_count, zim_ids = await db_run(_delete_topic)
+    for aid in zim_ids:
+        invalidate_zim_cache(aid)
     invalidate_catalog_cache()
     if transfer_to:
         await audit(action=Action.DELETE_TOPIC, username=teacher_user, resource_type="topic",

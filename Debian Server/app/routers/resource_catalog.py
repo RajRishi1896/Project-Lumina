@@ -99,8 +99,8 @@ async def list_resources(  # noqa: PLR0913
             params.append(subject)
     if grade is not None:
         # Grade 'General' means "all grades" -- include it in any grade filter
-        conditions.append("(r.grade = ? OR r.grade = 'General')")
-        params.append(grade)
+        conditions.append("r.grade IN (?, ?, 'General')")
+        params.extend((str(grade), f"Grade {grade}"))
     if language:
         conditions.append("r.language = ?")
         params.append(language)
