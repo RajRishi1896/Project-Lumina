@@ -13,6 +13,9 @@ class DBHelper {
   static final DBHelper instance = DBHelper._init();
   static Map<String, Database> _databases = {};
   static String _activeProfileId = 'anonymous';
+  // Standalone quiz downloads store local_path='quiz_cache' and require a
+  // matching quiz_cache row; file-backed course quizzes store a real path and
+  // remain visible without a standalone cache entry.
   static const _downloadedQuizHasPayload =
       '''(COALESCE(downloads.type, '') != 'quiz' OR COALESCE(downloads.local_path, '') != 'quiz_cache' OR EXISTS (
       SELECT 1 FROM quiz_cache WHERE quiz_cache.cache_key =
@@ -754,6 +757,8 @@ class DBHelper {
     });
   }
 
+  /// Retains the 30 most recent unpinned quiz_cache entries while preserving
+  /// entries pinned by an explicit standalone quiz download.
   Future<void> _trimUnpinnedQuizCache(DatabaseExecutor executor) async {
     await executor.rawDelete('''
       DELETE FROM quiz_cache

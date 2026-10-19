@@ -22,8 +22,8 @@ import 'package:edumesh_android/l10n/app_localizations.dart';
 /// A full-screen locked-down quiz player with 4 question types
 /// (MCQ, True/False, Fill-in-the-Blanks, Multi-Select).
 ///
-/// Enforces time limits, prevents back navigation, auto-submits on
-/// app background, and auto-grades on submission.
+/// Enforces time limits, prevents back navigation, pauses the timer when
+/// backgrounded, auto-submits on detach or timeout, and grades on submission.
 class QuizPlayerPage extends StatefulWidget {
   /// The course this quiz belongs to.
   final Course course;
@@ -434,7 +434,8 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
 
     if (_score > _bestScore) {
       if (_isStandalone) {
-        CourseService().updateStandaloneBestScore(widget.resourceModel!.id, _score, attemptId);
+        unawaited(CourseService().updateStandaloneBestScore(
+            widget.resourceModel!.id, _score, attemptId));
         if (mounted) {
           setState(() {
             _bestScore = _score;
@@ -1128,7 +1129,6 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
         borderRadius: BorderRadius.circular(AppSpacing.radiusMd.r),
         border: Border.all(
           color: correct ? cs.primary : cs.error,
-          width: 1,
         ),
       ),
       padding: EdgeInsets.all(AppSpacing.md.w),

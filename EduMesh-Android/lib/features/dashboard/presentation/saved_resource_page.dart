@@ -37,7 +37,7 @@ void _showDownloadQueue(BuildContext context) {
     isScrollControlled: true,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16.r))),
     builder: (_) => DraggableScrollableSheet(
-      initialChildSize: 0.5, minChildSize: 0.25, maxChildSize: 0.85,
+      maxChildSize: 0.85,
       expand: false,
       builder: (context, scrollController) {
         return ListenableBuilder(
@@ -429,7 +429,7 @@ class _SavedListByTypeState extends State<_SavedListByType> {
       }
       String? html;
       try {
-        if (!context.mounted) return;
+        if (!mounted) return;
         final response = await fetchWithLoading(
           context,
           ApiClient.get('/zim/page', queryParameters: {

@@ -197,7 +197,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
         });
         final name = p['name']?.toString();
         if (name != null && name.isNotEmpty) {
-          AuthService().cacheDisplayName(name);
+          unawaited(AuthService().cacheDisplayName(name));
         }
         if (_username.isEmpty) {
           final whoami = await ApiClient.get('/whoami');
@@ -205,7 +205,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
             final u = whoami.data['username']?.toString();
             if (u != null && u.isNotEmpty) {
               _username = u;
-              AuthService().cacheUsername(u);
+              unawaited(AuthService().cacheUsername(u));
             }
           }
         }

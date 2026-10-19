@@ -3,13 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:edumesh_android/core/services/flashcard_scheduler.dart';
 
 void main() {
-  final dayMs = Duration(days: 1).inMilliseconds;
+  final dayMs = const Duration(days: 1).inMilliseconds;
 
   test('again resets interval to 1 and lowers ease', () {
     final next = scheduleNext(ReviewGrade.again, 2.5, 10, 1000);
     expect(next.intervalDays, 1);
     expect(next.ease, closeTo(2.35, 0.001));
-    expect(next.dueAt, 1000 + Duration(days: 1).inMilliseconds);
+    expect(next.dueAt, 1000 + const Duration(days: 1).inMilliseconds);
   });
 
   test('hard grows slowly and lowers ease', () {
@@ -69,7 +69,7 @@ void main() {
   test(
       'Easy beats Again/Hard for the same input, and beats Good when ease is low',
       () {
-    final lowEase = 10;
+    const lowEase = 10;
     expect(scheduleNext(ReviewGrade.good, 1.3, lowEase, 0).intervalDays, 13);
     expect(scheduleNext(ReviewGrade.easy, 1.3, lowEase, 0).intervalDays, 14);
 

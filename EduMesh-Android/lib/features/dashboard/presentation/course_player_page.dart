@@ -462,7 +462,6 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
     setState(() => _isDownloading = true);
     unawaited(showLuminaDialog(
       context: context,
-      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         content: Row(
           children: [

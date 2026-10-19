@@ -144,6 +144,8 @@ class DownloadService {
         if (len > 0) {
           final modified = (await partFile.stat()).modified;
           checkSession();
+          // Skip resuming a .part file touched <5s ago in case another in-flight
+          // task is still flushing its final chunk.
           if (DateTime.now().difference(modified) >=
               const Duration(seconds: 5)) {
             startByte = len;
@@ -406,6 +408,8 @@ class DownloadService {
         final resourceToken =
             sha256.convert(utf8.encode(resourceId)).toString();
         final basename = p.basename(file.absolute.path);
+        // Verify the path resides inside the active profile's download directory
+        // and matches the resource's SHA-256 token before unlinking from disk.
         final isOwnedPath = p.normalize(p.dirname(file.absolute.path)) ==
                 p.normalize(p.absolute(expectedDirectory)) &&
             (basename == resourceToken ||

@@ -100,11 +100,12 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _loadResources() async {
-    if (mounted)
+    if (mounted) {
       setState(() {
         _isLoading = true;
         _loadError = null;
       });
+    }
     try {
       final resp = await ApiClient.get('/api/catalog');
       final data = resp.data;
@@ -147,7 +148,7 @@ class _SearchPageState extends State<SearchPage> {
       if (_searchQuery.trim().length >= 3) {
         try {
           final zimResult = await ZimSyncService.instance
-              .searchOnServer(_searchQuery.trim(), limit: 50);
+              .searchOnServer(_searchQuery.trim());
           _zimArticles = zimResult.articles;
         } catch (_) {}
       }
@@ -162,11 +163,12 @@ class _SearchPageState extends State<SearchPage> {
           _allResources = catalog;
           _zimArticles = [];
           _applyFilters();
-          if (mounted)
+          if (mounted) {
             setState(() {
               _isLoading = false;
               _loadError = null;
             });
+          }
           return;
         }
       } catch (_) {}
@@ -177,11 +179,12 @@ class _SearchPageState extends State<SearchPage> {
           _allResources = _rowsToModels(rows);
           _zimArticles = [];
           _applyFilters();
-          if (mounted)
+          if (mounted) {
             setState(() {
               _isLoading = false;
               _loadError = null;
             });
+          }
           return;
         }
       } catch (_) {}
@@ -191,11 +194,12 @@ class _SearchPageState extends State<SearchPage> {
           _allResources = _rowsToModels(downloadedRows);
           _zimArticles = [];
           _applyFilters();
-          if (mounted)
+          if (mounted) {
             setState(() {
               _isLoading = false;
               _loadError = null;
             });
+          }
           return;
         }
       } catch (_) {}
@@ -399,7 +403,8 @@ class _SearchPageState extends State<SearchPage> {
               final l10n = AppLocalizations.of(context)!;
 
               if (original.type == ResourceType.quiz) {
-                _toggleQuizDownload(original, resourceId, messenger, l10n);
+                unawaited(_toggleQuizDownload(
+                    original, resourceId, messenger, l10n));
                 return;
               }
 
@@ -494,8 +499,9 @@ class _SearchPageState extends State<SearchPage> {
                             grade: original.grade,
                             type: original.type.name,
                           );
-                          if (mounted)
+                          if (mounted) {
                             setState(() => _pendingIds.add(resourceId));
+                          }
                         }),
                   ));
                 }
@@ -856,10 +862,13 @@ class _SearchPageState extends State<SearchPage> {
       }
       if (_selectedGrades.isNotEmpty &&
           !_selectedGrades.contains(r.grade) &&
-          r.grade.isNotEmpty) continue;
-      if (_subjectFilter.isNotEmpty &&
-          !r.subject.toLowerCase().contains(_subjectFilter.toLowerCase()))
+          r.grade.isNotEmpty) {
         continue;
+      }
+      if (_subjectFilter.isNotEmpty &&
+          !r.subject.toLowerCase().contains(_subjectFilter.toLowerCase())) {
+        continue;
+      }
       results.add({'title': r.title, 'originalObject': r, 'isZim': false});
     }
     if (query.length >= 3 && ConnectivityService().isOnline) {

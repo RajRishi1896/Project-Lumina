@@ -158,6 +158,8 @@ class ZimDownloadHelper {
       generation == ApiClient.sessionGeneration &&
       profileStorageKey == DBHelper().activeProfileStorageKey;
 
+  /// Atomically swaps [stagingDir] into [articleDir] with a backup rollback so
+  /// an interrupted re-download never destroys an existing offline article.
   static Future<void> _replaceArticleDirectory(
     Directory stagingDir,
     Directory articleDir,

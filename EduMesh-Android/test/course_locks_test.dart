@@ -20,8 +20,8 @@ CourseResource _res(String id, String topicId, int position,
 void main() {
   // Fixture: two chapters (t1 sequential, t2 all) + one ungrouped resource.
   final topics = [
-    const CourseTopic(id: 't1', title: 'Chapter 1', position: 0, unlockMode: 'sequential'),
-    const CourseTopic(id: 't2', title: 'Chapter 2', position: 1, unlockMode: 'all'),
+    const CourseTopic(id: 't1', title: 'Chapter 1', unlockMode: 'sequential'),
+    const CourseTopic(id: 't2', title: 'Chapter 2', position: 1),
   ];
   final resources = [
     _res('r1', 't1', 0),

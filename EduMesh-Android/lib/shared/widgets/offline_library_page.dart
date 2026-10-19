@@ -75,11 +75,12 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
     // File-size lookups are batched into one background-isolate compute pass
     // so the UI isolate never performs per-file I/O and build stays pure.
     final withSizes = await compute(_attachSizes, allRows);
-    if (mounted)
+    if (mounted) {
       setState(() {
         _items = withSizes;
         _loading = false;
       });
+    }
   }
 
   Future<void> _delete(
@@ -243,7 +244,9 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                                                           as String? ??
                                                       '';
                                               if (articleId.isEmpty ||
-                                                  archiveId.isEmpty) return;
+                                                  archiveId.isEmpty) {
+                                                return;
+                                              }
                                               final savedPath =
                                                   await ZimDownloadHelper
                                                       .findSavedArticle(

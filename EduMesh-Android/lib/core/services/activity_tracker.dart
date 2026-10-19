@@ -381,7 +381,6 @@ class ActivityTracker {
       debugPrint('ActivityTracker: pruned $pruned old events');
     }
 
-    // Compute total study seconds for the last 7 days
     int totalSeconds = 0;
     for (final event in list) {
       if (event['action'] == 'study_session') {
@@ -429,7 +428,6 @@ class ActivityTracker {
     }
     if (ApiClient.sessionGeneration != gen) return;
 
-    // Compute and sync per-subject minutes
     final subjectMinutes = <String, int>{};
     for (final event in list) {
       if (event['action'] == 'study_session') {
@@ -460,8 +458,8 @@ class ActivityTracker {
       } catch (_) {}
     }
 
-    /// Save pruned list, merging any events appended while this sync was in
-    /// flight so concurrent logAction calls are not silently lost.
+    // Save pruned list, merging any events appended while this sync was in
+    // flight so concurrent logAction calls are not silently lost.
     if (ApiClient.sessionGeneration != gen) return;
     final current = _decodeLocalEvents(scope.getString(_localEventsKey));
     final known = original.map(_eventKey).toSet();

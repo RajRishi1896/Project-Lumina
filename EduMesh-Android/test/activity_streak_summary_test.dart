@@ -60,8 +60,8 @@ void main() {
 
       expect(extended.streakDays, 409);
       expect(extended.lastActiveDate, '2026-01-10');
-      final shortSummary = const ActivityStreakSummary(
-        lastActiveDate: '2026-01-10', streakDays: 1,
+      const shortSummary = ActivityStreakSummary(
+        lastActiveDate: '2026-10-08', streakDays: 1,
       );
       expect(shortSummary.mergeDays(recentDays, DateTime(2026, 1, 10)).streakDays, 10);
     });

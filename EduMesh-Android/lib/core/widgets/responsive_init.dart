@@ -1,15 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
-/// Recomputes the clamped design size on EVERY metrics change and feeds it to
-/// ScreenUtil via its public [ScreenUtil.configure], so `.w/.h/.sp` stay
-/// correct in any orientation on any device.
-///
-/// Replaces `ScreenUtilInit`: that package's `designSize` is a frozen widget
-/// field computed by the parent, so a tablet launched in landscape keeps
-/// dividing portrait pixels by landscape units (0.625 width / 1.6 height
-/// scales). Here the clamp and the metrics observer live in the same widget,
-/// so they can never disagree.
+/// Reconfigures [ScreenUtil] with the fixed phone baseline (360×780) on every
+/// metrics change so `.w/.h/.sp` scale proportionally across phones and tablets
+/// in any orientation.
 class ResponsiveInit extends StatefulWidget {
   /// Builds the app below the configured [ScreenUtil].
   const ResponsiveInit({super.key, required this.builder});

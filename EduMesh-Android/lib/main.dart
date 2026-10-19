@@ -217,6 +217,7 @@ class LuminaApp extends ConsumerWidget {
   /// free on every rebuild after the first.
   static bool _providersLoaded = false;
 
+  /// Whether a student profile is already signed in at startup.
   final bool isLoggedIn;
 
   const LuminaApp({super.key, required this.isLoggedIn});
@@ -230,10 +231,9 @@ class LuminaApp extends ConsumerWidget {
     }
     final themeMode = ref.watch(themeModeProvider);
 
-    // ponytail: the design size IS the viewport, clamped, recomputed on every
-    // metrics change inside ResponsiveInit — clamping to the phone baseline
-    // caps every scale on tablets while keeping 1.0x on phones, in any
-    // orientation, without device checks.
+    // ponytail: ResponsiveInit configures ScreenUtil against the 360x780 phone
+    // baseline on every metrics change so .w/.h/.sp scale proportionally across
+    // phones and tablets in any orientation.
     return ResponsiveInit(
       builder: (context) {
         return MaterialApp(

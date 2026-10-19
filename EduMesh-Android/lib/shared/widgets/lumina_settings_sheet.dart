@@ -108,7 +108,6 @@ class LuminaSettingsSheet extends ConsumerWidget {
         );
       }),
 
-      // App icon toggle
       Consumer(builder: (context, ref, child) {
         final useDarkIcon = ref.watch(appIconProvider);
         final l10n = AppLocalizations.of(context)!;
@@ -140,10 +139,8 @@ class LuminaSettingsSheet extends ConsumerWidget {
         },
       ),
 
-      // Share files toggle
       const _ShareToggleTile(),
 
-      // Storage
       ListTile(
         leading: Icon(Icons.storage, color: cs.primary),
         title: Text(AppLocalizations.of(context)!.storageOfflineLibraryTitle),
@@ -156,7 +153,6 @@ class LuminaSettingsSheet extends ConsumerWidget {
         },
       ),
 
-      // Network
       ListTile(
         leading: Icon(Icons.wifi, color: cs.primary),
         title: Text(AppLocalizations.of(context)!.networkSettingsTitle),
@@ -167,7 +163,6 @@ class LuminaSettingsSheet extends ConsumerWidget {
         },
       ),
 
-      // Language
       Consumer(builder: (context, ref, child) {
         final locale = ref.watch(localeProvider);
         final l10n = AppLocalizations.of(context)!;
@@ -202,7 +197,6 @@ class LuminaSettingsSheet extends ConsumerWidget {
         );
       }),
 
-      // Account Settings
       ListenableBuilder(
         listenable: ConnectivityService(),
         builder: (context, _) {

@@ -164,6 +164,7 @@ class _SubjectTopicsPageState extends State<SubjectTopicsPage> {
         )));
         return;
       }
+      if (!mounted) return;
       String? html;
       try {
         final response = await fetchWithLoading(

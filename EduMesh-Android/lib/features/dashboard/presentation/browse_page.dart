@@ -724,8 +724,8 @@ class _WikiTabState extends State<_WikiTab> {
     final myId = _requestId;
     try {
       final result = _query.isEmpty
-          ? await ZimSyncService.instance.browseOnServer(offset: 0, limit: 50)
-          : await ZimSyncService.instance.searchOnServer(_query, offset: 0, limit: 50);
+          ? await ZimSyncService.instance.browseOnServer()
+          : await ZimSyncService.instance.searchOnServer(_query);
       if (myId != _requestId) return;
       _articles = result.articles;
       _hasMore = result.hasMore;
@@ -766,8 +766,8 @@ class _WikiTabState extends State<_WikiTab> {
     final myId = _requestId;
     try {
       final result = _query.isEmpty
-          ? await ZimSyncService.instance.browseOnServer(offset: _articles.length, limit: 50)
-          : await ZimSyncService.instance.searchOnServer(_query, offset: _articles.length, limit: 50);
+          ? await ZimSyncService.instance.browseOnServer(offset: _articles.length)
+          : await ZimSyncService.instance.searchOnServer(_query, offset: _articles.length);
       if (myId != _requestId) return;
       _articles = [..._articles, ...result.articles];
       _hasMore = result.hasMore;
