@@ -71,7 +71,7 @@ if [ -f "$BACKUP_DIR/hub.db" ]; then
         exit 1
     fi
 
-    for TABLE in users sessions resources subjects grades courses enrollments quiz_attempts; do
+    for TABLE in users sessions resources subjects grades courses course_progress quiz_attempts; do
         if COUNT=$(sqlite3 "$TMP_DB" "SELECT COUNT(*) FROM $TABLE;" 2>&1); then
             echo "  -> $TABLE: $COUNT rows"
         else

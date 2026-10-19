@@ -569,13 +569,14 @@
             updatePagination('course', _coursePage, totalPages, data.length);
         }
 
-        /** Load subjects and populate dropdowns */
+        /** Parse a grade label ('General', 'Grade 9', or '9') into an integer 0..13. */
         function courseGradeNumber(name) {
             if (name === 'General') return 0;
             const match = /^(?:Grade )?([1-9]|1[0-3])$/.exec(name);
             return match ? Number(match[1]) : null;
         }
 
+        /** Load subjects and grades to populate editor and filter dropdowns. */
         async function loadSubjects() {
             try {
                 const [subRes, gradeRes] = await Promise.all([
@@ -863,7 +864,7 @@
             if (confirmed === 'transfer') {
                 const targetEl = document.querySelector('#confirmModalText #chapterXferTarget');
                 if (!targetEl || !targetEl.value) {
-                    showNotification('chapterNotif', __('danger.transfer.select_target'), true);
+                    showAlert(__('danger.transfer.select_target'), true);
                     return;
                 }
                 transferTo = targetEl.value;

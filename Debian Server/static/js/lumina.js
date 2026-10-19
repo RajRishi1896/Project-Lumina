@@ -759,13 +759,13 @@ function showNotification(notifId, msg, isError) {
 }
 
 /**
- * Render the logged-in user display in the sidebar.
+ * Render the logged-in user's role badge in the sidebar.
  * Shared between the synchronous cached render and the async whoami fetch.
- * @param {string} username
+ * @param {string} _username - Unused; kept for caller compatibility
  * @param {string} [role] - Optional role (admin/teacher)
  * @returns {void}
  */
-function renderUserInfo(username, role) {
+function renderUserInfo(_username, role) {
     const el = document.getElementById('userInfo');
     if (!el || !role) return;
     el.innerHTML = '<div style="font-weight: 800; font-size: 1.2rem; color: #fff; letter-spacing: -0.015em;">' + esc(__('role_badge_' + role)) + '</div>';
@@ -921,24 +921,24 @@ let loggedInUser = 'admin';
 let userRole = 'teacher';
 
 /**
- * ── Auth / Session Flow ──────────────────────────────────────────────────────
+ * ── Auth / Session Flow & API Conventions ───────────────────────────────────
  *
  * The Lumina Hub uses cookie-based session authentication:
  *  1. Login: POST /token (teacher/admin) or POST /student/token (student)
  *     → Server sets `lumina_session` (httponly) cookie + returns tokens in body.
  *  2. Session persistence: The browser sends the cookie automatically on every
- *     request. No Authorization header needed for cookie-based auth.
+ *     same-origin request (`credentials: 'include'`).
  *  3. WhoAmI: GET /whoami reads the cookie server-side and returns {username, role}.
- *     This is called on every dashboard page load to verify the session.
- *  4. Cached user: sessionStorage('lumina-user') is set on every successful
- *     /whoami response and rendered immediately by the synchronous IIFE below
- *     to eliminate the flash of empty userInfo on page navigation.
- *  5. Logout: GET /logout (or POST) deletes the session from the DB and clears
- *     the cookie. Redirects to /welcome.
- *  6. Session expiry: The server returns 401. The frontend redirects to
- *     /static/error?reason=session_expired.
- *  7. Force password reset: If the server returns reset_required=1, the user
- *     is shown a forced password reset modal before accessing any page.
+ *     Called on every dashboard page load to verify the session and role.
+ *  4. Cached user: sessionStorage('lumina-user' and 'lumina-role') are set on
+ *     every successful /whoami response and rendered immediately by the IIFE
+ *     below to eliminate the flash of empty role badge on page navigation.
+ *  5. Logout: Delegated click handler clears sessionStorage and navigates to
+ *     /logout, which deletes the session row in SQLite and clears the cookie.
+ *  6. Session expiry & rate limits: 401 redirects to /static/error?reason=session_expired;
+ *     API routes are guarded by RateLimitMiddleware (200 req/60s per IP default).
+ *  7. Force password reset: checkSelfResetRequired() queries /teacher/me; when
+ *     reset_required=1, the forced password reset modal traps focus until completed.
  */
 
 /**
@@ -1196,8 +1196,7 @@ function renderLayout() {
 
 /**
  * Sets the --nav-h custom property to the rendered bottom-nav height so main
- * content padding always clears the fixed nav, including the wrapped 2-row
- * layout used on screens up to 480px wide.
+ * content padding always clears the fixed single-row bottom navigation bar.
  * @returns {void}
  */
 function updateNavHeight() {
