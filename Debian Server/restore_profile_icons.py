@@ -5,13 +5,93 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import sqlite3
 import sys
 import tarfile
 import tempfile
+import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+
+class RestoreError(RuntimeError):
+    """A restore could not complete without risking live hub state."""
+
+
+class RestoreQuiescenceError(RestoreError):
+    """The service could not be confirmed inactive for a safe rollback."""
+
+
+class SQLiteDatabase:
+    """Bounded integrity, checkpoint, and online-backup operations."""
+
+    operation_timeout_seconds = 120
+    busy_timeout_ms = 5000
+
+    def validate(self, path: Path) -> None:
+        """Verify that path is a readable SQLite database passing PRAGMA integrity_check."""
+        if not path.is_file():
+            raise RestoreError(f"SQLite database does not exist: {path}")
+        uri = f"{path.resolve().as_uri()}?mode=ro"
+        deadline = time.monotonic() + 30
+        try:
+            with closing(sqlite3.connect(uri, uri=True, timeout=5)) as connection:
+                # Returning non-zero from the progress callback aborts a hung check after deadline.
+                connection.set_progress_handler(
+                    lambda: 1 if time.monotonic() >= deadline else 0, 1000
+                )
+                result = connection.execute("PRAGMA integrity_check").fetchone()
+        except sqlite3.Error as error:
+            raise RestoreError(f"Could not verify SQLite database {path}: {error}") from error
+        if result != ("ok",):
+            raise RestoreError(f"SQLite integrity check failed for {path}: {result!r}")
+
+    def checkpoint(self, path: Path) -> None:
+        """Run a truncating WAL checkpoint on an existing SQLite database."""
+        if not path.exists():
+            return
+        try:
+            with closing(sqlite3.connect(path, timeout=self.busy_timeout_ms / 1000)) as connection:
+                connection.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+                result = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.Error as error:
+            raise RestoreError(f"Could not checkpoint live SQLite database {path}: {error}") from error
+        if result is None or result[0] != 0:
+            raise RestoreError(f"SQLite checkpoint remained busy for {path}: {result!r}")
+
+    def backup(self, source: Path, destination: Path) -> None:
+        """Copy a consistent SQLite snapshot without replacing the database inode."""
+        deadline = time.monotonic() + self.operation_timeout_seconds
+        try:
+            with closing(sqlite3.connect(
+                f"{source.resolve().as_uri()}?mode=ro", uri=True, timeout=self.busy_timeout_ms / 1000
+            )) as src_conn, closing(sqlite3.connect(
+                destination, timeout=self.busy_timeout_ms / 1000
+            )) as dst_conn:
+                src_conn.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+                dst_conn.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+
+                def check_progress(status: int, _remaining: int, _total: int) -> None:
+                    if time.monotonic() >= deadline:
+                        raise RestoreError(
+                            f"SQLite backup from {source} to {destination} exceeded its time limit."
+                        )
+                    if status not in (
+                        sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
+                    ):
+                        raise RestoreError(
+                            f"SQLite backup from {source} to {destination} failed with status {status}."
+                        )
+
+                src_conn.backup(dst_conn, pages=128, progress=check_progress, sleep=0.05)
+        except RestoreError:
+            raise
+        except sqlite3.Error as error:
+            raise RestoreError(
+                f"Could not copy SQLite database from {source} to {destination}: {error}"
+            ) from error
 
 
 class IconRestoreError(RuntimeError):
