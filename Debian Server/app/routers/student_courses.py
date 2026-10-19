@@ -2,7 +2,7 @@
 import os
 import json
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.async_db import db_exec, db_fetch, db_fetch_one
@@ -285,7 +285,7 @@ async def sync_progress(course_id: str, data: ProgressSync, student_id: str = De
         "completed_count": progress["completed_count"],
         "total_resources": live,
         "completed": progress["completed"],
-        "last_synced": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        "last_synced": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "enrolled_at": progress["enrolled_at"],
     }
 

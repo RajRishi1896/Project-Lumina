@@ -106,14 +106,14 @@ def _process_with_libzim(archive_path: str, filename: str, teacher_user: str, ti
         conn.execute("CREATE INDEX IF NOT EXISTS idx_zim_articles_title ON zim_articles(title)")
 
         # Bridge into resources table so ZIM archives appear in content manager
-        from datetime import datetime
+        from datetime import datetime, timezone
         resource_title = title or archive_title or filename
         resource_id = gen_composite_uid(conn, 0, 'General', 'RES')
         conn.execute("""INSERT INTO resources
             (id, title, subject, grade, language, resource_type, filename, original_name, source, license, uploaded_by, uploaded_at, status)
             VALUES (?, ?, 'General', 0, ?, 'kiwix', ?, ?, 'Kiwix', 'CC BY-SA 4.0', ?, ?, 'approved')""",
             (resource_id, resource_title, archive_lang, os.path.basename(zim_stored_path),
-             original_name or filename, teacher_user, datetime.utcnow().isoformat()))
+             original_name or filename, teacher_user, datetime.now(timezone.utc).isoformat()))
 
         conn.commit()
 

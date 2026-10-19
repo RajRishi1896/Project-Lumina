@@ -254,6 +254,11 @@ async def delete_grade(name: str, transfer_to: str | None = None, admin_user: st
                 source_values,
             ).fetchall()
             conn.execute(
+                "DELETE FROM scholar_downloads WHERE resource_id IN "
+                f"(SELECT id FROM resources WHERE grade IN ({placeholders}))",
+                source_values,
+            )
+            conn.execute(
                 "DELETE FROM student_bookmarks WHERE resource_id IN "
                 f"(SELECT id FROM resources WHERE grade IN ({placeholders}))",
                 source_values,

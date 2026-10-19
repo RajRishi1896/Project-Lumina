@@ -12,6 +12,7 @@ from app.audit import Action, audit
 from app.dependencies import (
     hash_password,
     invalidate_tokens_for_user,
+    validate_password_strength,
     verify_admin,
     verify_teacher,
 )
@@ -169,6 +170,9 @@ async def create_teacher_profile(teacher: TeacherCreate, request: Request = None
         Dict with status, username, name, department, and scholar_id.
     """
     try:
+        valid, msg = validate_password_strength(teacher.password)
+        if not valid:
+            raise HTTPException(status_code=400, detail=msg)
         display_name = teacher.name or teacher.username
         dept = teacher.department or "General"
         unique_suffix = uuid.uuid4().hex
@@ -178,7 +182,6 @@ async def create_teacher_profile(teacher: TeacherCreate, request: Request = None
         # Race-safe: users.username is the PRIMARY KEY, so a concurrent
         # create with the same username loses the INSERT and gets a 400.
         def _create_teacher(conn):
-            """Insert the scholar and user rows within one transaction."""
             conn.execute("INSERT INTO scholars (id, name) VALUES (?, ?)", (full_id, display_name))
             conn.execute("INSERT INTO users (username, hashed_password, name, department, scholar_id) VALUES (?, ?, ?, ?, ?)",
                          (teacher.username, hashed_pwd, display_name, dept, full_id))
@@ -186,13 +189,15 @@ async def create_teacher_profile(teacher: TeacherCreate, request: Request = None
         try:
             await db_run(_create_teacher)
         except sqlite3.IntegrityError:
-            raise HTTPException(status_code=400, detail="Username already exists.")  # i18n: user-facing error message
+            raise HTTPException(status_code=400, detail="Username already exists.")
         await audit(action=Action.CREATE_ACCOUNT, username=admin_user, resource_type="account",
                     resource_id=teacher.username, resource_name=display_name, role="teacher", request=request)
         return {"status": "success", "username": teacher.username, "name": display_name, "department": dept, "scholar_id": full_id}
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"create_teacher_profile: {e}")
-        raise HTTPException(status_code=400, detail="Failed to create teacher profile")  # i18n: user-facing error message
+        raise HTTPException(status_code=400, detail="Failed to create teacher profile")
 
 
 @router.delete("/teacher/profiles/{username:path}", response_model=StatusResponse,

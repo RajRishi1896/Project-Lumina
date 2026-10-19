@@ -272,6 +272,7 @@ async def delete_subject(subject_id: str, transfer_to: str = Query(
                     "SELECT filename, resource_type FROM resources WHERE subject_id = ?",
                     (subject_id,),
                 ).fetchall()
+                conn.execute("DELETE FROM scholar_downloads WHERE resource_id IN (SELECT id FROM resources WHERE subject_id = ?)", (subject_id,))
                 conn.execute("DELETE FROM student_bookmarks WHERE resource_id IN (SELECT id FROM resources WHERE subject_id = ?)", (subject_id,))
                 conn.execute("DELETE FROM resources WHERE subject_id = ?", (subject_id,))
                 zim_ids = cleanup_zim_for_filenames(

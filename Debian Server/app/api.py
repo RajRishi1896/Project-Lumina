@@ -2,7 +2,9 @@
 All route handlers are in app/routers/.
 """
 import os
+import socket
 import sys
+import time
 import logging
 import asyncio
 from contextlib import asynccontextmanager
@@ -24,7 +26,7 @@ logging.getLogger().addHandler(_file_handler)
 logging.getLogger().addHandler(_console_handler)
 logging.getLogger("lumina.middleware").setLevel(logging.INFO)
 
-_startup_time = __import__("time").time()
+_startup_time = time.time()
 
 
 def _restore_hotspot() -> None:
@@ -185,9 +187,7 @@ app.add_middleware(
     allow_origins=[
         f"{scheme}://{ip}:8000"
         for scheme in ("http", "https")
-        for iface in __import__('socket').getaddrinfo(
-            __import__('socket').gethostname(), None
-        )
+        for iface in socket.getaddrinfo(socket.gethostname(), None)
         for ip in [iface[4][0]] if not iface[4][0].startswith('fe80')
     ] + [
         f"{scheme}://{host}:8000"

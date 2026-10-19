@@ -102,7 +102,7 @@ async def _consume_one_time(table: str, field: str, value):
     return await db_run(_consume)
 
 
-@router.post("/register", response_model=ScholarRegisterResponse, summary="Register a new student scholar", description="Creates or updates a scholar account with username and optional password. Returns session, refresh, and persistent tokens on success.", tags=["Auth"], responses={400: {"description": "Registration failed or validation error"}})
+@router.post("/register", response_model=ScholarRegisterResponse, summary="Register a new student scholar", description="Creates a new scholar account with username and password. Returns session, refresh, and persistent tokens on success.", tags=["Auth"], responses={400: {"description": "Registration failed or validation error"}, 409: {"description": "Username already taken"}, 429: {"description": "Rate limit exceeded"}})
 async def register_scholar(scholar: ScholarReg, request: Request):
     """Register a new student scholar account.
 
@@ -212,7 +212,7 @@ async def student_login(data: StudentLoginRequest, request: Request):
     return response
 
 
-@router.post("/token", response_model=LoginTokenResponse, summary="Authenticate a teacher or admin", description="Form-based login for teacher and admin users. Returns a bearer access token with user metadata including role, name, department, and scholar ID. Supports schema migration for the scholar_id column.", tags=["Auth"], responses={401: {"description": "Invalid credentials or account disabled"}})
+@router.post("/token", response_model=LoginTokenResponse, summary="Authenticate a teacher or admin", description="Form-based login for teacher and admin users. Returns a bearer access token with user metadata including role, name, department, and scholar ID.", tags=["Auth"], responses={401: {"description": "Invalid credentials or account disabled"}, 429: {"description": "Rate limit exceeded"}})
 async def login(response: Response, request: Request, username: str = Form(...), password: str = Form(...)):
     """Authenticate a teacher or admin via form-based login.
 

@@ -14,9 +14,9 @@ router = APIRouter()
 
 @router.post("/teacher/disable-default-admin", response_model=StatusResponse,
              summary="Disable default admin",
-             description="Disables the default admin account by setting its password to DISABLED. Requires at least one other teacher profile.",
+             description="Disables the default admin account by setting its password to DISABLED. Requires at least one other admin account.",
              tags=["Admin"],
-             responses={400: {"description": "No teacher profiles exist"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+             responses={400: {"description": "No other admin accounts exist"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
 async def disable_default_admin(admin_user: str = Depends(verify_admin)):
     """Disable the built-in admin after another admin exists."""
     def _disable_admin(conn):

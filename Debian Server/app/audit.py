@@ -172,7 +172,7 @@ async def audit(  # noqa: PLR0913
         error: Error message if failed.
         changes: Dict of {field: {"old": x, "new": y}} for update operations.
         context: Additional metadata dict.
-        request: FastAPI Request object. Extracts IP and User-Agent automatically.
+        request: FastAPI Request object. Extracts client IP and request_id automatically.
     """
     event_id = uuid.uuid4().hex[:12]
     timestamp = datetime.now(timezone.utc).isoformat()

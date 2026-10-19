@@ -256,9 +256,7 @@ async def update_course(course_id: str, data: CourseCreate, teacher_user: str = 
 
     An explicit `status` of 'draft' or 'published' also moves the course
     between draft (0) and published (1); any other value leaves the current
-    publish state untouched.
-
-    Verifies ownership before updating. Logs the change to the audit log.
+    publish state untouched. Logs the change to the audit log.
     """
     await _ensure_course_exists(course_id)
     if data.status == "published":
@@ -328,7 +326,8 @@ async def delete_course(course_id: str, teacher_user: str = Depends(verify_teach
 async def toggle_publish(course_id: str, teacher_user: str = Depends(verify_teacher)):
     """Toggle a course between published (1) and unpublished (0).
 
-    Verifies ownership, flips the published flag, and logs the action.
+    Verifies the course exists and is non-empty when publishing, flips the
+    published flag, and logs the action.
     """
     row = await _ensure_course_exists(course_id)
     new_val = 0 if row["published"] == 1 else 1

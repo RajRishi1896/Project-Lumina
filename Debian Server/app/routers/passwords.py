@@ -97,6 +97,8 @@ async def force_reset_teacher_password(username: str, data: PasswordResetRequest
         await audit(action=Action.RESET_PASSWORD, username=admin_user, resource_type="account",
                     resource_id=username, target_user=username)
         return {"status": "success"}
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"force_reset_teacher_password: {e}")
-        raise HTTPException(status_code=400, detail="Failed to reset password")  # i18n: user-facing error message
+        raise HTTPException(status_code=400, detail="Failed to reset password")
