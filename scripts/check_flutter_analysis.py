@@ -1,6 +1,7 @@
 """Run Dart analysis with bounded output and an enforced deadline."""
 
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -45,7 +46,8 @@ def _print_tail(output: str) -> None:
 
 
 def main() -> int:
-    return run_analysis(["dart"], ANALYSIS_ROOT)
+    """Resolve the Dart CLI executable across platforms and run analysis."""
+    return run_analysis([shutil.which("dart") or "dart"], ANALYSIS_ROOT)
 
 
 if __name__ == "__main__":

@@ -146,9 +146,9 @@ The full OpenAPI spec is served at `/docs` when the server is running; the route
 
 ## Data Model
 
-Server: a single SQLite file at `data/hub.db` in WAL mode. All access goes through `app/async_db.py` helpers, which run queries in a thread pool (`asyncio.to_thread`) so the event loop stays free; `db_conn()` is reserved for multi-statement transactions.
+Server: a single SQLite file at `data/hub.db` in WAL mode. All access goes through `app/async_db.py` helpers (`db_fetch`, `db_fetch_one`, `db_exec`, `db_exec_many`), which run queries in a dedicated worker thread pool (`_DB_EXECUTOR`) so the event loop stays free; `db_run(callback)` is used for multi-statement transactions.
 
-The authoritative schema, spanning accounts and auth tiers, resources, ZIM metadata, courses, quizzes, flashcards, and analytics tables, lives in [`Debian Server/app/database.py`](Debian%20Server/app/database.py). Do not trust a summary here over that file.
+The authoritative schema, spanning accounts and auth tiers, resources, ZIM metadata, courses, quizzes, flashcards, and analytics tables, lives in [`Debian Server/app/schema.py`](Debian%20Server/app/schema.py) and is initialized by [`Debian Server/app/database.py`](Debian%20Server/app/database.py). Do not trust a summary here over those files.
 
 Hub startup adds the missing flashcard retry columns without replacing existing rows and creates the quiz-version history table. Quiz snapshots survive soft deletion and are removed on permanent content deletion. Back up existing data before upgrading; database recreation is not required for these server changes.
 
@@ -295,11 +295,11 @@ Local checks on Windows, 17 October 2026, except the historical Android and cold
 
 | Suite | Result | Runtime |
 |---|---|---|
-| Server API and integration | 197 passed; 13 Linux-only restore tests skipped; 4 warnings | 87 s |
-| Flutter unit/widget | 121 passed | Runtime not recorded |
-| Browser E2E | 6 passed; fresh data and context per journey | 41 s |
-| Flutter analysis (`lib/ integration_test/ test/`) | 0 errors, 1 warning, 32 informational lints; warning is an unchanged unnecessary `!` in `test/flashcard_scheduler_test.dart:116` | Runtime not recorded |
-| Android E2E and native SQLite (16 October; not rerun) | Log reports 5 UI journeys and the native SQLite check passing on an API-37 emulator with temporary 3 GB RAM; final outer runner exit was not recovered | 197 s execution; 80 s APK compilation |
+| Server API and integration | 198 passed; 13 Linux-only restore tests skipped; 0 warnings | 118 s |
+| Flutter unit/widget | 121 passed | 6 s |
+| Browser E2E | 6 passed; fresh data and context per journey | 35 s |
+| Flutter analysis (`lib/ integration_test/ test/`) | 0 errors, 0 warnings, 0 informational lints | 4 s |
+| Android E2E and native SQLite (18 October) | 5 UI journeys and 1 native SQLite check passed on the disposable API-37 emulator with temporary 3 GB RAM (outer runner exit 0) | 386 s total (including APK build & emulator boot/shutdown) |
 | Earlier cold-launch smoke (12 October) | No-data-clear launch reached Android resumed state and stayed alive for 5 s | 5 s observation |
 
 Python and Bash syntax checks, locale-key parity (785 web / 431 Flutter keys), and the configured Ruff selection (`F401,PLR0913,T201,TD001`) passed. A disposable production-launcher smoke checked CA-verified HTTPS, both listeners, `/docs`, `/redoc`, `/openapi.json`, public English translations, probes, CA download, HTTP redirects, and rejection without CA trust. Host Python packages differ from pinned requirements; pinned Linux validation remains necessary.
