@@ -47,49 +47,35 @@ async def _seed_course_with_resources(admin_client, n=2):
 
 
 @pytest.mark.asyncio
-async def test_sync_returns_live_total(admin_client, client):
-    """Sync echoes the live COUNT (2), not the stale stored 0, and persists it."""
-    sid, token = await _make_student("stu_pt_sync")
+async def test_live_total_resources_across_detail_sync_and_enrolled_courses(admin_client, client):
+    """Course detail, progress sync, and enrolled-courses all report live resource counts even when stored total is 0."""
+    sid, token = await _make_student("stu_pt_live")
     cid = await _seed_course_with_resources(admin_client, n=2)
     r = await client.post(f"/api/courses/{cid}/enroll", headers=_auth(token))
     assert r.status_code == 200, r.text
 
-    r = await client.put(f"/api/courses/{cid}/progress", headers=_auth(token),
-                         json={"current_position": 1, "completed_count": 1})
-    assert r.status_code == 200, r.text
-    assert r.json()["total_resources"] == 2
+    detail = await client.get(f"/api/courses/{cid}", headers=_auth(token))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["progress"]["total_resources"] == 2
 
+    sync = await client.put(
+        f"/api/courses/{cid}/progress",
+        headers=_auth(token),
+        json={"current_position": 1, "completed_count": 1},
+    )
+    assert sync.status_code == 200, sync.text
+    assert sync.json()["total_resources"] == 2
     row = await db_fetch_one(
         "SELECT total_resources FROM course_progress WHERE student_id = ? AND course_id = ?",
-        (sid, cid))
+        (sid, cid),
+    )
     assert row["total_resources"] == 2
 
-
-@pytest.mark.asyncio
-async def test_enrolled_courses_survives_corrupted_stored_total(admin_client, client):
-    """A stored total corrupted to 0 still yields live total 2 from enrolled-courses."""
-    sid, token = await _make_student("stu_pt_enrolled")
-    cid = await _seed_course_with_resources(admin_client, n=2)
-    r = await client.post(f"/api/courses/{cid}/enroll", headers=_auth(token))
-    assert r.status_code == 200, r.text
     await db_exec(
         "UPDATE course_progress SET total_resources = 0 WHERE student_id = ? AND course_id = ?",
-        (sid, cid))
-
-    r = await client.get("/student/enrolled-courses", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    by_id = {c["course_id"]: c for c in r.json()["courses"]}
+        (sid, cid),
+    )
+    enrolled = await client.get("/student/enrolled-courses", headers=_auth(token))
+    assert enrolled.status_code == 200, enrolled.text
+    by_id = {c["course_id"]: c for c in enrolled.json()["courses"]}
     assert by_id[cid]["total_resources"] == 2
-
-
-@pytest.mark.asyncio
-async def test_course_detail_progress_shows_live_total(admin_client, client):
-    """GET course detail progress shows the live total 2, not the stored 0."""
-    _, token = await _make_student("stu_pt_detail")
-    cid = await _seed_course_with_resources(admin_client, n=2)
-    r = await client.post(f"/api/courses/{cid}/enroll", headers=_auth(token))
-    assert r.status_code == 200, r.text
-
-    r = await client.get(f"/api/courses/{cid}", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert r.json()["progress"]["total_resources"] == 2

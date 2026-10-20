@@ -1,57 +1,43 @@
-"""WiFi band endpoint tests: parsing, support validation, no-op switching."""
+"""WiFi band and system stats tests: parsing, support validation, no-op switching."""
 import app.routers.system_stats as ws
 
 
-def test_parse_nm_band():
-    """nmcli terse output parses to a band code or empty when unknown."""
+def test_system_stats_parsers():
+    """nmcli band output and kernel battery charging state parse accurately."""
     assert ws._parse_nm_band("802-11-wireless.band:a") == "a"
     assert ws._parse_nm_band("802-11-wireless.band:bg") == "bg"
     assert ws._parse_nm_band("a") == "a"
     assert ws._parse_nm_band("") == ""
     assert ws._parse_nm_band("whatever") == ""
 
-
-def test_battery_charging_flag_matches_the_kernel_status():
-    """Only an actively Charging sysfs state is reported as charging."""
     assert ws._is_battery_charging(["Charging"])
     assert not ws._is_battery_charging(["Not charging"])
     assert not ws._is_battery_charging(["Full"])
 
 
-async def test_rejects_unsupported_band(admin_client, monkeypatch):
-    """Requesting a band the adapter lacks is a 400 naming support."""
-    monkeypatch.setattr(ws, "_wifi_caps", ["bg"])
-    r = await admin_client.post("/system/wifi-band", json={"band": "a"})
-    assert r.status_code == 400
-    assert "support" in r.json()["detail"].lower()
-
-
-async def test_same_band_no_reboot(admin_client, monkeypatch):
-    """Re-requesting the live band succeeds without scheduling a reboot."""
+async def test_wifi_band_get_validation_and_noop_switch(admin_client, monkeypatch):
+    """GET reports band capabilities; POST rejects invalid/unsupported bands and skips reboot on no-op."""
     monkeypatch.setattr(ws, "_wifi_caps", ["a", "bg"])
 
-    async def fake_band():
-        return "a"
-
-    monkeypatch.setattr(ws, "_read_nm_band", fake_band)
-    r = await admin_client.post("/system/wifi-band", json={"band": "a"})
-    assert r.status_code == 200
-    assert r.json()["reboot"] is False
-
-
-async def test_invalid_band(admin_client):
-    """Anything outside a/bg is a 400."""
-    r = await admin_client.post("/system/wifi-band", json={"band": "5ghz"})
-    assert r.status_code == 400
-
-
-async def test_get_shape(admin_client, monkeypatch):
-    """GET reports band, label, and capabilities."""
-    monkeypatch.setattr(ws, "_wifi_caps", ["a", "bg"])
-
-    async def fake_band():
+    async def fake_bg():
         return "bg"
 
-    monkeypatch.setattr(ws, "_read_nm_band", fake_band)
-    r = await admin_client.get("/system/wifi-band")
-    assert r.json() == {"band": "bg", "label": "2.4 GHz", "supported": ["a", "bg"]}
+    monkeypatch.setattr(ws, "_read_nm_band", fake_bg)
+    get_resp = await admin_client.get("/system/wifi-band")
+    assert get_resp.json() == {"band": "bg", "label": "2.4 GHz", "supported": ["a", "bg"]}
+
+    invalid = await admin_client.post("/system/wifi-band", json={"band": "5ghz"})
+    assert invalid.status_code == 400
+
+    async def fake_a():
+        return "a"
+
+    monkeypatch.setattr(ws, "_read_nm_band", fake_a)
+    noop = await admin_client.post("/system/wifi-band", json={"band": "a"})
+    assert noop.status_code == 200
+    assert noop.json()["reboot"] is False
+
+    monkeypatch.setattr(ws, "_wifi_caps", ["bg"])
+    unsupported = await admin_client.post("/system/wifi-band", json={"band": "a"})
+    assert unsupported.status_code == 400
+    assert "support" in unsupported.json()["detail"].lower()

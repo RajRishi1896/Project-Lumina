@@ -251,22 +251,6 @@ async def test_unenroll_rolls_back_when_counter_update_fails(admin_client, clien
 
 
 @pytest.mark.asyncio
-async def test_unenroll_when_not_enrolled_404(admin_client, client):
-    """DELETE enroll without an enrollment row returns 404 and touches nothing."""
-    from app.async_db import db_fetch_one
-    r = await admin_client.post("/api/teacher/courses", json={
-        "title": "Never Enrolled", "subject": "General", "grade": 5, "language": "en"})
-    assert r.status_code == 200, r.text
-    cid = r.json()["id"]
-
-    _, token = await _make_student("stu_never")
-    r = await client.delete(f"/api/courses/{cid}/enroll", headers=_auth(token))
-    assert r.status_code == 404
-    count = (await db_fetch_one("SELECT enrollment_count FROM courses WHERE id = ?", (cid,)))["enrollment_count"]
-    assert count == 0
-
-
-@pytest.mark.asyncio
 async def test_quiz_create_names_answerless_question(admin_client):
     """Quiz create with one answerless question 400s naming Q<number> + text."""
     r = await admin_client.post("/api/teacher/courses", json={

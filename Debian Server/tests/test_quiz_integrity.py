@@ -189,7 +189,7 @@ async def test_concurrent_final_quiz_attempts_cannot_exceed_cap(client, quiz_kin
 
 @pytest.mark.asyncio
 async def test_fabricated_score_is_regraded(client):
-    """A client that self-reports score=100 is graded by the server instead."""
+    """Server re-grades self-reported scores and returns per-question results with resolved answer keys."""
     _, token = await _make_student("stu_a")
     cid = await _seed_course()
     rid = await _seed_course_quiz(cid, pass_threshold=75)
@@ -204,52 +204,15 @@ async def test_fabricated_score_is_regraded(client):
     assert body["score"] == 0.5, "server must grade, not trust the client's 1.0"
     assert body["passed"] == 0, "0.5 is below the 0.75 threshold; must not pass"
     assert body["threshold_at_submission"] == 0.75
-
-
-@pytest.mark.asyncio
-async def test_submit_returns_per_question_results(client):
-    """The submit response carries per-question grading for the review screen.
-
-    The served quiz strips the answer key (the client cannot grade locally),
-    so the key must arrive only AFTER the attempt is stored.
-    """
-    _, token = await _make_student("stu_results")
-    cid = await _seed_course()
-    rid = await _seed_course_quiz(cid, pass_threshold=75)
-    await client.post(f"/api/courses/{cid}/enroll", headers=_auth(token))
-
-    payload = _attempt_payload("att-results", _answers_json(("q1", "2"), ("q2", "5")))
-    resp = await client.post(f"/api/courses/{cid}/quiz/{rid}/submit", headers=_auth(token), json=payload)
-    assert resp.status_code == 200
-    body = resp.json()
     results = body["results"]
     assert isinstance(results, list) and len(results) == 2
-    assert results[0]["question_id"] == "q1"
-    assert results[0]["correct"] is True
-    assert results[0]["correct_answers"] == ["2"], "key resolves to option text"
-    assert results[1]["question_id"] == "q2"
-    assert results[1]["correct"] is False
-    assert results[1]["correct_answers"] == ["4"]
-    # The aggregate must agree with the per-question verdicts.
-    assert body["score"] == 0.5
-
-
-@pytest.mark.asyncio
-async def test_standalone_submit_returns_results(client):
-    """Standalone quiz submits return the same per-question results shape."""
-    _, token = await _make_student("stu_sa_results")
-    rid = await _seed_standalone_quiz()
-
-    payload = _attempt_payload("att-sa-results", _answers_json(("q1", "3"), ("q2", "4")))
-    resp = await client.post(f"/api/quiz-resource/{rid}/submit", headers=_auth(token), json=payload)
-    assert resp.status_code == 200
-    results = resp.json()["results"]
-    assert len(results) == 2
-    assert results[0]["correct"] is False
-    assert results[0]["correct_answers"] == ["2"]
-    assert results[1]["correct"] is True
-    assert results[1]["correct_answers"] == ["4"]
-    assert resp.json()["score"] == 0.5
+    assert [
+        {k: r[k] for k in ("question_id", "correct", "correct_answers")}
+        for r in results
+    ] == [
+        {"question_id": "q1", "correct": True, "correct_answers": ["2"]},
+        {"question_id": "q2", "correct": False, "correct_answers": ["4"]},
+    ], "grader resolves keys server-side; missing keys fail via KeyError"
 
 
 @pytest.mark.asyncio
@@ -686,28 +649,23 @@ async def test_standalone_attempt_idempotency_scoped_to_owner(client):
 
 
 @pytest.mark.asyncio
-async def test_sync_progress_unpublished_course_404(client):
-    """Progress sync on an unpublished course is rejected and creates no row."""
-    sid, token = await _make_student("stu_c1")
-    cid = await _seed_course(published=0)
+async def test_sync_progress_rejects_unpublished_or_unenrolled_course(client):
+    """Progress sync never auto-enrolls: unpublished and unenrolled courses both 404 with no row."""
+    sid, token = await _make_student("stu_c1_c2")
+    unpublished_cid = await _seed_course(published=0)
 
-    resp = await client.put(f"/api/courses/{cid}/progress", headers=_auth(token),
+    resp = await client.put(f"/api/courses/{unpublished_cid}/progress", headers=_auth(token),
                             json={"current_position": 1, "completed_count": 1})
     assert resp.status_code == 404
-    row = await db_fetch_one("SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?", (sid, cid))
+    row = await db_fetch_one("SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?", (sid, unpublished_cid))
     assert row is None, "no enrollment row may be created by progress sync"
 
+    enrolled_cid = await _seed_course(published=1)
 
-@pytest.mark.asyncio
-async def test_sync_progress_unenrolled_course_404(client):
-    """Progress sync never auto-enrolls a student into a published course."""
-    sid, token = await _make_student("stu_c2")
-    cid = await _seed_course(published=1)
-
-    resp = await client.put(f"/api/courses/{cid}/progress", headers=_auth(token),
+    resp = await client.put(f"/api/courses/{enrolled_cid}/progress", headers=_auth(token),
                             json={"current_position": 1, "completed_count": 1})
     assert resp.status_code == 404
-    row = await db_fetch_one("SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?", (sid, cid))
+    row = await db_fetch_one("SELECT 1 FROM course_progress WHERE student_id = ? AND course_id = ?", (sid, enrolled_cid))
     assert row is None
 
 

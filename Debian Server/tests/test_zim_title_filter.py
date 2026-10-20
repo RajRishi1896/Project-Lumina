@@ -53,8 +53,8 @@ async def seeded_zim_articles(setup_db):
 
 
 @pytest.mark.asyncio
-async def test_articles_list_filters_junk_titles(client):
-    """Punctuation/space/underscore-led titles absent; alphanumeric-led present."""
+async def test_articles_list_filters_junk_preserves_non_ascii_and_paginates(client):
+    """Punctuation/space/underscore-led titles are hidden, non-ASCII scripts survive, and pagination totals match."""
     resp = await client.get("/zim/articles", params={"limit": 500})
     assert resp.status_code == 200
     body = resp.json()
@@ -64,27 +64,8 @@ async def test_articles_list_filters_junk_titles(client):
     for good in VISIBLE_TITLES:
         assert good in titles, f"Visible title missing from listing: {good!r}"
     assert body["total"] == len(VISIBLE_TITLES)
+    assert sorted(titles) == sorted(VISIBLE_TITLES)
 
-
-@pytest.mark.asyncio
-async def test_non_ascii_script_titles_are_included(client):
-    """Devanagari/Tamil/accented-Latin titles are real articles, not junk.
-
-    A Hindi or Tamil Wikipedia ZIM must show its articles: the ASCII GLOB
-    alone would return 0 rows for every non-Latin script.
-    """
-    resp = await client.get("/zim/articles", params={"limit": 500})
-    assert resp.status_code == 200
-    titles = [a["title"] for a in resp.json()["articles"]]
-    for title in NON_ASCII_TITLES:
-        assert title in titles, f"Non-ASCII title wrongly filtered out: {title!r}"
-    for junk in JUNK_TITLES:
-        assert junk not in titles, f"ASCII junk title still visible: {junk!r}"
-
-
-@pytest.mark.asyncio
-async def test_articles_total_and_has_more_reflect_visible_rows(client):
-    """Pagination totals count only visible rows, on every page."""
     page1 = (await client.get("/zim/articles", params={"limit": 2})).json()
     assert page1["total"] == len(VISIBLE_TITLES)
     assert len(page1["articles"]) == 2
@@ -94,6 +75,3 @@ async def test_articles_total_and_has_more_reflect_visible_rows(client):
         "/zim/articles", params={"offset": len(VISIBLE_TITLES) - 2, "limit": 2})).json()
     assert len(last_page["articles"]) == 2
     assert last_page["has_more"] is False
-
-    everything = (await client.get("/zim/articles", params={"limit": 500})).json()
-    assert sorted(a["title"] for a in everything["articles"]) == sorted(VISIBLE_TITLES)
