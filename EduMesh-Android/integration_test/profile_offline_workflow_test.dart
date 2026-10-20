@@ -383,7 +383,7 @@ void main() {
       await _waitFor(
           tester, () => deckActions.evaluate().isNotEmpty, 'deck actions menu');
       await tester.tap(deckActions.first);
-      final sendDeckItem = find.text(l10n.flashcardDeckSent);
+      final sendDeckItem = find.text(l10n.flashcardSendToTeacher);
       await _waitFor(tester, () => sendDeckItem.evaluate().isNotEmpty,
           'Send deck menu item');
       await tester.tap(sendDeckItem.last);
