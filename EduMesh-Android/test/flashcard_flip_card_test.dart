@@ -68,19 +68,6 @@ void main() {
     AnimationPrefs().resetForTest();
   });
 
-  testWidgets('flip is instant when the global setting is OFF', (tester) async {
-    final controller = AnimationController(vsync: tester, duration: const Duration(milliseconds: 160));
-    await tester.pumpWidget(_harness(tester, controller));
-
-    await tester.tap(find.byType(FlashcardFlipCard));
-    await tester.pump(); // single frame
-
-    expect(AnimationPrefs().enabled, false);
-    expect(controller.value, 1.0);
-    expect(find.text('Mars'), findsOneWidget);
-    controller.dispose();
-  });
-
   testWidgets('flip animates when the global setting is ON', (tester) async {
     SharedPreferences.setMockInitialValues({AnimationPrefs.prefKey: true});
     await AnimationPrefs().load();
@@ -97,17 +84,19 @@ void main() {
     expect(find.text('Mars'), findsOneWidget);
     controller.dispose();
   });
+
   testWidgets('flip reveals the answer side with front content hidden',
       (tester) async {
     final controller = AnimationController(vsync: tester, duration: const Duration(milliseconds: 160));
     await tester.pumpWidget(_harness(tester, controller));
 
+    expect(AnimationPrefs().enabled, false);
     expect(find.text('What planet is known as the Red Planet?'), findsOneWidget);
     expect(find.text('Mars'), findsNothing);
 
     await tester.tap(find.byType(FlashcardFlipCard));
-    await tester.pumpAndSettle();
-
+    await tester.pump(); // single frame: instant when global setting is OFF
+    expect(controller.value, 1.0);
     expect(find.text('Mars'), findsOneWidget);
     expect(find.text('Answer'), findsOneWidget);
     expect(find.text('What planet is known as the Red Planet?'), findsNothing);

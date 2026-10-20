@@ -5,32 +5,26 @@ import 'package:edumesh_android/core/services/flashcard_scheduler.dart';
 void main() {
   final dayMs = const Duration(days: 1).inMilliseconds;
 
-  test('again resets interval to 1 and lowers ease', () {
-    final next = scheduleNext(ReviewGrade.again, 2.5, 10, 1000);
-    expect(next.intervalDays, 1);
-    expect(next.ease, closeTo(2.35, 0.001));
-    expect(next.dueAt, 1000 + const Duration(days: 1).inMilliseconds);
-  });
+  test(
+      'per-grade interval and ease transitions respect SM-2 rules and 1-day floor',
+      () {
+    final again = scheduleNext(ReviewGrade.again, 2.5, 10, 1000);
+    expect(again.intervalDays, 1);
+    expect(again.ease, closeTo(2.35, 0.001));
+    expect(again.dueAt, 1000 + dayMs);
 
-  test('hard grows slowly and lowers ease', () {
-    final next = scheduleNext(ReviewGrade.hard, 2.5, 10, 0);
-    expect(next.intervalDays, 12);
-    expect(next.ease, closeTo(2.4, 0.001));
-  });
+    final hard = scheduleNext(ReviewGrade.hard, 2.5, 10, 0);
+    expect(hard.intervalDays, 12);
+    expect(hard.ease, closeTo(2.4, 0.001));
 
-  test('good grows by ease factor', () {
-    final next = scheduleNext(ReviewGrade.good, 2.5, 5, 0);
-    expect(next.intervalDays, 13);
-    expect(next.ease, 2.5);
-  });
+    final good = scheduleNext(ReviewGrade.good, 2.5, 5, 0);
+    expect(good.intervalDays, 13);
+    expect(good.ease, 2.5);
 
-  test('easy grows by 1.4 and raises ease', () {
-    final next = scheduleNext(ReviewGrade.easy, 2.5, 5, 0);
-    expect(next.intervalDays, 7);
-    expect(next.ease, closeTo(2.6, 0.001));
-  });
+    final easy = scheduleNext(ReviewGrade.easy, 2.5, 5, 0);
+    expect(easy.intervalDays, 7);
+    expect(easy.ease, closeTo(2.6, 0.001));
 
-  test('interval never below 1', () {
     expect(scheduleNext(ReviewGrade.again, 1.3, 0, 0).intervalDays, 1);
   });
 

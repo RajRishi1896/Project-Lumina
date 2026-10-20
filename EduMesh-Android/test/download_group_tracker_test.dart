@@ -9,6 +9,7 @@ void main() {
   group('DownloadGroupTracker verdicts', () {
     test('all-success settles to complete with the group title', () {
       final t = DownloadGroupTracker();
+      expect(t.settle('ghost', success: true), isNull);
       t.add('c1', 'Fractions');
       t.add('c1', 'Fractions');
       expect(t.pendingGroupCount, 1);
@@ -16,6 +17,9 @@ void main() {
       expect(t.settle('c1', success: true),
           (GroupVerdict.complete, 'Fractions'));
       expect(t.pendingGroupCount, 0);
+      // Verdict fires exactly once; late settles are null.
+      expect(t.settle('c1', success: true), isNull);
+      expect(t.settle('c1', success: false), isNull);
     });
 
     test('any failure settles to failed', () {
@@ -40,21 +44,6 @@ void main() {
           (GroupVerdict.complete, 'Fractions'));
     });
 
-    test('verdict fires exactly once; late settles are null', () {
-      final t = DownloadGroupTracker();
-      t.add('c1', 'Fractions');
-      expect(t.settle('c1', success: true),
-          (GroupVerdict.complete, 'Fractions'));
-      expect(t.settle('c1', success: true), isNull);
-      expect(t.settle('c1', success: false), isNull);
-    });
-
-    test('unknown group settles to null', () {
-      final t = DownloadGroupTracker();
-      expect(t.settle('ghost', success: true), isNull);
-      expect(t.discard('ghost'), isNull);
-    });
-
     test('groups are independent', () {
       final t = DownloadGroupTracker();
       t.add('c1', 'Fractions');
@@ -69,9 +58,15 @@ void main() {
 
     test('discard of an unsettled-only group stays silent', () {
       final t = DownloadGroupTracker();
+      expect(t.discard('ghost'), isNull);
       t.add('c1', 'Fractions');
       expect(t.discard('c1'), isNull);
       expect(t.pendingGroupCount, 0);
+      // clear() also drops pending groups without verdicts.
+      t.add('c2', 'Fractions');
+      t.clear();
+      expect(t.pendingGroupCount, 0);
+      expect(t.settle('c2', success: true), isNull);
     });
 
     test('discard fires the verdict when the rest already settled', () {
@@ -91,14 +86,6 @@ void main() {
       expect(t.settle('c1', success: true), isNull);
       expect(t.settle('c1', success: true),
           (GroupVerdict.complete, 'Fractions'));
-    });
-
-    test('clear drops groups without verdicts', () {
-      final t = DownloadGroupTracker();
-      t.add('c1', 'Fractions');
-      t.clear();
-      expect(t.pendingGroupCount, 0);
-      expect(t.settle('c1', success: true), isNull);
     });
   });
 }

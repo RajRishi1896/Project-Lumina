@@ -90,44 +90,61 @@ void main() {
   // Controller unit tests
   // -----------------------------------------------------------
 
-  test('initial state is inactive', () {
+  test(
+      'controller lifecycle: start, expand/collapse/toggle, notifyListeners, and stop',
+      () {
     final ctrl = MiniPlayerController();
     expect(ctrl.isActive, false);
     expect(ctrl.isExpanded, false);
     expect(ctrl.videoController, isNull);
     expect(ctrl.title, '');
     expect(ctrl.videoUrl, '');
-  });
 
-  test('start activates and stores metadata', () {
-    final ctrl = MiniPlayerController();
+    var notifyCount = 0;
+    void onChanged() => notifyCount++;
+    ctrl.addListener(onChanged);
+
     final vc = VideoPlayerController.networkUrl(
       Uri.parse('http://example.com/video.mp4'),
     );
 
     ctrl.start('Test Video', 'http://example.com/video.mp4', vc);
-
     expect(ctrl.isActive, true);
     expect(ctrl.isExpanded, false);
     expect(ctrl.title, 'Test Video');
     expect(ctrl.videoUrl, 'http://example.com/video.mp4');
     expect(identical(ctrl.videoController, vc), true);
+    expect(notifyCount, 1);
 
-    vc.dispose();
-  });
+    ctrl.expand();
+    expect(ctrl.isExpanded, true);
+    expect(notifyCount, 2);
+    ctrl.expand(); // no-op
+    expect(ctrl.isExpanded, true);
+    expect(notifyCount, 2);
 
-  test('stop deactivates and disposes controller', () {
-    final ctrl = MiniPlayerController();
-    final vc = VideoPlayerController.networkUrl(
-      Uri.parse('http://example.com/video.mp4'),
-    );
+    ctrl.collapse();
+    expect(ctrl.isExpanded, false);
+    expect(notifyCount, 3);
+    ctrl.collapse(); // no-op
+    expect(ctrl.isExpanded, false);
+    expect(notifyCount, 3);
 
-    ctrl.start('Test', 'http://example.com/video.mp4', vc);
+    ctrl.toggleExpanded();
+    expect(ctrl.isExpanded, true);
+    ctrl.toggleExpanded();
+    expect(ctrl.isExpanded, false);
+
+    ctrl.expand();
+    expect(ctrl.isExpanded, true);
+    final beforeStopCount = notifyCount;
     ctrl.stop();
-
     expect(ctrl.isActive, false);
     expect(ctrl.isExpanded, false);
     expect(ctrl.videoController, isNull);
+    expect(notifyCount, beforeStopCount + 1);
+
+    ctrl.removeListener(onChanged);
   });
 
   test('fires the transferred completion callback once when video ends', () {
@@ -239,41 +256,6 @@ void main() {
     expect(platform.disposedPlayers, isEmpty);
   });
 
-  test('expand / collapse toggle isExpanded', () {
-    final ctrl = MiniPlayerController();
-    final vc = VideoPlayerController.networkUrl(
-      Uri.parse('http://example.com/v.mp4'),
-    );
-    ctrl.start('T', 'http://example.com/v.mp4', vc);
-
-    expect(ctrl.isExpanded, false);
-    ctrl.expand();
-    expect(ctrl.isExpanded, true);
-    ctrl.expand(); // no-op
-    expect(ctrl.isExpanded, true);
-    ctrl.collapse();
-    expect(ctrl.isExpanded, false);
-    ctrl.collapse(); // no-op
-    expect(ctrl.isExpanded, false);
-
-    vc.dispose();
-  });
-
-  test('toggleExpanded alternates states', () {
-    final ctrl = MiniPlayerController();
-    final vc = VideoPlayerController.networkUrl(
-      Uri.parse('http://example.com/v.mp4'),
-    );
-    ctrl.start('T', 'http://example.com/v.mp4', vc);
-
-    ctrl.toggleExpanded();
-    expect(ctrl.isExpanded, true);
-    ctrl.toggleExpanded();
-    expect(ctrl.isExpanded, false);
-
-    vc.dispose();
-  });
-
   test('start disposes previous controller when replaced', () {
     final ctrl = MiniPlayerController();
     final vc1 = VideoPlayerController.networkUrl(
@@ -293,21 +275,6 @@ void main() {
     vc2.dispose();
   });
 
-  test('stop resets expanded state', () {
-    final ctrl = MiniPlayerController();
-    final vc = VideoPlayerController.networkUrl(
-      Uri.parse('http://example.com/v.mp4'),
-    );
-    ctrl.start('T', 'http://example.com/v.mp4', vc);
-    ctrl.expand();
-    expect(ctrl.isExpanded, true);
-
-    ctrl.stop();
-    expect(ctrl.isExpanded, false);
-
-    vc.dispose();
-  });
-
   test('setQuizActive pauses and resumes', () {
     final ctrl = MiniPlayerController();
     final vc = VideoPlayerController.networkUrl(
@@ -321,32 +288,6 @@ void main() {
     ctrl.setQuizActive(false);
     expect(ctrl.isQuizActive, false);
 
-    vc.dispose();
-  });
-
-  test('notifyListeners fires on start/stop/expand/collapse', () {
-    final ctrl = MiniPlayerController();
-    int notifyCount = 0;
-    void onChanged() => notifyCount++;
-    ctrl.addListener(onChanged);
-
-    final vc = VideoPlayerController.networkUrl(
-      Uri.parse('http://example.com/v.mp4'),
-    );
-
-    ctrl.start('T', 'http://example.com/v.mp4', vc);
-    expect(notifyCount, 1);
-
-    ctrl.expand();
-    expect(notifyCount, 2);
-
-    ctrl.collapse();
-    expect(notifyCount, 3);
-
-    ctrl.stop();
-    expect(notifyCount, 4);
-
-    ctrl.removeListener(onChanged);
     vc.dispose();
   });
 

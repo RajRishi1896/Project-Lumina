@@ -28,10 +28,6 @@ void main() {
     await AnimationPrefs().load();
   }
 
-  test('animations default to OFF', () {
-    expect(AnimationPrefs().enabled, false);
-  });
-
   test('preference persists to storage and reloads after restart', () async {
     await AnimationPrefs().load();
     expect(AnimationPrefs().enabled, false);

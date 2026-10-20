@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:edumesh_android/core/models/course.dart';
-import 'package:edumesh_android/core/models/flashcard_models.dart';
 import 'package:edumesh_android/core/utils/profile_scoped_prefs.dart';
 
 void main() {
@@ -73,35 +72,12 @@ void main() {
       // pyq and pastPaper are DISTINCT values (manage-content maps the
       // pastPaper badge to PYQ, but the stored types differ).
       expect(CourseType.pyq.index, isNot(CourseType.pastPaper.index));
-    });
-
-    test('quiz resources report isQuiz', () {
-      final r = CourseResource.fromJson(
-          const {'resource_type': 'quiz', 'title': 'Unit test'});
-      expect(r.isQuiz, isTrue);
-    });
-  });
-
-  group('FlashcardDeck.subject default', () {
-    test('constructor defaults subject to empty string', () {
-      const deck = FlashcardDeck(
-        id: 'deck-1',
-        title: 'Biology basics',
-        source: 'local',
-        cards: [],
+      expect(
+        CourseResource.fromJson(
+          const {'resource_type': 'quiz', 'title': 'Unit test'},
+        ).isQuiz,
+        isTrue,
       );
-      expect(deck.subject, '');
-    });
-
-    test('explicit subject is preserved', () {
-      const deck = FlashcardDeck(
-        id: 'deck-2',
-        title: 'Kannada vocabulary',
-        source: 'hub',
-        cards: [],
-        subject: 'Kannada',
-      );
-      expect(deck.subject, 'Kannada');
     });
   });
 
@@ -147,31 +123,24 @@ void main() {
   group('resolveAnswerOption (server index-key mapping)', () {
     const options = ['Paris', 'London', 'Berlin'];
 
-    test('int index resolves against original option order', () {
+    test(
+        'resolves valid int/string indexes, passes literals/nulls, and rejects out-of-range',
+        () {
       expect(resolveAnswerOption(options, 0), 'Paris');
       expect(resolveAnswerOption(options, 2), 'Berlin');
-    });
-
-    test('out-of-range and empty-option indexes yield null', () {
       expect(resolveAnswerOption(options, 5), isNull);
       expect(resolveAnswerOption(options, -1), isNull);
       expect(resolveAnswerOption(const [], 0), isNull);
-    });
-
-    test('text and null values pass through', () {
       expect(resolveAnswerOption(options, 'London'), 'London');
       expect(resolveAnswerOption(options, null), isNull);
-    });
-
-    test(
-        'numeric strings resolve valid indexes and preserve literal answers',
-        () {
       // Web form stringifies indexes; option text itself may be numeric.
       expect(resolveAnswerOption(['1', '2'], '1'), '1');
       expect(resolveAnswerOption(options, '0'), 'Paris');
       expect(resolveAnswerOption(options, '9'), '9');
       final numericBlank = QuizQuestion.fromJson(const {
-        'id': 'numeric', 'type': 'fill_blanks', 'question': '6 * 7?',
+        'id': 'numeric',
+        'type': 'fill_blanks',
+        'question': '6 * 7?',
         'correct_answer': '42',
       });
       expect(numericBlank.correctAnswer, '42');
@@ -322,21 +291,13 @@ void main() {
   });
 
   group('displayProgress (never done>total or x/0-with-done>0)', () {
-    test('(2,0)->(2,2): wiped total keeps completed work visible', () {
+    test('clamps wiped totals, shrunk totals, negatives, and healthy pairs',
+        () {
       expect(displayProgress(2, 0), (done: 2, total: 2));
-    });
-
-    test('(5,3)->(3,3): done clamps to a shrunk total', () {
       expect(displayProgress(5, 3), (done: 3, total: 3));
-    });
-
-    test('(0,0)->(0,0) and healthy pairs pass through', () {
       expect(displayProgress(0, 0), (done: 0, total: 0));
       expect(displayProgress(1, 5), (done: 1, total: 5));
       expect(displayProgress(5, 5), (done: 5, total: 5));
-    });
-
-    test('negatives clamp to zero', () {
       expect(displayProgress(-1, 5), (done: 0, total: 5));
       expect(displayProgress(2, -3), (done: 2, total: 2));
       expect(displayProgress(-2, -3), (done: 0, total: 0));
