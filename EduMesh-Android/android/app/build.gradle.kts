@@ -38,8 +38,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    // Extract native libs at install time, matching the old
+    // android:extractNativeLibs="true" manifest flag. AGP 9 rejects the manifest
+    // attribute; this keeps older Android installs working.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     defaultConfig {
@@ -81,6 +86,13 @@ android {
     }
 }
 
+// Kotlin bytecode stays at Java 17 for older Android runtimes.
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 // Keep debug/profile builds usable on developer machines, but never emit a
 // release variant signed by the Android debug key or left unsigned.
 gradle.taskGraph.whenReady {
@@ -96,7 +108,7 @@ gradle.taskGraph.whenReady {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 flutter {
