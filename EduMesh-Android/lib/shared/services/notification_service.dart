@@ -44,7 +44,7 @@ class NotificationService {
       requestSoundPermission: false,
     );
     const settings = InitializationSettings(android: android, iOS: ios);
-    await _plugin.initialize(settings);
+    await _plugin.initialize(settings: settings);
     await _createChannel();
     _initialized = true;
   }
@@ -156,10 +156,10 @@ class NotificationService {
     }
     try {
       await _plugin.show(
-        id,
-        title,
-        body,
-        NotificationDetails(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(
           android: androidDetails ??
               AndroidNotificationDetails(
                 'download_channel',

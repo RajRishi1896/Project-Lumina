@@ -12,32 +12,32 @@ dependencies:
   flutter_localizations:
     sdk: flutter
 
-  crypto: ^3.0.7
-  flutter_screenutil: ^5.9.0
-  dio: ^5.4.0
-  path_provider: ^2.1.2
-  sqflite: ^2.3.0
-  path: ^1.9.0
-  shared_preferences: ^2.5.5
-  webview_flutter: ^4.4.2
+  crypto: ^3.0.8
+  flutter_screenutil: ^5.9.3
+  dio: ^5.11.1
+  path_provider: ^2.1.6
+  sqflite: ^2.4.5
+  path: ^1.9.1
+  shared_preferences: ^2.5.6
+  webview_flutter: ^4.14.1
 
-  video_player: ^2.10.0
+  video_player: ^2.14.1
 
-  pdfx: ^2.0.0
-  flutter_riverpod: ^3.3.1
-  flutter_svg: ^2.3.0
+  pdfx: ^2.11.0
+  flutter_riverpod: ^3.4.3
+  flutter_svg: ^2.3.2
 
-  flutter_secure_storage: ^10.2.0
-  app_settings: ^7.0.0
-  wakelock_plus: ^1.6.1
+  flutter_secure_storage: ^11.2.0
+  app_settings: ^9.0.1
+  wakelock_plus: ^1.8.2
 
 
-  image_picker: ^1.1.2
-  flutter_local_notifications: ^18.0.1
-  connectivity_plus: ^6.0.3
-  multicast_dns: ^0.3.2
+  image_picker: ^1.2.4
+  flutter_local_notifications: ^22.3.3
+  connectivity_plus: ^7.3.2
+  multicast_dns: ^0.3.3+1
   flutter_background_service: ^5.1.0
-  flutter_background_service_android: ^6.3.0
+  flutter_background_service_android: ^6.3.1
 
 
 
@@ -49,7 +49,7 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
   shared_preferences_platform_interface: ^2.4.2
-  video_player_platform_interface: ^6.7.0
+  video_player_platform_interface: ^6.9.0
 
 flutter:
   generate: true
