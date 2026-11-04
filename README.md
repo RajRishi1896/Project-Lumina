@@ -283,7 +283,7 @@ Run Android journeys from the repository root after booting a **disposable emula
 python scripts/run_android_e2e.py --device emulator-5554
 ```
 
-The runner requires server dependencies, Flutter, adb, and ffmpeg on PATH; `--flutter`, `--adb`, and `--ffmpeg` accept executable paths. Use a supported JDK for the Android build (CI uses Java 17; this Windows run used Android Studio's Java 21 runtime). It verifies Android has a network, connecting the emulator's open `AndroidWifi` access point if needed. It creates synthetic students, a one-page PDF, a quiz, and a two-video sequential course through real APIs, forwards the hub's loopback port with adb, and removes forwarding and temporary data on exit. `--plain-name "<journey name>"` runs a single Android journey independently. Both E2E suites have dedicated CI jobs; Android runs on one API-35 emulator without a device/browser matrix or automatic retries. Logs and test artifacts belong in the operating-system temporary directory.
+The runner requires server dependencies, Flutter, adb, and ffmpeg on PATH; `--flutter`, `--adb`, and `--ffmpeg` accept executable paths. Use a supported JDK for the Android build (CI uses Java 21; the Windows validation host used Java 25). It verifies Android has a network, connecting the emulator's open `AndroidWifi` access point if needed. It creates synthetic students, a one-page PDF, a quiz, and a two-video sequential course through real APIs, forwards the hub's loopback port with adb, and removes forwarding and temporary data on exit. `--plain-name "<journey name>"` runs a single Android journey independently. Both E2E suites have dedicated CI jobs; Android runs on one API-35 emulator without a device/browser matrix or automatic retries. Logs and test artifacts belong in the operating-system temporary directory.
 
 Six browser journeys protect login/history/logout and admin recovery; resource upload/edit/delete; course authoring and student quiz grading; flashcard approval; standalone quiz editing and versioned grading; and class/subject/account administration. Five Android journeys protect profile-owned downloaded lessons during hub outages; flashcard submission replay; downloaded quiz grading, replay and profile switching; offline course unenrollment through reopen and reconnect; and native HTTPS video playback with mini-player handoffs, course completion, and sequential lesson unlocking. A separate native SQLite integration check covers v18/v19 data preservation, archive-scoped identity, quiz cache retention, queue cancellation, and interrupted ZIM downloads. API permutations, token renewal, rollback, and concurrent replay remain integration tests.
 
@@ -291,18 +291,23 @@ The updated non-English recovery and connection instructions are machine drafts 
 
 ### Validation status
 
-Local checks on Windows, 17 October 2026, except the historical Android and cold-launch observations dated below. Times are approximate for this machine and exclude dependency installation. These results do not establish a completed whole-repository audit or physical-device performance.
+Local checks on Windows, 4 November 2026, after the dependency modernization, except the historical Android and cold-launch observations dated below. Times are approximate for this machine and exclude dependency installation. These results do not establish a completed whole-repository audit or physical-device performance.
+
+Toolchain: Flutter 3.47.9 / Dart 3.13.7, AGP 9.5.0, Gradle 9.8.2, Kotlin 2.4.21, JDK 21 in CI. Python pins resolve on 3.11 (Debian 12) through 3.14; Python 3.15 is blocked upstream because PyMuPDF 2.1 depends on `onnxruntime`, which has no cp315 wheel.
 
 | Suite | Result | Runtime |
 |---|---|---|
-| Server API and integration | 198 passed; 13 Linux-only restore tests skipped; 0 warnings | 118 s |
-| Flutter unit/widget | 121 passed | 6 s |
-| Browser E2E | 6 passed; fresh data and context per journey | 35 s |
+| Server API and integration | 159 passed; 13 Linux-only restore tests skipped; 1 third-party deprecation warning | 100 s |
+| Flutter unit/widget | 87 passed | 6 s |
+| Browser E2E | 6 passed; fresh data and context per journey | 42 s |
 | Flutter analysis (`lib/ integration_test/ test/`) | 0 errors, 0 warnings, 0 informational lints | 4 s |
-| Android E2E and native SQLite (18 October) | 5 UI journeys and 1 native SQLite check passed on the disposable API-37 emulator with temporary 3 GB RAM (outer runner exit 0) | 386 s total (including APK build & emulator boot/shutdown) |
+| Python dependency audit | `pip-audit` found no known vulnerabilities in runtime or dev requirements | 45 s |
+| Android debug build | `app-debug.apk` built for armeabi-v7a/arm64-v8a; `com.edumesh.android` 1.0.0 (9), minSdk 24, targetSdk 36 | 6 min cold |
+| Android E2E and native SQLite | 5 UI journeys, 1 native SQLite check, and the video/TLS journey passed on the disposable API-37 emulator | 206 s |
+| Android release build | BLOCKED: the project's signing gate requires `android/key.properties`; no production credentials were introduced | 10 s |
 | Earlier cold-launch smoke (12 October) | No-data-clear launch reached Android resumed state and stayed alive for 5 s | 5 s observation |
 
-Python and Bash syntax checks, locale-key parity (785 web / 431 Flutter keys), and the configured Ruff selection (`F401,PLR0913,T201,TD001`) passed. A disposable production-launcher smoke checked CA-verified HTTPS, both listeners, `/docs`, `/redoc`, `/openapi.json`, public English translations, probes, CA download, HTTP redirects, and rejection without CA trust. Host Python packages differ from pinned requirements; pinned Linux validation remains necessary.
+Python, Bash and JavaScript syntax checks, locale-key parity (785 web / 431 Flutter keys), and the configured Ruff selection (`F401,PLR0913,T201,TD001`) passed. A clean Windows venv installed the runtime set and then the dev/test set, and a `pip --python-version 3.11 --platform manylinux` dry run resolved the full Debian 12 set. A disposable production-launcher smoke previously checked CA-verified HTTPS, both listeners, `/docs`, `/redoc`, `/openapi.json`, public English translations, probes, CA download, HTTP redirects, and rejection without CA trust. Linux restore and physical hotspot validation remain necessary.
 
 **Quiz-download visibility repair (17 October):** download queries now require a standalone quiz-cache key only for `quiz_cache` markers. File-backed course quizzes remain visible without that key, while markers whose payload is missing stay hidden. The native SQLite regression covers all three download lookups and removal of a file-backed quiz row; no schema or saved-data changes are needed. Profile-switch and interrupted-cache-replacement candidates described above remain open.
 
