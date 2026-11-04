@@ -91,6 +91,7 @@ opencode.json
 
 # === Temporary redesign proposal (remove after side-by-side decision) ===
 # === Dev scratch (not part of the product) ===
+temp/
 scripts/*
 !scripts/check_i18n.py
 !scripts/check_flutter_analysis.py
