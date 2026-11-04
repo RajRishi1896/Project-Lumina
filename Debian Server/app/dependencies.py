@@ -97,7 +97,14 @@ def verify_password(password: str, hashed: str) -> bool:
     Returns:
         True if the password matches the hash, False otherwise.
     """
-    return bcrypt_lib.checkpw(password.encode(), hashed.encode())
+    # bcrypt>=5 raises ValueError for candidates beyond the 72-byte bcrypt
+    # limit instead of returning False; every stored hash was created by
+    # hashpw(), which has always refused that length, so such a candidate
+    # can never match: treat it as wrong-password, not a 500.
+    try:
+        return bcrypt_lib.checkpw(password.encode(), hashed.encode())
+    except ValueError:
+        return False
 
 
 def validate_password_strength(password: str) -> tuple[bool, str]:
@@ -114,6 +121,8 @@ def validate_password_strength(password: str) -> tuple[bool, str]:
     """
     if len(password) < 8:
         return False, "Password must be at least 8 characters"  # i18n: user-facing validation message
+    if len(password.encode("utf-8")) > 72:
+        return False, "Password must be 72 bytes or fewer"  # i18n: user-facing validation message
     if not any(c.isupper() for c in password):
         return False, "Password must contain an uppercase letter"  # i18n: user-facing validation message
     if not any(c.islower() for c in password):

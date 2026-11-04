@@ -16,7 +16,7 @@ import tempfile
 import time
 from urllib.parse import urlparse
 
-import fitz
+import pymupdf
 import httpx
 
 
@@ -56,7 +56,7 @@ def seed_students_and_lesson(hub: LiveHub) -> str:
             response.raise_for_status()
         response = client.post("/token", data={"username": "admin", "password": "lumina2026"})
         response.raise_for_status()
-        with fitz.open() as document:
+        with pymupdf.open() as document:
             document.new_page().insert_text((72, 72), "Offline learning persists.")
             pdf = document.tobytes()
         response = client.post("/teacher/upload", params={

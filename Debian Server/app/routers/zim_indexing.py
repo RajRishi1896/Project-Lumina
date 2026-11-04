@@ -26,7 +26,7 @@ def _index_articles(conn, archive, archive_id: str) -> int:
     total = 0
     # Entry IDs include assets and metadata; article_count is not an ID bound.
     for index in range(archive.all_entry_count):
-        entry = archive._get_entry_by_id(index)
+        entry = archive.get_entry_by_id(index)
         item = (entry.get_redirect_entry() if entry.is_redirect else entry).get_item()
         if item.mimetype not in ("text/html", "application/xhtml+xml"):
             continue

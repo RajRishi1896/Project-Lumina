@@ -187,13 +187,13 @@ async def resource_thumbnail(resource_id: str):
         try:
             if rtype in ("textbook", "notes", "pyq", "pastPaper"):
                 try:
-                    import fitz
+                    import pymupdf
 
                     def _gen_pdf_thumb(fp, tp):
                         """Generate a 0.3x PNG thumbnail from the first page of a PDF. Runs in worker thread."""
-                        doc = fitz.open(fp)
+                        doc = pymupdf.open(fp)
                         try:
-                            pix = doc[0].get_pixmap(matrix=fitz.Matrix(0.3, 0.3))
+                            pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(0.3, 0.3))
                             pix.save(tp)
                         finally:
                             doc.close()
