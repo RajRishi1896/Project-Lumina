@@ -315,6 +315,15 @@ app.include_router(resource_topics_router)
 app.include_router(zim_router, prefix="/zim")
 
 # Static file mounts (must be after routes)
+if not os.path.isdir("static"):
+    # StaticFiles would crash with "Directory 'static' does not exist" at
+    # import; make the failure name the fix instead. Boot paths without
+    # static/ are covered by an import-failure test.
+    raise RuntimeError(
+        "static/ not found in the working directory. Start the hub from its "
+        "install directory (the folder holding main.py and static/), as the "
+        "setup_hub.sh systemd unit does."
+    )
 app.mount("/static", StaticFiles(directory="static", html=True), name="static")
 
 
