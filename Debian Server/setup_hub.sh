@@ -1,8 +1,8 @@
 #!/bin/bash
 # Purpose: Master provisioning script for a Lumina EduMesh Hub. Installs
 #          system dependencies, creates directory structure, configures the
-#          firewall, captive portal DNS, systemd services, cron jobs, and
-#          kernel-level concurrency limits.
+#          firewall, captive portal DNS, systemd services, cron jobs, disk
+#          headroom tuning, and kernel-level concurrency limits.
 # Usage:   sudo bash ./setup_hub.sh
 # Args:    None
 # Idempotent: Yes, safe to re-run as a repair install. Existing configs
@@ -101,6 +101,21 @@ systemctl restart dnsmasq 2>/dev/null || true
 # 7. Install & Enable the Systemd Service and scheduled jobs
 echo "[INFO] Installing systemd services and cron jobs..."
 python3 "$HUB_DIR/provisioning_config.py" --install-root "$HUB_DIR"
+
+# 7a-disk. Disk headroom tuning (noatime, 2 MiB readahead, low swappiness).
+# The oneshot unit re-applies tuning on every boot (Before=lumina-hub), and
+# the helper runs inline now so this boot benefits without a restart. Any
+# failure downgrades performance only; the hub's boot path is untouched.
+echo "[INFO] Applying disk headroom tuning..."
+bash "$HUB_DIR/tune_disk.sh" "$HUB_DIR" || echo "[WARNING] Disk tune partially failed; hub unaffected."
+systemctl enable lumina-disk-tune 2>/dev/null || true
+# Swappiness: on 2 GB-class boxes keep anonymous pages off the swap platter
+# while the hub's small working set and the page cache share RAM.
+bash -c "cat > /etc/sysctl.d/99-lumina-hub.conf <<EOF
+# Lumina Hub: prefer the page cache over swap on limited-RAM hub laptops.
+vm.swappiness=10
+EOF"
+sysctl -p /etc/sysctl.d/99-lumina-hub.conf 2>/dev/null || true
 
 # 7a. Generate the HTTPS material before the service starts (idempotent).
 # Without it main.py serves plaintext, which the student app will not accept.

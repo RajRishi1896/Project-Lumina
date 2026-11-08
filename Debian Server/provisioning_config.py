@@ -35,6 +35,7 @@ def render_units(install_root: Path) -> dict[str, str]:
     main = (root / "main.py").as_posix()
     hotspot = (root / "start_hotspot.sh").as_posix()
     hotspot_http = (root / "hotspot_http.py").as_posix()
+    tune_disk = (root / "tune_disk.sh").as_posix()
 
     hub_service = "\n".join(
         (
@@ -48,6 +49,25 @@ def render_units(install_root: Path) -> dict[str, str]:
             f"ExecStart=/usr/bin/env {_systemd_quote(python, command_argument=True)} "
             f"{_systemd_quote(main, command_argument=True)} --no-banner",
             "Restart=always",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            "",
+        )
+    )
+    # The "-" prefix on ExecStart makes tuning failures non-fatal: the hub
+    # must boot even on filesystems that reject remount or readahead changes.
+    disk_tune_service = "\n".join(
+        (
+            "[Unit]",
+            "Description=Lumina Hub disk headroom tuning",
+            "Before=lumina-hub.service",
+            "",
+            "[Service]",
+            "Type=oneshot",
+            "RemainAfterExit=yes",
+            f"ExecStart=-/bin/bash {_systemd_quote(tune_disk, command_argument=True)} "
+            f"{_systemd_quote(root_text, command_argument=True)}",
             "",
             "[Install]",
             "WantedBy=multi-user.target",
@@ -75,6 +95,7 @@ def render_units(install_root: Path) -> dict[str, str]:
     return {
         "lumina-hub.service": hub_service,
         "lumina-hotspot.service": hotspot_service,
+        "lumina-disk-tune.service": disk_tune_service,
     }
 
 
