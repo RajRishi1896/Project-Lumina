@@ -291,13 +291,15 @@ The updated non-English recovery and connection instructions are machine drafts 
 
 ### Validation status
 
-Local checks on Windows, 4 and 6 November 2026, after the dependency modernization and the boot-path hardening, except the historical Android and cold-launch observations dated below. Times are approximate for this machine and exclude dependency installation. These results do not establish a completed whole-repository audit or physical-device performance.
+Local checks on Windows, 4, 6, 7 and 8 November 2026, after the dependency modernization, the boot-path hardening, the file-transfer trim (mmap streaming, per-connection SQLite cache), the disk-tuning provisioning and the teacher-page double-submit guards, except the historical Android and cold-launch observations dated below. Times are approximate for this machine and exclude dependency installation. These results do not establish a completed whole-repository audit or physical-device performance.
 
 Toolchain: Flutter 3.47.9 / Dart 3.13.7, AGP 9.5.0, Gradle 9.8.2, Kotlin 2.4.21, JDK 21 in CI. Python pins resolve on 3.11 (Debian 12) through 3.14; Python 3.15 is blocked upstream because PyMuPDF 2.1 depends on `onnxruntime`, which has no cp315 wheel.
 
 | Suite | Result | Runtime |
 |---|---|---|
-| Server API and integration | 161 passed; 13 Linux-only restore tests skipped; 1 third-party deprecation warning | 100–235 s |
+| Server API and integration | 170 passed; 13 Linux-only restore tests skipped; 1 third-party deprecation warning | 68–235 s |
+| `/files` transfer path | mmap-backed streaming: full-body, single-range, exact-chunk-multiple, HEAD, multipart and fallback pins; live-hub upload round-trips unchanged | 1 s |
+| Provisioning units | 3 renderer pins: disk-tune oneshot exists, orders before the hub, fails soft (`ExecStart=-`), and quotes the install root with spaces intact; all `.sh` parse under `bash -n` | under 1 s |
 | Production boot flows | `python main.py` plaintext entry answers `/ping`, `/docs`, `/openapi.json`; starting outside the install directory fails with a directive naming the install folder | 8 s |
 | Flutter unit/widget | 87 passed | 6 s |
 | Browser E2E | 6 passed; fresh data and context per journey | 42 s |
