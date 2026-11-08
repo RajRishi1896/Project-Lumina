@@ -1544,8 +1544,14 @@
                 shuffle_mode: document.getElementById('quizShuffleMode').value,
                 questions: mappedQuestions
             };
-            const btn = document.getElementById('btn-upload');
+            // Disable both entry buttons: this handler runs from the quiz
+            // builder's Save button (#btn-saveQuizResource) as well as from
+            // the upload modal's flow (#btn-upload); leaving either enabled
+            // lets a double-tap re-POST the quiz (no server dedupe here).
+            const btn = document.getElementById('btn-saveQuizResource');
+            const uploadBtn = document.getElementById('btn-upload');
             if (btn) btn.disabled = true;
+            if (uploadBtn) uploadBtn.disabled = true;
             try {
                 let url = '/api/teacher/quiz-resource';
                 let method = 'POST';
@@ -1572,6 +1578,7 @@
                 showAlert(__('content.notif.network_error'), true);
             } finally {
                 if (btn) btn.disabled = false;
+                if (uploadBtn) uploadBtn.disabled = false;
             }
         }
 

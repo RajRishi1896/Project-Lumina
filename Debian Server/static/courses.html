@@ -824,6 +824,11 @@
                 url = '/api/teacher/courses/' + currentCourseId + '/topics';
                 method = 'POST';
             }
+            // In-flight disable: the server inserts topics verbatim (no
+            // dedupe), so a double-tap before this resolves would create two
+            // identical chapter rows.
+            const saveBtn = document.getElementById('btn-saveChapter');
+            if (saveBtn) saveBtn.disabled = true;
             try {
                 const res = await fetch(url, { method: method, credentials: 'include', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title: title, unlock_mode: unlockMode}) });
                 if (res.ok) {
@@ -834,6 +839,7 @@
                     showAlert(err.detail || __('courses.chapter_save_failed'), true);
                 }
             } catch (e) { showAlert(__('courses.notif.connection_error'), true); }
+            finally { if (saveBtn) saveBtn.disabled = false; }
         }
 
         /** Delete chapter */
@@ -1530,30 +1536,38 @@
                 questions: quizQuestions
             };
 
-            fetch('/api/teacher/courses/' + currentCourseId + '/quiz', {
+            // In-flight disable: server inserts course quizzes verbatim (no
+            // dedupe), and when no course is saved yet this flow first runs
+            // the course create.
+            const saveBtn = document.getElementById('btn-saveQuiz');
+            if (saveBtn) saveBtn.disabled = true;
+            try {
+                const r = await fetch('/api/teacher/courses/' + currentCourseId + '/quiz', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
                 credentials: 'include'
-            }).then(function(r) {
+                });
                 if (r.ok) {
                     showAlert(__('courses.notif.quiz_saved'), false);
                     closeQuizBuilder();
-                    return r.json().then(function(data) {
-                        const existing = courseResources.findIndex(function(res) { return res.id === data.id; });
-                        if (existing >= 0) {
-                            courseResources[existing] = data;
-                        } else {
-                            courseResources.push(data);
-                        }
-                        renderCourseResources();
-                    });
+                    const data = await r.json().catch(function() { return {}; });
+                    const existing = courseResources.findIndex(function(res) { return res.id === data.id; });
+                    if (existing >= 0) {
+                        courseResources[existing] = data;
+                    } else {
+                        courseResources.push(data);
+                    }
+                    renderCourseResources();
                 } else {
-                    return r.json().then(function(e) { showAlert(e.detail || __('courses.notif.quiz_save_failed'), true); });
+                    const err = await r.json().catch(function() { return {}; });
+                    showAlert(err.detail || __('courses.notif.quiz_save_failed'), true);
                 }
-            }).catch(function() {
+            } catch (e) {
                 showAlert(__('courses.notif.connection_error'), true);
-            });
+            } finally {
+                if (saveBtn) saveBtn.disabled = false;
+            }
         }
 
         /**
@@ -1882,39 +1896,47 @@
             const payload = buildCoursePayload(status || 'draft');
             const title = payload.title;
             if (!title) { showAlert(__('courses.notif.title_required'), true); return false; }
-            const method = currentCourseId ? 'PUT' : 'POST';
-            const url = currentCourseId ? '/api/teacher/courses/' + currentCourseId : '/api/teacher/courses';
-            let response;
+            // In-flight disable: a double-tap while the POST is pending would
+            // create the course twice (server has no dedupe).
+            const saveBtn = document.getElementById('btn-saveDraft');
+            if (saveBtn) saveBtn.disabled = true;
             try {
-                response = await fetch(url, {
-                    method: method,
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload),
-                    credentials: 'include'
-                });
-            } catch (error) {
-                showAlert(__('courses.notif.connection_error'), true);
-                return false;
+                const method = currentCourseId ? 'PUT' : 'POST';
+                const url = currentCourseId ? '/api/teacher/courses/' + currentCourseId : '/api/teacher/courses';
+                let response;
+                try {
+                    response = await fetch(url, {
+                        method: method,
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload),
+                        credentials: 'include'
+                    });
+                } catch (error) {
+                    showAlert(__('courses.notif.connection_error'), true);
+                    return false;
+                }
+                if (!response.ok) {
+                    const error = await response.json().catch(function() { return {}; });
+                    showAlert(error.detail || __('courses.notif.save_failed'), true);
+                    return false;
+                }
+                const data = await response.json().catch(function() { return {}; });
+                currentCourseId = data.id || currentCourseId;
+                if (!currentCourseId) {
+                    showAlert(__('courses.notif.save_failed'), true);
+                    return false;
+                }
+                try {
+                    await uploadStagedFiles(currentCourseId);
+                } catch (error) {
+                    return false;
+                }
+                showAlert(__('courses.notif.saved'), false);
+                backToCourses();
+                return true;
+            } finally {
+                if (saveBtn) saveBtn.disabled = false;
             }
-            if (!response.ok) {
-                const error = await response.json().catch(function() { return {}; });
-                showAlert(error.detail || __('courses.notif.save_failed'), true);
-                return false;
-            }
-            const data = await response.json().catch(function() { return {}; });
-            currentCourseId = data.id || currentCourseId;
-            if (!currentCourseId) {
-                showAlert(__('courses.notif.save_failed'), true);
-                return false;
-            }
-            try {
-                await uploadStagedFiles(currentCourseId);
-            } catch (error) {
-                return false;
-            }
-            showAlert(__('courses.notif.saved'), false);
-            backToCourses();
-            return true;
         }
 
         /**
@@ -1962,7 +1984,15 @@
         /** Saves edits and uploads before setting the published status. @returns {Promise<void>} */
         async function publishCourse() {
             if (!currentCourseId) {
-                if (!await saveCourseAsync('draft')) return;
+                // In-flight disable: without a saved course, the publish tap
+                // runs a create; a double-tap would duplicate the course.
+                const pubBtn = document.getElementById('btn-publish');
+                if (pubBtn) pubBtn.disabled = true;
+                try {
+                    if (!await saveCourseAsync('draft')) return;
+                } finally {
+                    if (pubBtn) pubBtn.disabled = false;
+                }
             } else {
                 const payload = buildCoursePayload();
                 const title = payload.title;
@@ -2007,9 +2037,17 @@
          * the progress bar can track upload bytes, then reload the list.
          */
         function importCourseZip() {
+            // In-flight disable: only this button reopens the file picker, so
+            // disabling it for the upload covers re-selection; the server
+            // applies no course-level duplicate check on imports.
+            const importBtn = document.getElementById('btn-importCourse');
+            if (importBtn) importBtn.disabled = true;
             const input = document.getElementById('importZipInput');
             const file = input.files[0];
-            if (!file) return;
+            if (!file) {
+                if (importBtn) importBtn.disabled = false;
+                return;
+            }
 
             const formData = new FormData();
             formData.append('file', file);
@@ -2051,6 +2089,7 @@
 
             xhr.onloadend = function() {
                 if (progressDiv) progressDiv.style.display = 'none';
+                if (importBtn) importBtn.disabled = false;
             };
 
             xhr.send(formData);
@@ -2094,8 +2133,17 @@
             document.addEventListener('languageChanged', function() { renderCourseResources(); });
             document.getElementById('btn-addQuiz')?.addEventListener('click', openQuizBuilder);
             document.getElementById('btn-exportCourseZip')?.addEventListener('click', async function() {
-                if (!currentCourseId && !await saveCourseAsync('draft')) return;
-                if (currentCourseId) exportCourse(currentCourseId);
+                // Guarded like the other course-create callers: with no saved
+                // course this runs a create that has no server dedupe.
+                const btn = this;
+                if (btn.disabled) return;
+                btn.disabled = true;
+                try {
+                    if (!currentCourseId && !await saveCourseAsync('draft')) return;
+                    if (currentCourseId) exportCourse(currentCourseId);
+                } finally {
+                    btn.disabled = false;
+                }
             });
 
             // Cover image

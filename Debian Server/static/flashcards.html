@@ -335,6 +335,11 @@
             for (let i = 0; i < rows.length; i++) {
                 cards.push({front: rows[i].querySelector('.card-front').value, back: rows[i].querySelector('.card-back').value});
             }
+            // In-flight disable: the server creates a deck verbatim (no
+            // dedupe), so a double-tap before this resolves would insert a
+            // duplicate deck.
+            const saveBtn = document.getElementById('btn-saveDeck');
+            if (saveBtn) saveBtn.disabled = true;
             try {
                 const headers = { 'Content-Type': 'application/json' };
                 const body = JSON.stringify({title: title, topic_id: topic_id, cards: cards});
@@ -349,6 +354,7 @@
                 closeDeckEditor();
                 loadDecks();
             } catch (e) { showAlert(__('courses.notif.connection_error'), true); }
+            finally { if (saveBtn) saveBtn.disabled = false; }
         }
 
         /**
