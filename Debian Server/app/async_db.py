@@ -39,7 +39,10 @@ def _conn():
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=5000")
-        conn.execute("PRAGMA cache_size=-8000")
+        # 2 MB pager cache per pooled connection: hub.db is metadata-sized
+        # (~4 MB today), so the old -8000 duplicated the same hot pages
+        # across up to 20 handles. Bump only if hub.db grows well past 2 MB.
+        conn.execute("PRAGMA cache_size=-2000")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         _local.conn = conn
