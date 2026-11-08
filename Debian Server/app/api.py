@@ -328,7 +328,10 @@ app.mount("/static", StaticFiles(directory="static", html=True), name="static")
 
 
 from fastapi.responses import PlainTextResponse  # noqa: E402
+from starlette.datastructures import Headers  # noqa: E402
+from starlette.staticfiles import NotModifiedResponse  # noqa: E402
 from app.quiz_payloads import is_private_resource_file_path  # noqa: E402
+from app.file_transfer import MmapFileResponse  # noqa: E402
 
 
 class SecureUploadFiles(StaticFiles):
@@ -345,6 +348,14 @@ class SecureUploadFiles(StaticFiles):
         if await is_private_resource_file_path(path):
             return PlainTextResponse("Not Found", status_code=404)
         return await super().get_response(path, scope)
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        """Serve large uploads from the page cache instead of executor reads."""
+        response = MmapFileResponse(full_path, stat_result=stat_result, status_code=status_code)
+        request_headers = Headers(scope=scope)
+        if self.is_not_modified(response.headers, request_headers):
+            return NotModifiedResponse(response.headers)
+        return response
 
 
 app.mount("/files", SecureUploadFiles(directory="uploads"), name="files")
