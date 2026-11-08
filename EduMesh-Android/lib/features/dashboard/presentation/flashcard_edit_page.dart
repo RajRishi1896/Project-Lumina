@@ -149,6 +149,13 @@ class _FlashcardEditPageState extends State<FlashcardEditPage> {
       return;
     }
     if (!mounted) return;
+    if (widget.deckId == null) {
+      // Newly created deck: return to the deck list, which reloads on this
+      // route's completion. Staying would let a second Save tap create the
+      // same deck again, since deckId is still null.
+      Navigator.pop(context);
+      return;
+    }
     setState(() {
       _saving = false;
       _savedOnce = true;
