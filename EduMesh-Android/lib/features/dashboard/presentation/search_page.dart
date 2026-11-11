@@ -240,7 +240,8 @@ class _SearchPageState extends State<SearchPage> {
     } catch (_) {}
   }
 
-  Future<bool> _toggleSaveStatus(ResourceModel resource) async {
+  /// Returns the new saved state, or null when the local write failed.
+  Future<bool?> _toggleSaveStatus(ResourceModel resource) async {
     try {
       final db = DBHelper();
       final id = resource.id;
@@ -264,7 +265,7 @@ class _SearchPageState extends State<SearchPage> {
       return true;
     } catch (e) {
       debugPrint('Error toggling bookmark: $e');
-      return false;
+      return null;
     }
   }
 
@@ -1163,23 +1164,34 @@ class _SearchPageState extends State<SearchPage> {
                                                 final messenger =
                                                     ScaffoldMessenger.of(
                                                         context);
-                                                final wasSaved = _savedStatuses[
-                                                        original.id] ??
-                                                    false;
-                                                await _toggleSaveStatus(
-                                                    original);
-                                                if (mounted) {
-                                                  setState(() => _savedStatuses[
-                                                      original.id] = !wasSaved);
-                                                }
+                                                final newState =
+                                                    await _toggleSaveStatus(
+                                                        original);
+                                                if (!mounted) return;
                                                 messenger.hideCurrentSnackBar();
+                                                if (newState == null) {
+                                                  // Local write failed: keep
+                                                  // the old icon and say why.
+                                                  messenger.showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(l10n
+                                                          .snackbarSaveFailed),
+                                                      duration: const Duration(
+                                                          milliseconds: 600),
+                                                    ),
+                                                  );
+                                                  return;
+                                                }
+                                                setState(() =>
+                                                    _savedStatuses[original.id] =
+                                                        newState);
                                                 messenger.showSnackBar(
                                                   SnackBar(
-                                                    content: Text(wasSaved
+                                                    content: Text(newState
                                                         ? l10n
-                                                            .snackbarRemovedFromSaved
+                                                            .snackbarAddedToSaved
                                                         : l10n
-                                                            .snackbarAddedToSaved),
+                                                            .snackbarRemovedFromSaved),
                                                     duration: const Duration(
                                                         milliseconds: 600),
                                                   ),

@@ -674,14 +674,13 @@ class DownloadQueue extends ChangeNotifier {
       // Single summary notification instead of per-item (ungrouped tasks only;
       // grouped tasks already produced exactly one verdict notification each).
       if (ownsRun && (completedCount > 0 || failedCount > 0)) {
-        final msg = completedCount == 1
-            ? lastCompletedTitle
-            : completedCount > 1
-                ? '$completedCount downloads complete'
-                : '';
-        if (msg.isNotEmpty) {
+        if (completedCount == 1) {
           unawaited(NotificationService()
-              .showDownloadComplete(msg)
+              .showDownloadComplete(lastCompletedTitle)
+              .catchError((_) {}));
+        } else if (completedCount > 1) {
+          unawaited(NotificationService()
+              .showDownloadCompleteSummary(completedCount)
               .catchError((_) {}));
         }
         if (completedCount + groupedCompleted > 0) {
@@ -697,8 +696,7 @@ class DownloadQueue extends ChangeNotifier {
         }
         if (failedCount > 0) {
           unawaited(NotificationService()
-              .showDownloadFailed(
-                  '$failedCount download${failedCount > 1 ? 's' : ''} failed')
+              .showDownloadFailedSummary(failedCount)
               .catchError((_) {}));
         }
       } else if (ownsRun && groupedCompleted > 0) {

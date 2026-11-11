@@ -367,6 +367,9 @@ class _QuizPlayerPageState extends State<QuizPlayerPage> {
 
   Future<void> _submitQuiz({bool autoSubmit = false}) async {
     if (_submitted || _sessionGeneration != ApiClient.sessionGeneration) return;
+    // A detach during a failed/hung load must not record an empty attempt:
+    // zero answers and no questions shown, but it still burns the attempt.
+    if (_quiz == null || _questions.isEmpty) return;
     _timer?.cancel();
     _submitted = true;
     _showResults = true;

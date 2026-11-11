@@ -720,8 +720,9 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                                           final oldPath = match.first['local_path'] as String?;
                                           final newPath = oldPath ?? dlPath;
                                           if (oldPath != null) {
-                                            final oldFile = File(oldPath);
-                                            if (await oldFile.exists()) await oldFile.delete();
+                                            // rename replaces the target atomically on
+                                            // POSIX: if it fails the old download is
+                                            // still intact for the catch below.
                                             await File(dlPath).rename(oldPath);
                                           }
                                           await DBHelper().insertDownload(item.id, newPath, item.title, item.subject, item.grade, item.type.name, mtime: item.mtime);

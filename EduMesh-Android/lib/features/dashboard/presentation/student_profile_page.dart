@@ -178,7 +178,10 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
           _loading = false;
         });
       }
-    } catch (_) {
+    } catch (e, st) {
+      // ponytail: the original silent catch hid a real load failure for an
+      // entire debugging session; keep one visible line in the log.
+      debugPrint('ProfileLoad failed: $e\n$st');
       if (mounted) setState(() => _loading = false);
     }
     try {

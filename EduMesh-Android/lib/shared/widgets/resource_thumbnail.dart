@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
@@ -9,10 +11,10 @@ import '../../core/utils/file_utils.dart';
 
 /// A thumbnail image for a [ResourceModel].
 ///
-/// Fetches the thumbnail from the server via `/api/thumbnail/{id}` and
-/// falls back to a coloured icon (or a "WIKI" label for kiwix resources)
-/// when the image is unavailable.
-class ResourceThumbnail extends StatelessWidget {
+/// Fetches the thumbnail bytes from the server via `/api/thumbnail/{id}`
+/// through the pinned-CA Dio client, and falls back to a coloured icon
+/// (or a "WIKI" label for kiwix resources) when the image is unavailable.
+class ResourceThumbnail extends StatefulWidget {
   /// The resource whose thumbnail should be displayed.
   final ResourceModel resource;
 
@@ -33,6 +35,34 @@ class ResourceThumbnail extends StatelessWidget {
   }) : resource = ResourceModel(id: id, title: title, type: type, subject: '', grade: '');
 
   @override
+  State<ResourceThumbnail> createState() => _ResourceThumbnailState();
+}
+
+class _ResourceThumbnailState extends State<ResourceThumbnail> {
+  ResourceModel get resource => widget.resource;
+  double get size => widget.size;
+
+  late final Future<Uint8List?> _thumbFuture = _loadThumb();
+
+  /// Fetches the thumbnail bytes through the pinned-CA Dio client.
+  ///
+  /// Image.network cannot be used: the platform HTTP client does not trust
+  /// the hub's private CA, so on a pinned TLS hub every thumbnail silently
+  /// never loaded and always fell back to the icon.
+  Future<Uint8List?> _loadThumb() async {
+    if (resource.id.isEmpty) return null;
+    try {
+      final resp = await ApiClient.getBinary('/api/thumbnail/${resource.id}')
+          .timeout(const Duration(seconds: 8));
+      final bytes = resp.data;
+      if (bytes == null || bytes.isEmpty) return null;
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ClipRRect(
@@ -49,21 +79,25 @@ class ResourceThumbnail extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final fallback = _buildFallbackIcon(context, cs, l10n);
     if (resource.id.isEmpty) return fallback;
-    final thumbUrl = '${ApiClient.baseUrl}/api/thumbnail/${resource.id}';
-    return Image.network(
-      thumbUrl,
-      fit: BoxFit.cover,
-      semanticLabel: resource.title,
-      cacheWidth: (size * MediaQuery.of(context).devicePixelRatio).round(),
-      cacheHeight: (size * MediaQuery.of(context).devicePixelRatio).round(),
-      loadingBuilder: (context, child, progress) {
-        if (progress == null) return child;
+    return FutureBuilder<Uint8List?>(
+      future: _thumbFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasData && snapshot.data != null) {
+          return Image.memory(
+            snapshot.data!,
+            fit: BoxFit.cover,
+            semanticLabel: resource.title,
+            cacheWidth: (size * MediaQuery.of(context).devicePixelRatio).round(),
+            cacheHeight: (size * MediaQuery.of(context).devicePixelRatio).round(),
+            gaplessPlayback: true,
+          );
+        }
+        if (snapshot.hasError) return fallback;
         return Container(
           color: cs.surfaceContainerHighest,
           child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
         );
       },
-      errorBuilder: (context, error, stackTrace) => fallback,
     );
   }
 

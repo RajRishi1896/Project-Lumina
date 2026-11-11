@@ -131,6 +131,31 @@
   "snackbarDownloadRemoved": "డౌన్‌లోడ్ తీసివేయబడింది",
   "snackbarRemovedFromSaved": "సేవ్ చేసిన వాటి నుండి తీసివేయబడింది",
   "snackbarAddedToSaved": "సేవ్ చేసిన వాటిలో చేర్చబడింది",
+  "snackbarSaveFailed": "సేవ్ చేసిన జాబితా అప్‌డేట్ కాలేదు. మళ్ళీ ప్రయత్నించండి.",
+  "@snackbarSaveFailed": {
+    "description": "SnackBar shown when adding or removing a resource from Saved fails in the search results or the Saved resources lists; shown after the user taps the bookmark toggle. Max 20 characters in English; allow up to 30 in translations.",
+    "x_machine_translated": true
+  },
+  "downloadCountCompleteNotificationBody": "{n, plural, =1{1 డౌన్‌లోడ్ పూర్తయింది} other{{n} డౌన్‌లోడ్‌లు పూర్తయ్యాయి}}",
+  "@downloadCountCompleteNotificationBody": {
+    "description": "System notification body after a download batch with several resources finished, on the download channel while the app may be closed. Placeholder n = number of completed downloads.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    },
+    "x_machine_translated": true
+  },
+  "downloadCountFailedNotificationBody": "{n, plural, =1{1 డౌన్‌లోడ్ విఫలమైంది} other{{n} డౌన్‌లోడ్‌లు విఫలమయ్యాయి}}",
+  "@downloadCountFailedNotificationBody": {
+    "description": "System notification body after a download batch finished with failures; the student can retry from the saved list. Placeholder n = number of failed downloads.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    },
+    "x_machine_translated": true
+  },
   "downloadQueueTitle": "డౌన్‌లోడ్ క్యూ",
   "downloadQueueEmpty": "క్యూలో డౌన్‌లోడ్‌లు లేవు",
   "downloadQueueClearAll": "అన్నీ క్లియర్ చేయండి",
@@ -473,15 +498,21 @@
   "@flashcardCardCountMinutes": {
     "description": "Deck library recommended card meta line: card count and estimated study minutes at ~20 seconds per card.",
     "placeholders": {
-      "count": { "type": "int" },
-      "mins": { "type": "int" }
+      "count": {
+        "type": "int"
+      },
+      "mins": {
+        "type": "int"
+      }
     }
   },
   "flashcardDueToday": "{count, plural, =0{ఈరోజు కార్డులు లేవు} =1{ఈరోజు 1 కార్డు ఉంది} other{ఈరోజు {count} కార్డులు ఉన్నాయి}}",
   "@flashcardDueToday": {
     "description": "Deck library my-deck card meta line: how many cards are due for review now.",
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "flashcardOfficial": "అధికారిక",
@@ -504,7 +535,9 @@
   "@flashcardLastStudied": {
     "description": "Deck details line under the mastery bar: when the deck was last reviewed. Hidden when never studied.",
     "placeholders": {
-      "days": { "type": "int" }
+      "days": {
+        "type": "int"
+      }
     }
   },
   "flashcardStudyNow": "ఇప్పుడే చదవండి",
@@ -551,7 +584,9 @@
   "@flashcardCardsCount": {
     "description": "Editor Cards header count on the right, and deck details stat number context.",
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "flashcardPreview": "మునుజూపు",

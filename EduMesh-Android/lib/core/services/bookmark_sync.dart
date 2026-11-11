@@ -80,9 +80,14 @@ class BookmarkSync {
   /// ids the server did not return (offline-created convergence). Never
   /// throws.
   static Future<void> convergeAfterLogin() async {
+    // Stamp the session: a logout/profile switch between the fetch and the
+    // inserts must not write one profile's server bookmarks into another
+    // profile's database (same generation-guard seam as MutationQueue).
+    final generation = ApiClient.sessionGeneration;
     try {
       if (!ConnectivityService().isOnline) return;
       final resp = await ApiClient.get(fetchEndpoint).timeout(const Duration(seconds: 10));
+      if (ApiClient.sessionGeneration != generation) return;
       final data = resp.data;
       final raw = data is Map && data['bookmarks'] is List
           ? (data['bookmarks'] as List).whereType<Map>().toList()
@@ -102,6 +107,7 @@ class BookmarkSync {
         );
       }
       final serverIds = server.map((b) => (b['resource_id'] ?? '').toString()).toSet();
+      if (ApiClient.sessionGeneration != generation) return;
       if (localOnlyIds(localIds, serverIds).isNotEmpty) await push();
     } catch (e) {
       debugPrint('BookmarkSync: converge failed; $e');

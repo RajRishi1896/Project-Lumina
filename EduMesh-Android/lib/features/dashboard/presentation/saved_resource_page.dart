@@ -215,8 +215,6 @@ class _SavedListByTypeState extends State<_SavedListByType> {
   Set<String> _downloadedIds = {};
   Set<String> _removedIds = {};
   Set<String> _tombstoneIds = {};
-  final Set<String> _downloadingIds = {};
-  final Set<String> _pendingIds = {};
   bool _loading = true;
 
   @override
@@ -337,7 +335,8 @@ class _SavedListByTypeState extends State<_SavedListByType> {
     }
   }
 
-  Future<bool> _toggleSave(String id) async {
+  /// Returns the new saved state, or null when the local write failed.
+  Future<bool?> _toggleSave(String id) async {
     try {
       final db = DBHelper();
       final bookmarked = await db.getBookmarkedIds();
@@ -351,22 +350,35 @@ class _SavedListByTypeState extends State<_SavedListByType> {
       return true;
     } catch (e) {
       debugPrint('Error toggling bookmark: $e');
-      return false;
+      return null;
     }
   }
 
-  /// Removes a tombstoned save locally and backs the removal up.
+  /// Removes a tombstoned save locally and backs the removal up. On a failed
+  /// local write the card stays visible instead of silently re-appearing on
+  /// the next refresh, and the failure is surfaced.
   Future<void> _unsaveTombstone(String id) async {
+    bool removed = false;
     try {
       await DBHelper().removeBookmark(id);
       unawaited(BookmarkSync.push());
-    } catch (_) {}
-    SavedResourcesPage.refreshNotifier.value++;
+      removed = true;
+    } catch (e) {
+      debugPrint('SavedPage: tombstone removal failed: $e');
+    }
+    if (removed) SavedResourcesPage.refreshNotifier.value++;
     if (mounted) {
-      setState(() {
-        _savedItems.removeWhere((r) => r.id == id);
-        _tombstoneIds.remove(id);
-      });
+      if (removed) {
+        setState(() {
+          _savedItems.removeWhere((r) => r.id == id);
+          _tombstoneIds.remove(id);
+        });
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(AppLocalizations.of(context)!.snackbarSaveFailed),
+          duration: const Duration(milliseconds: 600),
+        ));
+      }
     }
   }
 
@@ -549,7 +561,6 @@ class _SavedListByTypeState extends State<_SavedListByType> {
           return _buildTombstoneCard(item, displayTitle, resourceId, cs, tt, l10n);
         }
         final isSavedDownloaded = _downloadedIds.contains(resourceId);
-        final isSavedDownloading = _downloadingIds.contains(resourceId);
         final isRemoved = _removedIds.contains(resourceId);
         return GestureDetector(
           onTap: () => _openItem(item),
@@ -595,14 +606,7 @@ class _SavedListByTypeState extends State<_SavedListByType> {
                   ),
                 ),
                 SizedBox(width: AppSpacing.sm.w),
-                if (isSavedDownloading)
-                  SizedBox(
-                    width: 24.w,
-                    height: 24.h,
-                    child: const CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  IconButton(
+                IconButton(
                     icon: Icon(
                       isSavedDownloaded ? Icons.check_circle : Icons.download_outlined,
                       color: isSavedDownloaded ? LuminaColors.successGreen : cs.primary,
@@ -658,8 +662,6 @@ class _SavedListByTypeState extends State<_SavedListByType> {
                             title: item.title, subject: item.subject,
                             grade: item.grade, type: item.type.name,
                           );
-                          if (generation != ApiClient.sessionGeneration) return;
-                          if (mounted) setState(() => _pendingIds.add(resourceId));
                         }
                       }
                     },
@@ -668,7 +670,18 @@ class _SavedListByTypeState extends State<_SavedListByType> {
                 IconButton(
                   icon: Icon(Icons.bookmark_remove, color: cs.error),
                   onPressed: () async {
-                    await _toggleSave(item.id);
+                    final messenger = ScaffoldMessenger.of(context);
+                    final newState = await _toggleSave(item.id);
+                    if (newState == null) {
+                      // Local write failed: the card stays; say why.
+                      if (mounted) {
+                        messenger.showSnackBar(SnackBar(
+                          content: Text(l10n.snackbarSaveFailed),
+                          duration: const Duration(milliseconds: 600),
+                        ));
+                      }
+                      return;
+                    }
                     if (mounted) {
                       setState(() {
                         _savedItems.removeWhere((r) => r.id == item.id);

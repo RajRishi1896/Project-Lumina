@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:edumesh_android/l10n/app_localizations.dart';
+import '../../core/providers/locale_provider.dart';
 
 /// A singleton service for managing local notification display and permissions.
 ///
@@ -136,6 +138,49 @@ class NotificationService {
       id: _nextId++,
       title: _failedNotificationTitle,
       body: _failedNotificationBody.replaceAll('{title}', title),
+    );
+  }
+
+  /// Shows a bulk completion summary for [count] downloads finished in one
+  /// queue run. The count makes the ICU plural resolvable only at show time,
+  /// so the text comes from the persisted app locale's context-free lookup
+  /// (same seam as `main.dart`'s `_backgroundL10n`), with English fallback.
+  Future<void> showDownloadCompleteSummary(int count) async {
+    await _showCountSummary(
+      count,
+      title: _completeNotificationTitle,
+      body: (l10n) => l10n.downloadCountCompleteNotificationBody(count),
+      fallback: (n) => '$n downloads complete',
+    );
+  }
+
+  /// Shows a bulk failure summary for [count] downloads that exhausted their
+  /// retries; same locale resolution as [showDownloadCompleteSummary].
+  Future<void> showDownloadFailedSummary(int count) async {
+    await _showCountSummary(
+      count,
+      title: _failedNotificationTitle,
+      body: (l10n) => l10n.downloadCountFailedNotificationBody(count),
+      fallback: (n) => n == 1 ? '1 download failed' : '$n downloads failed',
+    );
+  }
+
+  Future<void> _showCountSummary(
+    int count, {
+    required String title,
+    required String Function(AppLocalizations) body,
+    required String Function(int) fallback,
+  }) async {
+    var text = fallback(count);
+    try {
+      // Locale lookups fail while preferences load; digits-only count text is
+      // wrapped into the localized plural once a locale resolves.
+      text = body(lookupAppLocalizations(await loadProfileLocale()));
+    } catch (_) {}
+    return _show(
+      id: _nextId++,
+      title: title,
+      body: text,
     );
   }
 

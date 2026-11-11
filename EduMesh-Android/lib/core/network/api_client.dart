@@ -601,7 +601,21 @@ class ApiClient {
     _resolveCompleter = completer;
     try {
       final mdnsUrl = await _mdnsDiscover();
-      final replacement = mdnsUrl ?? (force ? _gatewayFallback : null);
+      String? replacement = mdnsUrl;
+      if (mdnsUrl == null && force) {
+        if (_gatewayFallback == _baseUrl) {
+          replacement = _gatewayFallback;
+        } else {
+          // Only adopt the gateway when a hub answers there: an
+          // unconditional swap discards a working address and rewrites the
+          // cached fallback IP on networks where 10.42.0.1 is not the hub
+          // (plain LAN, emulator QA).
+          final gatewayPem = await _fetchHubCertificate(
+              Uri.parse(_gatewayFallback).host,
+              timeout: const Duration(milliseconds: 400));
+          if (gatewayPem != null) replacement = _gatewayFallback;
+        }
+      }
       if (replacement == _baseUrl) {
         // Retry a failed first pin after connectivity returns at the same IP.
         if (certificateError != null) await _pinHubCertificate();
