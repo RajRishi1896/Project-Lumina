@@ -165,7 +165,7 @@
     <!-- Section: Toast Container -->
     <div id="globalToastContainer" class="toast-container"></div>
 
-    <script src="/static/js/lumina.js?v=19"></script>
+    <script src="/static/js/lumina.js?v=20"></script>
     <script>
         let deckCards = [];
         let editingDeckId = null;
@@ -401,12 +401,16 @@
         /** POST the approve action for the pending submission with the chosen topic. */
         async function confirmApprove() {
             if (!approvingSubmissionId) return;
-            const topic_id = document.getElementById('approveTopic').value;
+            const submitBtn = document.getElementById('btn-confirmApprove');
+            if (submitBtn.disabled) return;
+            submitBtn.disabled = true;
             try {
+                const topic_id = document.getElementById('approveTopic').value;
                 const res = await fetch('/api/teacher/flashcards/submissions/' + approvingSubmissionId + '/approve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({topic_id: topic_id}), credentials: 'include' });
                 if (res.ok) { showAlert(__('courses.notif.saved'), false); approvingSubmissionId = null; document.getElementById('approveModal').classList.add('hidden'); loadDecks(); loadSubmissions(); }
                 else showError(res);
             } catch (e) { showAlert(__('courses.notif.connection_error'), true); }
+            finally { submitBtn.disabled = false; }
         }
 
         /**
@@ -422,12 +426,16 @@
         /** POST the reject action for the pending submission with the optional reason. */
         async function confirmReject() {
             if (!rejectingSubmissionId) return;
-            const reason = document.getElementById('rejectReason').value.trim();
+            const submitBtn = document.getElementById('btn-confirmReject');
+            if (submitBtn.disabled) return;
+            submitBtn.disabled = true;
             try {
+                const reason = document.getElementById('rejectReason').value.trim();
                 const res = await fetch('/api/teacher/flashcards/submissions/' + rejectingSubmissionId + '/reject', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({reason: reason}), credentials: 'include' });
                 if (res.ok) { showAlert(__('courses.notif.saved'), false); rejectingSubmissionId = null; document.getElementById('rejectModal').classList.add('hidden'); loadSubmissions(); }
                 else showError(res);
             } catch (e) { showAlert(__('courses.notif.connection_error'), true); }
+            finally { submitBtn.disabled = false; }
         }
 
         /**

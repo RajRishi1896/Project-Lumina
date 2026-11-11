@@ -467,7 +467,7 @@
     <!-- Section: Toast Container -->
     <div id="globalToastContainer" class="toast-container"></div>
 
-    <script src="/static/js/lumina.js?v=19"></script>
+    <script src="/static/js/lumina.js?v=20"></script>
     <!-- Section: Inline Scripts: course CRUD, editor, quiz builder -->
     <script>
         let courses = [];
@@ -2129,8 +2129,15 @@
             // hidden-input id, so all .value reads/writes keep working).
             initIconDropdown('addResType', ['textbook', 'khan', 'pyq', 'kiwix', 'notes']);
             // Dynamic table content is JS-rendered: re-render on language switch
-            // (the dropdown label refreshes itself via lumina.js).
-            document.addEventListener('languageChanged', function() { renderCourseResources(); });
+            // (the dropdown label refreshes itself via lumina.js). The courses
+            // table, chapter list, linked-course chips, and resource rows are
+            // all JS-rendered, so each needs its own re-render call.
+            document.addEventListener('languageChanged', function() {
+                renderCourses();
+                renderTopics();
+                renderLinkedCourses();
+                renderCourseResources();
+            });
             document.getElementById('btn-addQuiz')?.addEventListener('click', openQuizBuilder);
             document.getElementById('btn-exportCourseZip')?.addEventListener('click', async function() {
                 // Guarded like the other course-create callers: with no saved

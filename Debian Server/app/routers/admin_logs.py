@@ -73,7 +73,10 @@ async def admin_log(  # noqa: PLR0913
                     if success is not None:
                         evt_success = event.get("success")
                         want = success.lower() == "true"
-                        if evt_success is not None and evt_success != want:
+                        # Events without a success field match no filter side:
+                        # an admin asking for failures must not also see
+                        # ambiguous/legacy events lacking the field.
+                        if evt_success != want:
                             continue
                     if rid and event.get("request_id", "") != rid and event.get("ctx", {}).get("request_id", "") != rid:
                         continue

@@ -238,12 +238,12 @@ async def set_wifi_band(request: Request, admin_user: str = Depends(verify_admin
                     "reboot": False, "message": f"Already on {label}. No restart needed."}
 
         def _write_band_pref():
-            try:
-                os.makedirs(os.path.dirname(BAND_PREF_FILE), exist_ok=True)
-                with open(BAND_PREF_FILE, "w") as f:
-                    f.write(band)
-            except Exception:
-                pass
+            # Any failure here must surface (the caller returns an error and
+            # skips the audit/reboot): a silent pref-write failure would
+            # reboot the hub without actually changing the band.
+            os.makedirs(os.path.dirname(BAND_PREF_FILE), exist_ok=True)
+            with open(BAND_PREF_FILE, "w") as f:
+                f.write(band)
 
         await asyncio.to_thread(_write_band_pref)
         await audit(Action.WIFI_BAND_CHANGE, admin_user, severity="notice",

@@ -75,7 +75,7 @@
     <!-- Section: Toast Container: global notification area (top-right, fixed) -->
     <div id="globalToastContainer" class="toast-container"></div>
 
-    <script src="/static/js/lumina.js?v=19"></script>
+    <script src="/static/js/lumina.js?v=20"></script>
     <!-- Section: Inline Scripts: student list logic, filtering, rendering -->
     <script>
         let allStudents = [];
@@ -170,10 +170,16 @@
                     if (s.grade && allGrades.indexOf(s.grade) === -1) allGrades.push(s.grade);
                 });
                 allGrades.sort(function(a, b) { return parseInt(a) - parseInt(b); });
+                const prevGrade = gradeFilter.value;
                 gradeFilter.innerHTML = '<option value="">' + __('students.all_grades') + '</option>' + allGrades.map(function(g) {
                     const label = gradeNameMap[g] || (__('students.class_prefix') + g);
                     return '<option value="' + esc(g) + '">' + esc(label) + '</option>';
                 }).join('') + '<option value="at_risk">' + __('students.sort_at_risk') + '</option>';
+                // Re-selecting the saved value keeps a refresh from silently
+                // resetting the teacher's active grade filter.
+                if (prevGrade && Array.prototype.some.call(gradeFilter.options, function(o) { return o.value === prevGrade; })) {
+                    gradeFilter.value = prevGrade;
+                }
                 renderStudents(allStudents);
             }).catch(function() {
                 container.innerHTML = '<div class="empty-state" style="color: var(--danger);">' + __('students_connection_error') + '</div>';

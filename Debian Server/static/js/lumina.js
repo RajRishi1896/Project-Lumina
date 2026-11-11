@@ -968,7 +968,19 @@ let userRole = 'teacher';
  * is expired (non-ok response), the user is redirected to the error page.
  * @returns {Promise<void>}
  */
+/** @type {Promise<void>|null} In-flight /whoami fetch; boot and page-init calls share it. */
+let _whoamiRequest = null;
+
 async function loadWhoAmI() {
+    // Every page's init calls loadWhoAmI() and the DOMContentLoaded boot calls
+    // it too: share one in-flight request so a single page load hits /whoami
+    // once, while pages that need `.then(function() { ... })` still await it.
+    if (_whoamiRequest) return _whoamiRequest;
+    _whoamiRequest = _doLoadWhoAmI();
+    return _whoamiRequest;
+}
+
+async function _doLoadWhoAmI() {
     try {
         const res = await fetch('/whoami', { credentials: 'include' });
         if (!res.ok) {

@@ -8,6 +8,7 @@ request ID, and client IP.
 
 Rate limiting: Per-IP sliding window. Applied globally with per-route overrides.
 """
+import re
 import time
 import uuid
 import logging
@@ -15,6 +16,11 @@ from collections import defaultdict
 from starlette.middleware.base import BaseHTTPMiddleware
 
 logger = logging.getLogger("lumina.middleware")
+
+# Client-supplied X-Request-ID values are only honoured when they are short
+# opaque tokens: anything else (newlines, HTML, oversized blobs) would land in
+# log output and response headers unfiltered.
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 # ── Request ID ────────────────────────────────────────────────────────────────
 
@@ -26,7 +32,9 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
     """
     async def dispatch(self, request, call_next):
         """Attach a request ID to state and response headers for downstream logging."""
-        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        client_rid = request.headers.get("X-Request-ID")
+        valid = client_rid is not None and _REQUEST_ID_RE.match(client_rid) is not None
+        request_id = client_rid if valid else uuid.uuid4().hex[:12]
         request.state.request_id = request_id
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id

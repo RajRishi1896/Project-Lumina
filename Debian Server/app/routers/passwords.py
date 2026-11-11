@@ -3,7 +3,7 @@ import asyncio
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.async_db import db_exec, db_fetch_one
-from app.models import StatusResponse, PasswordResetRequest
+from app.models import StatusResponse, PasswordResetRequest, TeacherChangePasswordRequest, TeacherForceChangePasswordRequest
 from app.dependencies import (hash_password, verify_password, validate_password_strength,
                                verify_teacher, verify_admin, invalidate_tokens_for_user)
 from app.audit import audit, Action
@@ -15,8 +15,8 @@ router = APIRouter()
              summary="Change password",
              description="Changes the authenticated teacher's password after verifying the current password.",
              tags=["Teacher"],
-             responses={400: {"description": "Incorrect password, weak password, or update failed"}, 401: {"description": "Unauthorized"}})
-async def change_password(data: dict, teacher_user: str = Depends(verify_teacher)):
+             responses={400: {"description": "Incorrect password, weak password, or update failed"}, 401: {"description": "Unauthorized"}, 422: {"description": "Missing or invalid request fields"}})
+async def change_password(data: TeacherChangePasswordRequest, teacher_user: str = Depends(verify_teacher)):
     """Change the authenticated user's password.
 
     Args:
@@ -31,12 +31,12 @@ async def change_password(data: dict, teacher_user: str = Depends(verify_teacher
     if teacher_user == "admin":
         raise HTTPException(status_code=400, detail="Cannot change the default admin password.")  # i18n: user-facing error message
     row = await db_fetch_one("SELECT hashed_password FROM users WHERE username = ?", (teacher_user,))
-    if not row or not await asyncio.to_thread(verify_password, data.get('old_password'), row[0]):
+    if not row or not await asyncio.to_thread(verify_password, data.old_password, row[0]):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Incorrect current password.")  # i18n: user-facing error message
-    valid, msg = validate_password_strength(data.get('new_password'))
+    valid, msg = validate_password_strength(data.new_password)
     if not valid:
         raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
-    new_hash = await asyncio.to_thread(hash_password, data.get('new_password'))
+    new_hash = await asyncio.to_thread(hash_password, data.new_password)
     await db_exec("UPDATE users SET hashed_password = ?, reset_required = 0 WHERE username = ?", (new_hash, teacher_user))
     await invalidate_tokens_for_user(teacher_user)
     await audit(action=Action.CHANGE_PASSWORD, username=teacher_user, resource_type="account",
@@ -48,8 +48,8 @@ async def change_password(data: dict, teacher_user: str = Depends(verify_teacher
              summary="Force change password",
              description="Changes password when reset_required is set (used for first-login forced password reset).",
              tags=["Teacher"],
-             responses={400: {"description": "Reset not required, weak password, or update failed"}, 401: {"description": "Unauthorized"}})
-async def force_change_password(data: dict, teacher_user: str = Depends(verify_teacher)):
+             responses={400: {"description": "Reset not required, weak password, or update failed"}, 401: {"description": "Unauthorized"}, 422: {"description": "Missing or invalid request fields"}})
+async def force_change_password(data: TeacherForceChangePasswordRequest, teacher_user: str = Depends(verify_teacher)):
     """Force a password change when reset is required.
 
     Args:
@@ -63,10 +63,10 @@ async def force_change_password(data: dict, teacher_user: str = Depends(verify_t
     row = await db_fetch_one("SELECT reset_required FROM users WHERE username = ?", (teacher_user,))
     if not row or not row[0]:
         raise HTTPException(status_code=400, detail="Password reset not required.")  # i18n: user-facing error message
-    valid, msg = validate_password_strength(data.get('new_password'))
+    valid, msg = validate_password_strength(data.new_password)
     if not valid:
         raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
-    new_hash = await asyncio.to_thread(hash_password, data.get('new_password'))
+    new_hash = await asyncio.to_thread(hash_password, data.new_password)
     await db_exec("UPDATE users SET hashed_password = ?, reset_required = 0 WHERE username = ?", (new_hash, teacher_user))
     await invalidate_tokens_for_user(teacher_user)
     await audit(action=Action.FORCE_PASSWORD_CHANGE, username=teacher_user, resource_type="account",

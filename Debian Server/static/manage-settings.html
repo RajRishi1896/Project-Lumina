@@ -281,7 +281,7 @@
     <!-- Section: Bottom Nav (Mobile) -->
     <div id="bottomNav"></div>
 
-    <script src="/static/js/lumina.js?v=19"></script>
+    <script src="/static/js/lumina.js?v=20"></script>
     <!-- Section: Inline Scripts: all page logic merged here -->
     <script>
 
@@ -406,6 +406,12 @@
                 '</td></tr>';
         }
 
+        /** Detail row ids currently expanded; re-applied after re-renders so
+         *  the 15s log polling does not collapse an open detail row. Rows are
+         *  index-keyed, so a fresh poll keeps whichever row sits at that index
+         *  open: acceptable, and filters keep their own page reset. */
+        let _adminLogsExpanded = new Set();
+
         /** Render the current page of filtered logs into the table and pagination controls. */
         function _renderAdminLogsPage() {
             const tbody = document.getElementById('adminLogTable');
@@ -425,6 +431,12 @@
                 return;
             }
             tbody.innerHTML = pageItems.map(function(item, i) { return _renderExpandableRow(item, start + i); }).join('');
+            if (_adminLogsExpanded.size) {
+                _adminLogsExpanded.forEach(function(id) {
+                    const row = document.getElementById(id);
+                    if (row) row.style.display = 'table-row'; else _adminLogsExpanded.delete(id);
+                });
+            }
             if (pagination) pagination.style.display = 'flex';
             if (pageInfo) pageInfo.textContent = __('settings.page_of', {current: _adminLogsPage, total: totalPages});
             if (prevBtn) { prevBtn.disabled = _adminLogsPage <= 1; prevBtn.style.opacity = _adminLogsPage <= 1 ? '0.4' : '1'; }
@@ -907,8 +919,13 @@
                 if (copyEl) { navigator.clipboard.writeText(copyEl.dataset.copyRid); return; }
                 const toggleEl = e.target.closest('[data-toggle-detail]');
                 if (toggleEl) {
-                    const row = document.getElementById(toggleEl.dataset.toggleDetail);
-                    if (row) row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
+                    const detailId = toggleEl.dataset.toggleDetail;
+                    const row = document.getElementById(detailId);
+                    if (row) {
+                        const show = row.style.display === 'none';
+                        row.style.display = show ? 'table-row' : 'none';
+                        if (show) _adminLogsExpanded.add(detailId); else _adminLogsExpanded.delete(detailId);
+                    }
                     return;
                 }
                 const chipEl = e.target.closest('[data-clear-chip]');

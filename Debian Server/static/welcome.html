@@ -7,7 +7,7 @@
     <title data-i18n="welcome.page_title">Lumina Hub | Welcome</title>
     <link rel="icon" type="image/svg+xml" href="/static/assets/Favicon.svg">
     <script>document.documentElement.setAttribute('data-theme',localStorage.getItem('lumina-theme')||(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))</script>
-    <script src="/static/js/lumina.js?v=19"></script>
+    <script src="/static/js/lumina.js?v=20"></script>
     <link rel="stylesheet" href="/static/css/lumina.css?v=30">
 </head>
 <body>
@@ -357,14 +357,23 @@
                 return;
             }
             error.classList.add('hidden');
+            const submitBtn = document.getElementById('namePromptSubmit');
+            if (submitBtn.disabled) return;
+            submitBtn.disabled = true;
             try {
-                await fetch('/teacher/profile/name', {
+                const res = await fetch('/teacher/profile/name', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'include',
                     body: JSON.stringify({ name })
                 });
-            } catch (_) { /* ignore */ }
+                if (!res.ok) throw new Error();
+            } catch (_) {
+                submitBtn.disabled = false;
+                error.textContent = __('students_connection_error');
+                error.classList.remove('hidden');
+                return;
+            }
             window.location.href = '/static/index';
         });
 

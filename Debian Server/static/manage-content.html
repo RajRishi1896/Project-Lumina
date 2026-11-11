@@ -438,7 +438,7 @@
     <!-- Section: Toast Container: global notification area (top-right, fixed) -->
     <div id="globalToastContainer" class="toast-container"></div>
 
-    <script src="/static/js/lumina.js?v=19"></script>
+    <script src="/static/js/lumina.js?v=20"></script>
     <!-- Section: Inline Scripts: resource CRUD, upload handler, topics -->
     <script>
         let allResources = [];
@@ -949,6 +949,8 @@
                     gradeSel.appendChild(opt);
                 });
                 gradeSel.value = grade || 'General';
+            }).catch(function() {
+                showAlert(__('content.notif.network_error'), true);
             });
             loadEditTopicsForSubject();
             document.getElementById('editResourceModal').classList.remove('hidden');
@@ -1114,10 +1116,15 @@
                 let data = await res.json();
                 if (myToken !== _quizEditToken) return;
                 data = data.quiz || data;
+                // Blank-slate the builder first: a previously opened
+                // create/edit session must not leak stale fields into this
+                // quiz, and null optional fields fall back to the defaults
+                // resetStandaloneQuizBuilder applies.
+                resetStandaloneQuizBuilder();
                 document.getElementById('quizTitle').value = data.title || '';
-                if (data.time_limit_minutes != null) document.getElementById('quizTimeLimit').value = data.time_limit_minutes;
-                if (data.pass_threshold != null) document.getElementById('quizThreshold').value = data.pass_threshold;
-                if (data.max_attempts != null) document.getElementById('quizMaxAttempts').value = data.max_attempts;
+                document.getElementById('quizTimeLimit').value = data.time_limit_minutes != null ? data.time_limit_minutes : '10';
+                document.getElementById('quizThreshold').value = data.pass_threshold != null ? data.pass_threshold : 60;
+                document.getElementById('quizMaxAttempts').value = data.max_attempts != null ? data.max_attempts : '3';
                 document.getElementById('quizShuffleMode').value = data.shuffle_mode || 'none';
                 if (data.max_attempts != null && ![0,1,2,3,5,10].includes(data.max_attempts)) {
                     document.getElementById('quizMaxAttempts').value = 'custom';
@@ -1619,7 +1626,7 @@
             initIconDropdown('editResType', ['textbook', 'khan', 'pyq', 'kiwix', 'notes', 'quiz']);
             // Dynamic table content is JS-rendered: re-render on language switch
             // (dropdown labels refresh themselves via lumina.js).
-            document.addEventListener('languageChanged', function() { renderResourcePage(); });
+            document.addEventListener('languageChanged', function() { renderResourcePage(); renderTopicPage(); });
 
             document.getElementById('subjectSelect')?.addEventListener('change', function() {
                 const type = document.getElementById('type')?.value;

@@ -31,6 +31,13 @@ class StudentChangePasswordRequest(BaseModel):
     scholar_id: Optional[str] = Field(default="", max_length=100, description="Scholar identifier. Leave empty for self-service.", json_schema_extra={"example": "42"})
     old_password: Optional[str] = Field(default=None, max_length=128, description="Current password for verification. Not required when resetting after a forced reset.", json_schema_extra={"example": "oldpass"})
     new_password: str = Field(..., min_length=8, max_length=128, description="Desired new password.", json_schema_extra={"example": "newpass123"})
+class TeacherChangePasswordRequest(BaseModel):
+    """Teacher password change payload with current-password verification."""
+    old_password: str = Field(..., max_length=128, description="Current password for verification.", json_schema_extra={"example": "oldpass1"})
+    new_password: str = Field(..., min_length=8, max_length=128, description="Desired new password.", json_schema_extra={"example": "newpass123"})
+class TeacherForceChangePasswordRequest(BaseModel):
+    """Payload for the forced first-login password change; no old password exists."""
+    new_password: str = Field(..., min_length=8, max_length=128, description="Desired new password.", json_schema_extra={"example": "newpass123"})
 class PasswordResetRequest(BaseModel):
     """Password selected by an administrator for an account reset."""
     new_password: str = Field(..., min_length=8, max_length=128, description="Password selected by the administrator.", json_schema_extra={"example": "Chalk2026x"})
