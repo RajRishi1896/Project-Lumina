@@ -14,16 +14,16 @@ import 'package:edumesh_android/l10n/app_localizations.dart';
 void main() {
   const usersKey = 'lumina_users_list_secure';
 
-  Widget wrap() {
-    return const ProviderScope(
+  Widget wrap({bool forced = false}) {
+    return ProviderScope(
       child: ScreenUtilInit(
-        designSize: Size(360, 800),
+        designSize: const Size(360, 800),
         minTextAdapt: true,
         splitScreenMode: true,
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: ProfilePickerPage(),
+          home: ProfilePickerPage(forcedSignOut: forced),
         ),
       ),
     );
@@ -74,5 +74,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LoginPage), findsOneWidget);
+  });
+
+  testWidgets('session-ended notice appears only for forced sign-out',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('You were signed out'), findsNothing);
+
+    await tester.pumpWidget(wrap(forced: true));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('You were signed out'), findsOneWidget);
   });
 }

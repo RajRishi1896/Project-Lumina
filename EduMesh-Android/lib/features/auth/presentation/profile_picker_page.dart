@@ -8,6 +8,7 @@ import '../../../core/constants/app_spacing.dart';
 import '../../../core/providers/locale_provider.dart';
 import '../../../widgets/connection_gate.dart';
 import '../../../pages/app_shell.dart';
+import '../../../shared/widgets/forced_sign_out_notice.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_service.dart';
 import 'login_page.dart';
@@ -16,10 +17,15 @@ import 'welcome_page.dart';
 /// Routes to the [ProfilePickerPage] when other profiles remain on the
 /// device after logout, otherwise to the [WelcomePage]. Used by the settings
 /// sheet, the password-change flow, and [ApiClient.onForceLogout].
-Future<void> routeAfterLogout(NavigatorState navigator) async {
+///
+/// Set [forced] when the hub rejected the stored session so the target screen
+/// explains why the student must sign in again.
+Future<void> routeAfterLogout(NavigatorState navigator,
+    {bool forced = false}) async {
   final profiles = await AuthService().getKnownProfiles();
-  final target =
-      profiles.isNotEmpty ? const ProfilePickerPage() : const WelcomePage();
+  final target = profiles.isNotEmpty
+      ? ProfilePickerPage(forcedSignOut: forced)
+      : WelcomePage(forcedSignOut: forced);
   unawaited(navigator.pushAndRemoveUntil(
     luminaRoute(builder: (_) => target),
     (route) => false,
@@ -33,7 +39,10 @@ Future<void> routeAfterLogout(NavigatorState navigator) async {
 /// new student's dashboard, progress, and quiz data load fresh. An "Add
 /// profile" action hands off to the normal [LoginPage] register flow.
 class ProfilePickerPage extends ConsumerStatefulWidget {
-  const ProfilePickerPage({super.key});
+  const ProfilePickerPage({super.key, this.forcedSignOut = false});
+
+  /// Whether to show a session-ended notice above the profile list.
+  final bool forcedSignOut;
 
   @override
   ConsumerState<ProfilePickerPage> createState() => _ProfilePickerPageState();
@@ -137,7 +146,7 @@ class _ProfilePickerPageState extends ConsumerState<ProfilePickerPage> {
                       ),
                     ),
                   );
-              return ListView.builder(
+              final list = ListView.builder(
                 padding: EdgeInsets.symmetric(
                     horizontal: AppSpacing.lg.w, vertical: AppSpacing.md.h),
                 itemCount: itemCount,
@@ -228,6 +237,18 @@ class _ProfilePickerPageState extends ConsumerState<ProfilePickerPage> {
                     ),
                   );
                 },
+              );
+              if (!widget.forcedSignOut) return list;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg.w, vertical: AppSpacing.md.h),
+                    child: const ForcedSignOutNotice(),
+                  ),
+                  Expanded(child: list),
+                ],
               );
             }),
     );

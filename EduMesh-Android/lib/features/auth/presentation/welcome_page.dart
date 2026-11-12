@@ -12,6 +12,7 @@ import '../../../core/constants/lumina_colors.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/providers/locale_provider.dart';
 import '../../../shared/services/connectivity_service.dart';
+import '../../../shared/widgets/forced_sign_out_notice.dart';
 import '../../../shared/widgets/lumina_stepper.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 
@@ -20,7 +21,10 @@ const _illustrationSvg = 'assets/images/illustration.svg';
 /// Onboarding flow with language selection, captive portal guide, and display
 /// name setup.
 class WelcomePage extends ConsumerStatefulWidget {
-  const WelcomePage({super.key});
+  const WelcomePage({super.key, this.forcedSignOut = false});
+
+  /// Whether to show a session-ended notice above the onboarding content.
+  final bool forcedSignOut;
 
   @override
   ConsumerState<WelcomePage> createState() => _WelcomePageState();
@@ -87,6 +91,10 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                     horizontal: AppSpacing.xxl.w, vertical: AppSpacing.xxl.h),
                 child: Column(
                   children: [
+                    if (widget.forcedSignOut) ...[
+                      const ForcedSignOutNotice(),
+                      SizedBox(height: AppSpacing.lg.h),
+                    ],
                     const LuminaStepper(currentStep: 0),
                     SizedBox(height: AppSpacing.section.h),
                     _buildIllustration(context),

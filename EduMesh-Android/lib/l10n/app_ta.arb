@@ -841,6 +841,11 @@
   "@profilePickerEmpty": {
     "description": "Empty state shown when no profiles are saved on this device"
   },
+  "sessionEndedNotice": "உங்கள் அமர்வு முடிந்ததால் நீங்கள் வெளியேற்றப்பட்டீர்கள். தொடர மீண்டும் உள்நுழையவும்.",
+  "@sessionEndedNotice": {
+    "description": "Notice shown on the welcome or profile picker screen after the hub rejects the stored session and the app signs the student out automatically. User must sign in again. Max 110 characters in English; allow up to 160 in translation.",
+    "x_machine_translated": true
+  },
   "profileSwitchFailed": "சுயவிவரத்தை மாற்ற முடியவில்லை",
   "@profileSwitchFailed": {
     "description": "Snackbar shown when switching to a profile fails"

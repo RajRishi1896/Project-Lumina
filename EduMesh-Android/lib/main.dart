@@ -79,7 +79,7 @@ void main() async {
   // on navigatorKey.currentState! before the first frame mounts the navigator).
   ApiClient.onForceLogout = () {
     final navigator = navigatorKey.currentState;
-    if (navigator != null) unawaited(routeAfterLogout(navigator));
+    if (navigator != null) unawaited(routeAfterLogout(navigator, forced: true));
   };
 
   // Validate that the stored user still exists on the server.
@@ -96,7 +96,9 @@ void main() async {
         final code = e.response?.statusCode;
         if (code == 401 || code == 404) {
           final navigator = navigatorKey.currentState;
-          if (navigator != null) unawaited(routeAfterLogout(navigator));
+          if (navigator != null) {
+            unawaited(routeAfterLogout(navigator, forced: true));
+          }
         }
       } catch (_) {}
     });

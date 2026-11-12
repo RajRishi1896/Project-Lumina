@@ -1897,6 +1897,10 @@
   "@profilePickerEmpty": {
     "description": "Empty state shown when no profiles are saved on this device"
   },
+  "sessionEndedNotice": "You were signed out because your session ended. Sign in again to continue.",
+  "@sessionEndedNotice": {
+    "description": "Notice shown on the welcome or profile picker screen after the hub rejects the stored session and the app signs the student out automatically. User must sign in again. Max 110 characters in English; allow up to 160 in translation."
+  },
   "profileSwitchFailed": "Could not switch profile",
   "@profileSwitchFailed": {
     "description": "Snackbar shown when switching to a profile fails"

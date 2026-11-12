@@ -1,13 +1,13 @@
 # i18n Translation Debt Tracker
 
-Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing or need translation review. The last full value audit was 2026-09-16. Locale-key parity was checked on 2026-10-17: 785 web keys and 431 Flutter keys matched in all five non-English locales. Re-checked 2026-11-09: 785 web keys unchanged; 434 Flutter keys (3 new) matched in all five non-English locales. No full translation-quality audit was performed. Non-English values for seven web keys and 41 ARB keys are machine-drafted and await native-speaker review.
+Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing or need translation review. The last full value audit was 2026-09-16. Locale-key parity was checked on 2026-10-17: 785 web keys and 431 Flutter keys matched in all five non-English locales. Re-checked 2026-11-12: 785 web keys unchanged; 435 Flutter keys (1 new) matched in all five non-English locales. No full translation-quality audit was performed. Non-English values for seven web keys and 42 ARB keys are machine-drafted and await native-speaker review.
 
 ## Summary
 
 | Surface | Key count | Debt |
 |----------|-----------|-------|
 | Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 785 each | 0 missing; `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, the two admin re-enable messages, and `flashcards.deck_deleted` have non-English drafts pending native-speaker review; 12 French teacher-portal keys are identical-by-language (see below) |
-| Flutter (`app_xx.arb`: en, hi, kn, fr, ta, te) | 434 each | 0 missing; 41 keys per language are machine-assisted drafts pending native-speaker review |
+| Flutter (`app_xx.arb`: en, hi, kn, fr, ta, te) | 435 each | 0 missing; 42 keys per language are machine-assisted drafts pending native-speaker review |
 
 ---
 
@@ -43,15 +43,16 @@ Total outstanding: 7 keys × 5 languages = 35 unreviewed draft values. (The 12 F
 
 ---
 
-## Flutter ARB (app_hi/kn/fr/ta/te.arb): 41 MT drafts pending native review
+## Flutter ARB (app_hi/kn/fr/ta/te.arb): 42 MT drafts pending native review
 
-The 41 keys below were added to all 6 ARB files. The 2026-11-09 parity check found 434 keys in each file.
+The 42 keys below were added to all 6 ARB files. The 2026-11-12 parity check found 435 keys in each file.
 English is the source; hi/kn/fr/ta/te values are careful machine-assisted drafts flagged
 with `"x_machine_translated": true` inside each `@key` block of the non-English files.
 The original 19 (flashcard review, deck editor, first-login tour, added 2026-08-21) are
 joined by 19 more from recent batches (course save/download, unenroll, saved courses,
-flashcard reset) and 3 more from the 2026-11 audit-fix batch (bookmark-toggle failure,
-bulk download notifications). Native speaker review REQUIRED before they can be considered resolved.
+flashcard reset), 3 more from the 2026-11 audit-fix batch (bookmark-toggle failure,
+bulk download notifications), and `sessionEndedNotice` from the 2026-11-12 forced-sign-out
+fix. Native speaker review REQUIRED before they can be considered resolved.
 Brand names (EduMesh) and WiFi stay untranslated everywhere.
 
 | # | Key | Screen |
@@ -97,8 +98,9 @@ Brand names (EduMesh) and WiFi stay untranslated everywhere.
 | 39 | `snackbarSaveFailed` | Search / Saved pages (bookmark-toggle failure snackbar) |
 | 40 | `downloadCountCompleteNotificationBody` | System notification (bulk download-complete summary) |
 | 41 | `downloadCountFailedNotificationBody` | System notification (bulk download-failed summary) |
+| 42 | `sessionEndedNotice` | Welcome / profile picker (forced sign-out notice) |
 
-Total outstanding: 41 keys × 5 languages = 205 draft values.
+Total outstanding: 42 keys × 5 languages = 210 draft values.
 
 ---
 
@@ -110,3 +112,4 @@ Total outstanding: 41 keys × 5 languages = 205 draft values.
 - 2026-09-16: automated value-identity sweep at 782 web keys / 428 ARB keys. Found `sg.app_body` English in all 5 non-English files, 12 French-only teacher-portal keys, and 19 new MT-draft ARB keys (course save/download, unenroll, saved courses, flashcard reset) joining the original 19.
 - 2026-09-17: parity re-verified pre-push (782 web keys, 428 ARB keys, all locales match).
 - 2026-11-09: audit-fix batch added `snackbarSaveFailed`, `downloadCountCompleteNotificationBody`, `downloadCountFailedNotificationBody` (machine-drafted, flagged, review pending) to all six ARB files; parity now 785 web / 434 ARB across all six. ta/te still lack `@`-metadata blocks for most older keys (pre-existing; key parity unaffected).
+- 2026-11-12: forced-sign-out fix added `sessionEndedNotice` (machine-drafted, flagged, review pending) to all six ARB files; parity now 785 web / 435 ARB across all six.
