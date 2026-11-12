@@ -51,7 +51,7 @@ async def sync_subject_time(data: SubjectTimeSync, student_id: str = Depends(ver
     return {"status": "ok"}
 
 
-@router.get("/student/analytics", response_model=StudentAnalyticsResponse, summary="Get student analytics", description="Returns aggregated study minutes this week, streak days, total resources saved, and a per-subject breakdown of study minutes.", tags=["Student"], responses={200: {"description": "Analytics retrieved successfully"}})
+@router.get("/student/analytics", response_model=StudentAnalyticsResponse, summary="Get student analytics", description="Returns aggregated study minutes this week, streak days, total downloaded resources, and a per-subject breakdown of study minutes.", tags=["Student"], responses={200: {"description": "Analytics retrieved successfully"}})
 async def get_analytics(student_id: str = Depends(verify_student)):
     """Get aggregated analytics for a student."""
     row = await db_fetch_one("""
@@ -65,7 +65,7 @@ async def get_analytics(student_id: str = Depends(verify_student)):
     """, (student_id,))
     week_secs = row[0] if row else 0
     streak = row[1] if row else 0
-    saved = row[2] if row else 0
+    downloaded = row[2] if row else 0
     subject_rows = await db_fetch(
         "SELECT subject_name, minutes, COALESCE(seconds, minutes * 60) FROM subject_minutes WHERE scholar_id = ? ORDER BY minutes DESC",
         (student_id,),
@@ -75,7 +75,7 @@ async def get_analytics(student_id: str = Depends(verify_student)):
         "study_minutes_this_week": week_secs // 60,
         "study_seconds_this_week": week_secs,
         "streak_days": streak,
-        "resources_saved": saved,
+        "resources_downloaded": downloaded,
         "subjects": subjects,
     }
 

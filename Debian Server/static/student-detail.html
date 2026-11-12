@@ -173,7 +173,7 @@
                     return r.json();
                 })
                 .then(function(analytics){
-                    renderStats((analytics.study_minutes_this_week || 0), analytics.streak_days || 0, analytics.resources_saved || 0);
+                    renderStats((analytics.study_minutes_this_week || 0), analytics.streak_days || 0, analytics.resources_downloaded || 0);
                     renderSubjects(analytics.subjects || []);
                     const quizScores = analytics.quiz_scores || [];
                     if (quizScores.length > 0) {

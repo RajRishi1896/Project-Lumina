@@ -34,7 +34,7 @@ router = APIRouter()
 
 @router.get("/teacher/students", response_model=StudentListResponse,
             summary="List students with stats",
-            description="Returns all registered students with study minutes, streak days, and saved resources.",
+            description="Returns all registered students with study minutes, streak days, and downloaded resources.",
             tags=["Teacher"],
             responses={401: {"description": "Unauthorized"}, 500: {"description": "Database error"}})
 async def teacher_list_students(teacher_user: str = Depends(verify_teacher), grade: Optional[str] = Query(default=None)):
@@ -44,7 +44,7 @@ async def teacher_list_students(teacher_user: str = Depends(verify_teacher), gra
         grade: Optional grade filter.
 
     Returns:
-        Dict with a students list containing id, name, username, grade, study_minutes_this_week, streak_days, resources_saved, last_active.
+        Dict with a students list containing id, name, username, grade, study_minutes_this_week, streak_days, resources_downloaded, last_active.
     """
     try:
         conditions = ["(u.role IS NULL OR u.role = 'student')"]
@@ -57,18 +57,18 @@ async def teacher_list_students(teacher_user: str = Depends(verify_teacher), gra
             SELECT s.id, s.name, s.username, s.grade,
                    COALESCE(w.total_seconds, 0) AS week_secs,
                    COALESCE(w.streak_days, 0) AS streak_days,
-                   COALESCE(sv.saved, 0) AS saved,
+                   COALESCE(sv.downloaded, 0) AS downloaded,
                    w.updated_at AS last_active
             FROM scholars s
             LEFT JOIN weekly_study w ON w.scholar_id = s.id
-            LEFT JOIN (SELECT scholar_id, COUNT(*) AS saved FROM scholar_downloads GROUP BY scholar_id) sv ON sv.scholar_id = s.id
+            LEFT JOIN (SELECT scholar_id, COUNT(*) AS downloaded FROM scholar_downloads GROUP BY scholar_id) sv ON sv.scholar_id = s.id
             LEFT JOIN users u ON u.scholar_id = s.id
             {where_clause}
             ORDER BY last_active DESC NULLS LAST, s.name ASC
         """, tuple(params))
         students = []
         for row in rows:
-            sid, name, uname, sgrade, week_secs, streak_days, saved, last_active = row
+            sid, name, uname, sgrade, week_secs, streak_days, downloaded, last_active = row
             students.append({
                 "id": sid,
                 "name": name or uname or "",
@@ -76,7 +76,7 @@ async def teacher_list_students(teacher_user: str = Depends(verify_teacher), gra
                 "grade": sgrade or "",
                 "study_minutes_this_week": week_secs // 60,
                 "streak_days": streak_days,
-                "resources_saved": saved,
+                "resources_downloaded": downloaded,
                 "last_active": last_active or "",
             })
     except sqlite3.OperationalError as e:
@@ -88,7 +88,7 @@ async def teacher_list_students(teacher_user: str = Depends(verify_teacher), gra
 
 @router.get("/teacher/student/{scholar_id}/analytics", response_model=StudentAnalyticsResponse,
             summary="Get student analytics",
-            description="Returns study minutes, streak, saved resources, and per-subject breakdown for a student.",
+            description="Returns study minutes, streak, downloaded resources, and per-subject breakdown for a student.",
             tags=["Analytics"],
             responses={401: {"description": "Unauthorized"}, 404: {"description": "Student not found"}})
 async def teacher_student_analytics(scholar_id: str, teacher_user: str = Depends(verify_teacher)):
@@ -98,7 +98,7 @@ async def teacher_student_analytics(scholar_id: str, teacher_user: str = Depends
         scholar_id: The scholar's unique identifier.
 
     Returns:
-        Dict with study_minutes_this_week, streak_days, resources_saved, and subjects list.
+        Dict with study_minutes_this_week, streak_days, resources_downloaded, and subjects list.
     """
     row = await db_fetch_one("""
         SELECT s.name, COALESCE(w.total_seconds, 0), COALESCE(w.streak_days, 0),
@@ -113,7 +113,7 @@ async def teacher_student_analytics(scholar_id: str, teacher_user: str = Depends
         raise HTTPException(status_code=404, detail="Student not found")  # i18n: user-facing error message
     week_secs = row[1]
     streak = row[2]
-    saved = row[3]
+    downloaded = row[3]
     subjects_rows = await db_fetch(
         "SELECT subject_name, minutes FROM subject_minutes WHERE scholar_id = ? ORDER BY minutes DESC",
         (scholar_id,))
@@ -133,7 +133,7 @@ async def teacher_student_analytics(scholar_id: str, teacher_user: str = Depends
     return {
         "study_minutes_this_week": week_secs // 60,
         "streak_days": streak,
-        "resources_saved": saved,
+        "resources_downloaded": downloaded,
         "subjects": subjects,
         "quiz_scores": quiz_scores,
     }

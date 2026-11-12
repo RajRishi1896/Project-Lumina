@@ -340,7 +340,7 @@ class ActivityTracker {
   Map<String, dynamic> _emptyAnalytics() => {
         'study_minutes_this_week': 0,
         'streak_days': 0,
-        'resources_saved': 0,
+        'resources_downloaded': 0,
       };
 
   bool _inFlight = false;

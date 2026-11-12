@@ -123,7 +123,7 @@ class StudentAnalyticsResponse(BaseModel):
     study_minutes_this_week: int = Field(..., description="Total study minutes this week.", json_schema_extra={"example": 120})
     study_seconds_this_week: int = Field(default=0, description="Total study seconds this week (precise value).", json_schema_extra={"example": 7250})
     streak_days: int = Field(..., description="Consecutive study days.", json_schema_extra={"example": 5})
-    resources_saved: int = Field(..., description="Number of saved resources.", json_schema_extra={"example": 3})
+    resources_downloaded: int = Field(..., description="Number of downloaded resources.", json_schema_extra={"example": 3})
     subjects: list = Field(default_factory=list, description="Per-subject study breakdown with minutes and seconds.", json_schema_extra={"example": [{"name": "Mathematics", "minutes": 120, "seconds": 7250}]})
     quiz_scores: list = Field(default_factory=list, description="Quiz best scores list.", json_schema_extra={"example": [{"title": "Math Quiz", "best_score": 0.85, "attempts_count": 3}]})
 class IconUploadResponse(BaseModel):
