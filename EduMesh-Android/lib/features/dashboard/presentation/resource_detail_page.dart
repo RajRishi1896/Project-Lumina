@@ -715,7 +715,7 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
                                           if (!context.mounted) return;
                                           await fetchWithLoading(
                                             context,
-                                            ApiClient.dio.download(url, dlPath),
+                                            ApiClient.download(url, dlPath),
                                           );
                                           final oldPath = match.first['local_path'] as String?;
                                           final newPath = oldPath ?? dlPath;

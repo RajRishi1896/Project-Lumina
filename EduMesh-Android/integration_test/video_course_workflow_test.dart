@@ -31,6 +31,7 @@ const _hubUrl = String.fromEnvironment('LUMINA_E2E_HUB_URL');
 const _hubCaBase64 = String.fromEnvironment('LUMINA_E2E_HUB_CA');
 const _username = String.fromEnvironment('LUMINA_E2E_USERNAME');
 const _password = String.fromEnvironment('LUMINA_E2E_PASSWORD');
+const _adminPassword = String.fromEnvironment('LUMINA_ADMIN_PASSWORD');
 const _courseId = String.fromEnvironment('LUMINA_E2E_VIDEO_COURSE_ID');
 const _resourceId = String.fromEnvironment('LUMINA_E2E_VIDEO_RESOURCE_ID');
 const _nextResourceId =
@@ -299,7 +300,7 @@ void main() {
       expect(restored.single['current_position'], 1);
 
       final teacherLogin = await ApiClient.dio.post('/token',
-          data: {'username': 'admin', 'password': 'lumina2026'},
+          data: {'username': 'admin', 'password': _adminPassword},
           options: Options(contentType: Headers.formUrlEncodedContentType));
       final teacherToken = teacherLogin.data['access_token'];
       if (teacherToken is! String) throw TestFailure('Missing teacher token.');
@@ -345,6 +346,7 @@ void _requireBackendConfiguration() {
     'LUMINA_E2E_HUB_CA': _hubCaBase64,
     'LUMINA_E2E_USERNAME': _username,
     'LUMINA_E2E_PASSWORD': _password,
+    'LUMINA_ADMIN_PASSWORD': _adminPassword,
     'LUMINA_E2E_VIDEO_COURSE_ID': _courseId,
     'LUMINA_E2E_VIDEO_RESOURCE_ID': _resourceId,
     'LUMINA_E2E_NEXT_VIDEO_RESOURCE_ID': _nextResourceId,

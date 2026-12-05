@@ -934,6 +934,8 @@ class _WikiTabState extends State<_WikiTab> {
                         final isDownloaded = ZimSyncService.instance.downloadedIds.contains(resourceId);
                         final offlineUnavailable = isOffline && !isDownloaded;
                         // ponytail: available rows skip the ghost-dim Opacity layer.
+                        final thumbUrl =
+                            '${ApiClient.fileBaseUrl}/zim/thumbnail?article_id=${Uri.encodeQueryComponent(article.articleId)}&archive_id=${Uri.encodeQueryComponent(article.archiveId)}';
                         final card = Card(
                           color: offlineUnavailable ? cs.surfaceContainerHighest : null,
                           child: ListTile(
@@ -941,7 +943,8 @@ class _WikiTabState extends State<_WikiTab> {
                                 ? ClipRRect(
                                     borderRadius: BorderRadius.circular(6.r),
                                     child: Image.network(
-                                      '${ApiClient.baseUrl}/zim/thumbnail?article_id=${Uri.encodeQueryComponent(article.articleId)}&archive_id=${Uri.encodeQueryComponent(article.archiveId)}',
+                                      thumbUrl,
+                                      headers: ApiClient.fileHeaders(thumbUrl),
                                       width: 48, height: 48, fit: BoxFit.cover,
                                       errorBuilder: (_, __, ___) => CircleAvatar(
                                         backgroundColor: cs.primaryContainer,

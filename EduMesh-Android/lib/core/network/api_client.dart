@@ -9,6 +9,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:multicast_dns/multicast_dns.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/auth/data/auth_service.dart';
+import 'connection_manager.dart';
+import 'connection_tier.dart';
+import 'p2p_adapter.dart';
 
 /// A singleton HTTP client wrapper around [Dio] that handles server discovery,
 /// trust-on-first-use of the hub certificate, token-based authentication, and
@@ -63,27 +66,42 @@ class ApiClient {
   /// and re-check before writing per-profile data.
   static int get sessionGeneration => AuthService.sessionGeneration;
 
-  static final Dio _dio = _createDio();
+  static final Dio _dio = _createDio(pinned: true);
+  static final Dio _remoteDio = _createDio(remote: true);
+  static final Dio _p2pDio = _createDio()
+    ..httpClientAdapter = P2PAdapter(() => _connection.p2p);
 
-  static Dio _createDio() {
+  /// Tiered transport selection shared by every request helper.
+  static final ConnectionManager _connection =
+      ConnectionManager(localProbe: _probeLocalHub);
+
+  static Dio _createDio({bool pinned = false, bool remote = false}) {
     final dio = Dio(BaseOptions(
       baseUrl: _baseUrl,
       connectTimeout: const Duration(seconds: 15),
       receiveTimeout: const Duration(seconds: 30),
       sendTimeout: const Duration(seconds: 15),
+      extra: {'lumina_pinned': pinned, 'lumina_remote': remote},
     ));
     dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
-        // Fail closed: without a pinned CA there is no way to authenticate the
-        // hub, so the request is refused instead of sent in the clear.
+        // Fail closed on the LAN path: without a pinned CA there is no way to
+        // authenticate the hub. Tunnel requests use platform trust instead.
         final pinError = certificateError;
-        if (pinError != null) {
+        if (options.extra['lumina_pinned'] == true && pinError != null) {
           handler.reject(DioException(
             requestOptions: options,
             type: DioExceptionType.connectionError,
             error: 'Hub certificate unavailable: $pinError',
           ));
           return;
+        }
+        if (options.extra['lumina_remote'] == true) {
+          final credentials = _connection.credentials;
+          if (credentials != null && _connection.tier.isRemote) {
+            options.headers['X-Lumina-School-Token'] =
+                credentials.signUri(options.method, options.uri);
+          }
         }
         final currentGeneration = AuthService.sessionGeneration;
         final requestGeneration = options.extra['lumina_gen'] as int?;
@@ -100,6 +118,14 @@ class ApiClient {
         handler.next(options);
       },
       onError: (error, handler) async {
+        if (error.type == DioExceptionType.connectionError ||
+            error.type == DioExceptionType.connectionTimeout ||
+            error.type == DioExceptionType.receiveTimeout ||
+            error.error is HandshakeException) {
+          // The next request re-evaluates the tier order instead of staying
+          // pinned to a route that just died.
+          _connection.invalidate();
+        }
         // A handshake failure means the hub presents a certificate our pinned
         // CA did not sign: the hub was re-provisioned. Refuse rather than
         // trusting the new certificate silently.
@@ -333,12 +359,72 @@ class ApiClient {
 
   /// Sets the [token] on all outgoing requests as a Bearer authorization header.
   static void setAuth(String token) {
-    _dio.options.headers['Authorization'] = 'Bearer $token';
+    for (final dio in [_dio, _remoteDio, _p2pDio]) {
+      dio.options.headers['Authorization'] = 'Bearer $token';
+    }
   }
 
   /// Removes the Bearer authorization header from all outgoing requests.
   static void clearAuth() {
-    _dio.options.headers.remove('Authorization');
+    for (final dio in [_dio, _remoteDio, _p2pDio]) {
+      dio.options.headers.remove('Authorization');
+    }
+  }
+
+  /// Picks the Dio instance for one request after restoring connectivity.
+  static Future<Dio> _transportFor(String path, {bool binary = false}) async {
+    await _ensureInitialized();
+    // A phone without a pairing can only reach the hub over the LAN. Skipping
+    // the tier machine keeps that path fast and preserves local-only
+    // behaviour (including a session that expired on the hub).
+    if (!await _connection.hasRemoteCredentials) return _dio;
+    final tier = await _connection.ensureConnected();
+    if (tier == ConnectionTier.local) {
+      _dio.options.baseUrl = _baseUrl;
+      return _dio;
+    }
+    final httpBase = _connection.httpBaseUrl;
+    if (httpBase == null) {
+      throw DioException(
+        requestOptions: RequestOptions(path: path),
+        type: DioExceptionType.connectionError,
+        error: 'No hub connection is available. Check the EduMesh WiFi, or '
+            'ask an admin to enable remote access.',
+      );
+    }
+    _remoteDio.options.baseUrl = httpBase;
+    if (!binary && tier == ConnectionTier.p2p && _p2pEligible(path)) {
+      _p2pDio.options.baseUrl = httpBase;
+      return _p2pDio;
+    }
+    return _remoteDio;
+  }
+
+  /// Whether a path can travel over the data channel instead of the tunnel.
+  static bool _p2pEligible(String path) {
+    final clean = path.split('?').first;
+    return !clean.startsWith('/files/') &&
+        !clean.startsWith('/static/') &&
+        !clean.startsWith('/zim/asset') &&
+        !clean.startsWith('/zim/thumbnail');
+  }
+
+  /// The classroom gateway probe used by the tier state machine.
+  static Future<bool> _probeLocalHub() async {
+    try {
+      await _ensureInitialized();
+      if (certificateError != null) return false;
+      final response = await _dio.get<dynamic>(
+        '/ping',
+        options: Options(
+          receiveTimeout: const Duration(seconds: 4),
+          sendTimeout: const Duration(seconds: 4),
+        ),
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<void> _ensureInitialized() async {
@@ -472,7 +558,9 @@ class ApiClient {
   static Future<Response<T>> get<T>(String path,
       {Map<String, dynamic>? queryParameters,
       CancelToken? cancelToken,
-      int? sessionGeneration}) async {
+      int? sessionGeneration,
+      Duration? connectTimeout,
+      Duration? receiveTimeout}) async {
     final generation = sessionGeneration ?? AuthService.sessionGeneration;
     if (generation != AuthService.sessionGeneration) {
       throw StateError('session changed before GET $path');
@@ -481,10 +569,15 @@ class ApiClient {
     if (generation != AuthService.sessionGeneration) {
       throw StateError('session changed before GET $path');
     }
-    return _dio.get<T>(path,
+    final dio = await _transportFor(path);
+    return dio.get<T>(path,
         queryParameters: queryParameters,
         cancelToken: cancelToken,
-        options: Options(extra: {'lumina_gen': generation}));
+        options: Options(
+          extra: {'lumina_gen': generation},
+          connectTimeout: connectTimeout,
+          receiveTimeout: receiveTimeout,
+        ));
   }
 
   /// Sends a GET request returning raw bytes (for images, PDFs, etc.).
@@ -501,8 +594,10 @@ class ApiClient {
     if (generation != AuthService.sessionGeneration) {
       throw StateError('session changed before GET $path');
     }
-    return _dio.get<Uint8List>(
-      path,
+    final target = _requestTarget(path);
+    final dio = await _transportFor(target, binary: true);
+    return dio.get<Uint8List>(
+      target,
       queryParameters: queryParameters,
       cancelToken: cancelToken,
       options: Options(
@@ -510,6 +605,76 @@ class ApiClient {
         extra: {'lumina_gen': generation},
       ),
     );
+  }
+
+  /// Streams a response body (used by resumable downloads).
+  ///
+  /// Selects the current transport first, so a queued download that was
+  /// created on the LAN continues over the tunnel after the hotspot drops.
+  static Future<Response<ResponseBody>> getStream(String path,
+      {Map<String, dynamic>? headers,
+      CancelToken? cancelToken,
+      ProgressCallback? onReceiveProgress,
+      Duration receiveTimeout = const Duration(minutes: 5),
+      int? sessionGeneration}) async {
+    final generation = sessionGeneration ?? AuthService.sessionGeneration;
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before GET $path');
+    }
+    final target = _requestTarget(path);
+    final dio = await _transportFor(target, binary: true);
+    if (generation != AuthService.sessionGeneration) {
+      throw StateError('session changed before GET $path');
+    }
+    return dio.get<ResponseBody>(
+      target,
+      cancelToken: cancelToken,
+      onReceiveProgress: onReceiveProgress,
+      options: Options(
+        responseType: ResponseType.stream,
+        receiveTimeout: receiveTimeout,
+        headers: headers,
+        extra: {'lumina_gen': generation},
+      ),
+    );
+  }
+
+  /// Downloads a file through the current transport and saves it at [savePath].
+  static Future<Response<dynamic>> download(String path, String savePath) async {
+    final target = _requestTarget(path);
+    final dio = await _transportFor(target, binary: true);
+    return dio.download(target, savePath);
+  }
+
+  /// Rewrites a hub-local absolute URL to the active remote origin.
+  ///
+  /// Catalog URLs are relative, but course downloads are built as absolute
+  /// URLs when the user taps. If the hub moved from the hotspot to the tunnel
+  /// before that queued download started, the old host must not be reused.
+  static String _requestTarget(String path) {
+    final uri = Uri.tryParse(path);
+    if (uri == null || !uri.hasScheme) return path;
+    final remote = _connection.httpBaseUrl;
+    if (remote == null) return path;
+    final localHost = Uri.tryParse(_baseUrl)?.host;
+    final gatewayHost = Uri.tryParse(_gatewayFallback)?.host;
+    if (uri.host != localHost && uri.host != gatewayHost) return path;
+    return Uri.parse(remote)
+        .replace(path: uri.path, query: uri.hasQuery ? uri.query : null)
+        .toString();
+  }
+
+  /// Headers a native media player must send on every request.
+  ///
+  /// Returns an empty map on the LAN, where the pinned TLS trust is enough.
+  static Map<String, String> fileHeaders(String url) {
+    final credentials = _connection.credentials;
+    if (credentials == null || _connection.httpBaseUrl == null) {
+      return const {};
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null) return const {};
+    return {'X-Lumina-School-Token': credentials.signUri('GET', uri)};
   }
 
   /// Sends a POST request to the given [path] with optional [data] and [queryParameters].
@@ -526,7 +691,8 @@ class ApiClient {
     if (generation != AuthService.sessionGeneration) {
       throw StateError('session changed before POST $path');
     }
-    return _dio.post<T>(path,
+    final dio = await _transportFor(path);
+    return dio.post<T>(path,
         data: data,
         queryParameters: queryParameters,
         options: Options(extra: {'lumina_gen': generation}));
@@ -546,7 +712,8 @@ class ApiClient {
     if (generation != AuthService.sessionGeneration) {
       throw StateError('session changed before PUT $path');
     }
-    return _dio.put<T>(path,
+    final dio = await _transportFor(path);
+    return dio.put<T>(path,
         data: data,
         queryParameters: queryParameters,
         options: Options(extra: {'lumina_gen': generation}));
@@ -563,7 +730,8 @@ class ApiClient {
     if (generation != AuthService.sessionGeneration) {
       throw StateError('session changed before DELETE $path');
     }
-    return _dio.delete<T>(path,
+    final dio = await _transportFor(path);
+    return dio.delete<T>(path,
         options: Options(extra: {'lumina_gen': generation}));
   }
 
@@ -577,11 +745,21 @@ class ApiClient {
   static String get baseUrl => _baseUrl;
 
   /// The server base URL with any trailing `/api` stripped, for file URLs.
-  static String get fileBaseUrl => _baseUrl.replaceAll(_apiSuffixRe, '');
+  ///
+  /// Follows the active remote origin so media URLs built by callers never
+  /// point at the unreachable hotspot address while the tunnel is carrying
+  /// traffic.
+  static String get fileBaseUrl {
+    final remote = _connection.httpBaseUrl;
+    return (remote ?? _baseUrl).replaceAll(_apiSuffixRe, '');
+  }
 
   /// Ensures the server base URL is resolved via DNS or fallback IP.
   /// Safe to call multiple times; only performs initialization once.
   static Future<void> ensureInitialized() => _ensureInitialized();
+
+  /// Drops cached pairing state so the next request re-reads storage.
+  static void reloadRemoteCredentials() => _connection.reloadCredentials();
 
   /// Re-resolves a failed cached endpoint at most once per retry window.
   /// mDNS is preferred; the hotspot gateway remains a bounded fallback when a
@@ -659,5 +837,6 @@ class ApiClient {
     _pinnedHost = null;
     certificateError = null;
     _lastResolveAttempt = DateTime.fromMillisecondsSinceEpoch(0);
+    _connection.reloadCredentials();
   }
 }

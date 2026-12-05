@@ -268,8 +268,8 @@ class CourseService extends ChangeNotifier {
           final res = CourseResource.fromJson({...r, 'course_id': courseId});
           final filename = res.filename ?? '';
           final url = filename.contains('/')
-              ? '${ApiClient.baseUrl}/files/$filename'
-              : '${ApiClient.baseUrl}/files/courses/$courseId/resources/${filename.isEmpty ? id : filename}';
+              ? '${ApiClient.fileBaseUrl}/files/$filename'
+              : '${ApiClient.fileBaseUrl}/files/courses/$courseId/resources/${filename.isEmpty ? id : filename}';
           await DownloadQueue().enqueue(id, url, courseDownloadFileName(res),
               title: res.title,
               subject: meta.subject,
@@ -385,9 +385,9 @@ class CourseService extends ChangeNotifier {
     for (final resource in resources) {
       final String url;
       if (resource.filename != null && resource.filename!.contains('/')) {
-        url = '${ApiClient.baseUrl}/files/${resource.filename}';
+        url = '${ApiClient.fileBaseUrl}/files/${resource.filename}';
       } else {
-        url = '${ApiClient.baseUrl}/files/courses/${resource.courseId}/resources/${resource.filename ?? resource.id}';
+        url = '${ApiClient.fileBaseUrl}/files/courses/${resource.courseId}/resources/${resource.filename ?? resource.id}';
       }
       final fileName = courseDownloadFileName(resource);
         try {

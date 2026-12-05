@@ -1323,12 +1323,15 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _buildZimResultTile(Map<String, dynamic> item, ZimArticle? zimArticle,
       ColorScheme cs, TextTheme tt, AppLocalizations l10n) {
+    final thumbUrl =
+        '${ApiClient.fileBaseUrl}/zim/thumbnail?article_id=${Uri.encodeQueryComponent(zimArticle?.articleId ?? '')}&archive_id=${Uri.encodeQueryComponent(zimArticle?.archiveId ?? '')}';
     return ListTile(
       leading: zimArticle != null && zimArticle.hasThumbnail
           ? ClipRRect(
               borderRadius: BorderRadius.circular(6.r),
               child: Image.network(
-                '${ApiClient.baseUrl}/zim/thumbnail?article_id=${Uri.encodeQueryComponent(zimArticle.articleId)}&archive_id=${Uri.encodeQueryComponent(zimArticle.archiveId)}',
+                thumbUrl,
+                headers: ApiClient.fileHeaders(thumbUrl),
                 width: 48,
                 height: 48,
                 fit: BoxFit.cover,

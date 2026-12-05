@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:edumesh_android/core/navigation/lumina_transitions.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:dio/dio.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -85,13 +84,14 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
         return PdfDocument.openFile(cacheFile.path);
       }
       await ApiClient.ensureInitialized();
-      final response = await ApiClient.dio.get(
-        widget.pdfUrl,
-        options: Options(responseType: ResponseType.bytes),
-      );
-      await cacheFile.writeAsBytes(response.data as List<int>, flush: true);
+      final response = await ApiClient.getBinary(widget.pdfUrl);
+      final bytes = response.data;
+      if (bytes == null || bytes.isEmpty) {
+        throw StateError('The hub returned an empty PDF.');
+      }
+      await cacheFile.writeAsBytes(bytes, flush: true);
       unawaited(_prunePdfCache());
-      return PdfDocument.openData(response.data);
+      return PdfDocument.openData(bytes);
     }
     return PdfDocument.openFile(widget.pdfUrl);
   }

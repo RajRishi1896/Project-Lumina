@@ -313,6 +313,50 @@
   "@loginConnectToHub": {
     "description": "Offline guidance message shown below the form when the Hub is unreachable"
   },
+  "remotePairOpen": "Remote access",
+  "@remotePairOpen": {
+    "description": "Text button on the login page that opens the remote-access pairing dialog"
+  },
+  "remotePairTitle": "Pair for remote access",
+  "@remotePairTitle": {
+    "description": "Title of the dialog where a student enters a pairing code from a teacher"
+  },
+  "remotePairHelp": "Ask your teacher for a six-character code. Pairing lets this phone reach the hub from home.",
+  "@remotePairHelp": {
+    "description": "Explanation under the pairing dialog title. Max 2 short sentences for low-literacy readers."
+  },
+  "remotePairCodeLabel": "Pairing code",
+  "@remotePairCodeLabel": {
+    "description": "Label for the pairing-code field in the remote-access dialog"
+  },
+  "remotePairCodeHint": "6 letters or numbers",
+  "@remotePairCodeHint": {
+    "description": "Placeholder hint for the pairing-code field"
+  },
+  "remotePairDeviceLabel": "Phone name",
+  "@remotePairDeviceLabel": {
+    "description": "Label for the optional device-name field so an admin can recognise the device"
+  },
+  "remotePairDeviceHint": "For example, Asha's phone",
+  "@remotePairDeviceHint": {
+    "description": "Placeholder hint for the optional device-name field"
+  },
+  "remotePairAction": "Pair phone",
+  "@remotePairAction": {
+    "description": "Primary button that submits the pairing code. Max 20 characters in English."
+  },
+  "remotePairSuccess": "This phone can now reach the hub remotely.",
+  "@remotePairSuccess": {
+    "description": "Snackbar shown after a device pairs successfully for remote access"
+  },
+  "remotePairNotConfigured": "The hub has no remote address set up. Ask your teacher to set it up.",
+  "@remotePairNotConfigured": {
+    "description": "Error shown when the hub paired the device but has no rendezvous URL configured"
+  },
+  "remotePairFailed": "Could not pair. Check the code and try again.",
+  "@remotePairFailed": {
+    "description": "Error shown when the pairing code is wrong or expired"
+  },
   "profileSetupTitle": "Welcome!",
   "@profileSetupTitle": {
     "description": "Heading at the top of the profile setup page"

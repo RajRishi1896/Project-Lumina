@@ -160,16 +160,12 @@ class DownloadService {
       // in RAM (ResponseType.bytes) OOM-crashes low-end devices on videos.
       // Range header + FileMode.append keeps .part resume working.
       checkSession();
-      final response = await ApiClient.dio.get<ResponseBody>(
+      final response = await ApiClient.getStream(
         url,
         cancelToken: cancelToken,
         onReceiveProgress: onProgress,
-        options: Options(
-          responseType: ResponseType.stream,
-          receiveTimeout: const Duration(minutes: 5),
-          headers: startByte > 0 ? {'Range': 'bytes=$startByte-'} : null,
-          extra: {'lumina_gen': generation},
-        ),
+        headers: startByte > 0 ? {'Range': 'bytes=$startByte-'} : null,
+        sessionGeneration: generation,
       );
       checkSession();
 

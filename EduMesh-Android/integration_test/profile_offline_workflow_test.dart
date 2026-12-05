@@ -55,6 +55,7 @@ const _hubCaBase64 = String.fromEnvironment('LUMINA_E2E_HUB_CA');
 const _primaryUsername = String.fromEnvironment('LUMINA_E2E_USERNAME');
 const _secondUsername = String.fromEnvironment('LUMINA_E2E_SECOND_USERNAME');
 const _password = String.fromEnvironment('LUMINA_E2E_PASSWORD');
+const _adminPassword = String.fromEnvironment('LUMINA_ADMIN_PASSWORD');
 const _resourceId = String.fromEnvironment('LUMINA_E2E_RESOURCE_ID');
 const _resourceTitle = String.fromEnvironment('LUMINA_E2E_RESOURCE_TITLE');
 const _quizId = String.fromEnvironment('LUMINA_E2E_QUIZ_ID');
@@ -595,7 +596,7 @@ void main() {
       await _mount(tester, isLoggedIn: false);
       await _signInThroughWelcome(tester, _primaryUsername, l10n);
       final login = await ApiClient.dio.post('/token',
-          data: {'username': 'admin', 'password': 'lumina2026'},
+          data: {'username': 'admin', 'password': _adminPassword},
           options: Options(contentType: Headers.formUrlEncodedContentType));
       final teacherToken = login.data['access_token'];
       if (teacherToken is! String) throw TestFailure('Missing teacher token.');
@@ -1100,6 +1101,7 @@ void _requireBackendConfiguration() {
     'LUMINA_E2E_USERNAME': _primaryUsername,
     'LUMINA_E2E_SECOND_USERNAME': _secondUsername,
     'LUMINA_E2E_PASSWORD': _password,
+    'LUMINA_ADMIN_PASSWORD': _adminPassword,
     'LUMINA_E2E_RESOURCE_ID': _resourceId,
     'LUMINA_E2E_RESOURCE_TITLE': _resourceTitle,
   };

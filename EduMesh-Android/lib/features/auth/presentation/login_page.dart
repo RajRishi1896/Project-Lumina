@@ -16,6 +16,7 @@ import '../../../widgets/connection_gate.dart';
 import 'profile_setup_page.dart';
 import 'profile_picker_page.dart';
 import 'app_tour_page.dart';
+import 'remote_pair_dialog.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -480,6 +481,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         ),
                       ),
                     ),
+                    Center(
+                      child: TextButton.icon(
+                        onPressed:
+                            _isConnected && !_isLoading ? _openRemotePairing : null,
+                        icon: const Icon(Icons.wifi_tethering),
+                        label: Text(
+                          AppLocalizations.of(context)!.remotePairOpen,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -488,6 +499,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         ),
       ),
     );
+  }
+
+  /// Opens the remote pairing dialog and confirms when credentials are saved.
+  Future<void> _openRemotePairing() async {
+    final paired = await showLuminaDialog<bool>(
+      context: context,
+      builder: (_) => const RemotePairDialog(),
+    );
+    if (paired == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.remotePairSuccess)),
+      );
+    }
   }
 
   Widget _buildConnectionBadge() {

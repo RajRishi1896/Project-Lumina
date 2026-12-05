@@ -241,9 +241,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         String url = widget.videoUrl;
         if (url.startsWith('/')) {
           await ApiClient.ensureInitialized();
-          url = '${ApiClient.baseUrl}$url';
+          url = '${ApiClient.fileBaseUrl}$url';
         }
-        controller = VideoPlayerController.networkUrl(Uri.parse(url));
+        controller = VideoPlayerController.networkUrl(
+          Uri.parse(url),
+          httpHeaders: ApiClient.fileHeaders(url),
+        );
       }
       await controller.initialize();
       // Close/retry/dispose ran mid-initialize: drop the orphan instead of
