@@ -11,6 +11,8 @@ from pathlib import Path
 
 from playwright.sync_api import Page, expect
 
+from tests.live_hub import ADMIN_PASSWORD
+
 
 def _url(hub, path: str) -> str:
     """Join a hub origin to one app path without changing its query string."""
@@ -54,7 +56,7 @@ def test_teacher_login_history_logout_and_protected_revisit(
 
     admin_login = page.context.request.post(
         _url(live_hub, "/token"),
-        form={"username": "admin", "password": "lumina2026"},
+        form={"username": "admin", "password": ADMIN_PASSWORD},
     )
     assert admin_login.status == 200, admin_login.text()
     teacher_created = page.context.request.post(

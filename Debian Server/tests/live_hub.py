@@ -190,6 +190,9 @@ def start_hub(
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(hub_root)
         environment["LUMINA_LISTENER_PORT_PATH"] = str(port_path)
+        # Fresh hubs now generate an admin password unless one is supplied.
+        # Tests log in as admin, so pin the documented test password.
+        environment["LUMINA_ADMIN_PASSWORD"] = ADMIN_PASSWORD
         ca_path = _stage_certificate(hub_root, environment) if tls else None
         if tls:
             environment["LUMINA_TEST_TLS_LAUNCHER"] = "1"

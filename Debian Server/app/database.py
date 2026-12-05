@@ -1,6 +1,8 @@
 """Database initialization and constants for Lumina EduMesh Hub."""
 
+import logging
 import os
+import secrets
 import sqlite3
 import uuid
 
@@ -8,6 +10,7 @@ UPLOAD_DIR = "uploads"
 DB_PATH = "data/hub.db"
 PROFILE_ICONS_DIR = "profile_icons"
 THUMBNAILS_DIR = "thumbnails"
+BOOTSTRAP_PASSWORD_FILE = os.path.join("data", "admin_bootstrap_password.txt")
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(PROFILE_ICONS_DIR, exist_ok=True)
@@ -62,12 +65,49 @@ def gen_composite_uid(conn, grade: int, subject: str, prefix: str) -> str:
     return f"{prefix}-{grade_uid}-{subject_uid}-{uuid.uuid4().hex[:8]}"
 
 
+def _first_admin_password() -> str:
+    """Choose the first admin password without shipping a known default.
+
+    Tests and automated installs set ``LUMINA_ADMIN_PASSWORD``. Otherwise a
+    random password is generated once and written to
+    ``data/admin_bootstrap_password.txt`` with mode 0600 so setup can print it
+    and the operator can sign in and change it.
+    """
+    override = os.environ.get("LUMINA_ADMIN_PASSWORD")
+    if override:
+        return override
+    try:
+        with open(BOOTSTRAP_PASSWORD_FILE, encoding="utf-8") as handle:
+            saved = handle.read().strip()
+        if saved:
+            return saved
+    except OSError:
+        pass
+
+    password = secrets.token_urlsafe(12)
+    os.makedirs(os.path.dirname(BOOTSTRAP_PASSWORD_FILE), exist_ok=True)
+    try:
+        descriptor = os.open(
+            BOOTSTRAP_PASSWORD_FILE,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600,
+        )
+    except FileExistsError:
+        with open(BOOTSTRAP_PASSWORD_FILE, encoding="utf-8") as handle:
+            return handle.read().strip()
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(password + "\n")
+    return password
+
+
 def init_db() -> None:
     """Initialise the SQLite database schema and seed default data.
 
     Creates current tables idempotently, applies additive migrations needed by
     preserved hub data, runs hot-path indexes, and seeds default grades,
-    subjects, and the first-run admin account.
+    subjects, and the first-run admin account. The first admin password is
+    never a known constant: it comes from the environment or is generated and
+    stored root-only by :func:`_first_admin_password`.
     """
     from app.dependencies import hash_password
     from app.schema import apply_schema
@@ -78,7 +118,22 @@ def init_db() -> None:
         conn.execute("PRAGMA busy_timeout=5000")
         conn.execute("PRAGMA cache_size=-8000")
         conn.execute("PRAGMA synchronous=NORMAL")
-        apply_schema(conn, hash_password("lumina2026"))
+        apply_schema(conn)
+        admin_exists = conn.execute(
+            "SELECT 1 FROM users WHERE username = 'admin'"
+        ).fetchone()
+        if admin_exists is None:
+            password = _first_admin_password()
+            admin_id = f"LUMINA_01-T{uuid.uuid4().hex}"
+            conn.execute(
+                "INSERT INTO users (username, hashed_password, name, department, "
+                "scholar_id, role) VALUES (?, ?, ?, ?, ?, 'admin')",
+                ("admin", hash_password(password), "Administrator", "System", admin_id),
+            )
+            logging.getLogger("lumina.database").info(
+                "First admin account created; password stored at %s",
+                BOOTSTRAP_PASSWORD_FILE,
+            )
         conn.commit()
     finally:
         conn.close()

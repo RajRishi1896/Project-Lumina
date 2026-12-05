@@ -79,6 +79,11 @@ async def reset_admin_password(
 
     account_was_disabled = await db_run(_reset)
     try:
+        from app.database import BOOTSTRAP_PASSWORD_FILE
+        try:
+            os.remove(BOOTSTRAP_PASSWORD_FILE)
+        except OSError:
+            pass
         await audit(
             Action.RESET_PASSWORD,
             username=os.environ.get("SUDO_USER") or getpass.getuser(),

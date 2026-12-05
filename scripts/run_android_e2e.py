@@ -34,7 +34,7 @@ VIDEO_COURSE_JOURNEY = (
     "hub video uses pinned native TLS and course completion survives mini-player handoffs"
 )
 sys.path.insert(0, str(REPO_ROOT / "Debian Server"))
-from tests.live_hub import LiveHub, start_hub
+from tests.live_hub import ADMIN_PASSWORD, LiveHub, start_hub
 
 
 def _hub_ca(hub: LiveHub) -> str:
@@ -54,7 +54,7 @@ def seed_students_and_lesson(hub: LiveHub) -> str:
                 "username": username, "name": name, "password": "E2ePass123", "grade": "9",
             })
             response.raise_for_status()
-        response = client.post("/token", data={"username": "admin", "password": "lumina2026"})
+        response = client.post("/token", data={"username": "admin", "password": ADMIN_PASSWORD})
         response.raise_for_status()
         with pymupdf.open() as document:
             document.new_page().insert_text((72, 72), "Offline learning persists.")
@@ -77,7 +77,7 @@ def seed_video_course(hub: LiveHub, video_path: Path) -> tuple[str, str, str]:
     with httpx.Client(
         base_url=hub.url, timeout=15, trust_env=False, verify=_hub_ca(hub)
     ) as client:
-        response = client.post("/token", data={"username": "admin", "password": "lumina2026"})
+        response = client.post("/token", data={"username": "admin", "password": ADMIN_PASSWORD})
         response.raise_for_status()
         response = client.post("/api/teacher/courses", json={
             "title": title, "description": "Native playback E2E fixture",
@@ -125,7 +125,7 @@ def seed_quiz(hub: LiveHub) -> str:
         base_url=hub.url, timeout=15, trust_env=False, verify=_hub_ca(hub)
     ) as client:
         client.post("/token", data={
-            "username": "admin", "password": "lumina2026",
+            "username": "admin", "password": ADMIN_PASSWORD,
         }).raise_for_status()
         response = client.post("/api/teacher/quiz-resource", json={
             "title": "E2E quiz", "subject": "General", "grade": "9",
@@ -321,6 +321,7 @@ def main() -> None:
                     "LUMINA_E2E_USERNAME": "e2e_student_a",
                     "LUMINA_E2E_SECOND_USERNAME": "e2e_student_b",
                     "LUMINA_E2E_PASSWORD": "E2ePass123",
+                    "LUMINA_ADMIN_PASSWORD": ADMIN_PASSWORD,
                     "LUMINA_E2E_RESOURCE_ID": resource_id,
                     "LUMINA_E2E_RESOURCE_TITLE": "E2E offline lesson",
                 }

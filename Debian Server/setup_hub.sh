@@ -5,6 +5,8 @@
 #          headroom tuning, and kernel-level concurrency limits.
 # Usage:   sudo bash ./setup_hub.sh
 # Args:    None
+# Env:     LUMINA_ADMIN_PASSWORD=<password> sets the first admin password;
+#          otherwise a random one is generated and stored mode 0600.
 # Idempotent: Yes, safe to re-run as a repair install. Existing configs
 #             are overwritten with the latest defaults.
 set -e
@@ -45,6 +47,19 @@ fi
 source venv/bin/activate
 pip install --upgrade pip 2>/dev/null || true
 pip install -r requirements.txt
+
+# 4. Cloudflare Quick Tunnel binary (Tier 4 fallback). Optional: without it
+# the hub still boots and reports the tier as unavailable.
+if ! command -v cloudflared &>/dev/null; then
+    echo "[INFO] Installing cloudflared..."
+    CLOUDFLARED_ARCH="$(dpkg --print-architecture)"
+    if curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CLOUDFLARED_ARCH}.deb" -o /tmp/cloudflared.deb \
+        && dpkg -i /tmp/cloudflared.deb; then
+        rm -f /tmp/cloudflared.deb
+    else
+        echo "[WARNING] cloudflared install failed; remote access Tier 4 stays unavailable."
+    fi
+fi
 
 # 5. Configure Firewall (Secure Lockdown)
 echo "[INFO] Configuring Firewall (UFW)..."
@@ -117,6 +132,29 @@ vm.swappiness=10
 EOF"
 sysctl -p /etc/sysctl.d/99-lumina-hub.conf 2>/dev/null || true
 
+# 7a-admin. A password supplied here becomes the first admin password. The
+# systemd unit does not inherit this shell's environment, so write it to the
+# bootstrap file the app already reads (mode 0600, gitignored) before first
+# start. It applies only while no admin account exists.
+if [ -n "${LUMINA_ADMIN_PASSWORD:-}" ]; then
+    if [ -f data/hub.db ]; then
+        echo "[INFO] data/hub.db already exists; LUMINA_ADMIN_PASSWORD applies only to a fresh hub."
+        echo "       Run ./reset_admin.sh to change the existing admin password."
+    else
+        "$HUB_DIR/venv/bin/python" - "$LUMINA_ADMIN_PASSWORD" <<'PY' || exit 1
+import sys
+from app.dependencies import validate_password_strength
+
+ok, message = validate_password_strength(sys.argv[1])
+if not ok:
+    print(f"[ERROR] LUMINA_ADMIN_PASSWORD rejected: {message}")
+    raise SystemExit(1)
+PY
+        ( umask 077; printf '%s\n' "$LUMINA_ADMIN_PASSWORD" > data/admin_bootstrap_password.txt )
+        echo "[INFO] First admin password set from LUMINA_ADMIN_PASSWORD."
+    fi
+fi
+
 # 7a. Generate the HTTPS material before the service starts (idempotent).
 # Without it main.py serves plaintext, which the student app will not accept.
 echo "[INFO] Generating TLS material..."
@@ -137,6 +175,24 @@ systemctl stop lumina-hub 2>/dev/null || true
 systemctl enable lumina-hub 2>/dev/null || true
 systemctl start lumina-hub
 echo "[INFO] Lumina Hub service started"
+
+# 7c. Report the generated first-boot admin password once the service has
+# created it. There is no known default password.
+for _ in $(seq 1 20); do
+    [ -f data/admin_bootstrap_password.txt ] && break
+    sleep 1
+done
+if [ -f data/admin_bootstrap_password.txt ]; then
+    echo "-----------------------------------"
+    if [ -n "${LUMINA_ADMIN_PASSWORD:-}" ]; then
+        echo "[INFO] First admin login: admin / (the password you supplied)"
+    else
+        echo "[INFO] First admin login: admin / $(cat data/admin_bootstrap_password.txt)"
+    fi
+    echo "[INFO] Change this password after signing in, then delete"
+    echo "       data/admin_bootstrap_password.txt."
+    echo "-----------------------------------"
+fi
 
 # 7b. Install console QR banner via /etc/issue (shows before login prompt)
 chmod +x show_banner.sh 2>/dev/null || true
