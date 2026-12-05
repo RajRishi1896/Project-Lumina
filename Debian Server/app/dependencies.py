@@ -1,10 +1,20 @@
 """Authentication dependencies and password helpers for Lumina EduMesh Hub."""
+import threading
 import time
 import uuid
 import bcrypt as bcrypt_lib
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, Request
 from app.async_db import db_fetch_one, db_exec, db_run
+
+# bcrypt is deliberately slow, which is what makes a stolen hash expensive and
+# also what makes a login flood cheap for the attacker: 253 hotspot clients at
+# 10 attempts/min would ask a 2-core hub for more CPU than it has. Two slots
+# keep auth throughput without letting parallel guesses own every core. Queue
+# depth is bounded by the to_thread executor, so this degrades latency rather
+# than memory. Raise only after measuring login latency on the target box.
+_MAX_CONCURRENT_HASHES = 2
+_hash_slots = threading.BoundedSemaphore(_MAX_CONCURRENT_HASHES)
 
 # ponytail: per-token session cache. Avoids DB hit on every authenticated request.
 # TTL 60s, max 2000 entries. Upgrade to Redis-backed if multi-node.
@@ -84,7 +94,8 @@ def hash_password(password: str) -> str:
     Returns:
         Bcrypt-hashed password as a string.
     """
-    return bcrypt_lib.hashpw(password.encode(), bcrypt_lib.gensalt()).decode()
+    with _hash_slots:
+        return bcrypt_lib.hashpw(password.encode(), bcrypt_lib.gensalt()).decode()
 
 
 def verify_password(password: str, hashed: str) -> bool:
@@ -102,7 +113,8 @@ def verify_password(password: str, hashed: str) -> bool:
     # hashpw(), which has always refused that length, so such a candidate
     # can never match: treat it as wrong-password, not a 500.
     try:
-        return bcrypt_lib.checkpw(password.encode(), hashed.encode())
+        with _hash_slots:
+            return bcrypt_lib.checkpw(password.encode(), hashed.encode())
     except ValueError:
         return False
 

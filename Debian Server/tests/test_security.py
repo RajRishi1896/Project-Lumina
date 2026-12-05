@@ -388,6 +388,25 @@ async def test_password_required_for_default_admin_enable_and_student_creation(c
     assert resp.status_code == 200, resp.text
 
 
+async def test_student_login_does_not_reveal_whether_an_account_exists(client):
+    """An unknown user and a wrong password return the same 401 body."""
+    from app.routers import auth as auth_router
+
+    auth_router._login_attempts.clear()
+    await _make_student("stud_enumeration")
+    wrong = await client.post(
+        "/student/token",
+        json={"username": "stud_enumeration", "password": "WrongPass123"},
+    )
+    unknown = await client.post(
+        "/student/token",
+        json={"username": "nobody_here", "password": "WrongPass123"},
+    )
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json()["detail"] == unknown.json()["detail"]
+    auth_router._login_attempts.clear()
+
+
 async def test_expired_zulu_session_and_one_time_tokens_are_rejected(client):
     """SQLite expiry checks reject ISO timestamps ending in Z for every token."""
     _, session_token = await _make_student("stud_expired_z")

@@ -11,6 +11,7 @@ from app.async_db import db_exec, db_fetch_one, db_run
 from app.audit import audit, Action
 from app.models import ScholarReg, StudentLoginRequest, ScholarRegisterResponse, StudentLoginResponse, LoginTokenResponse, TokenResponse, LogoutRequest
 from app.dependencies import hash_password, verify_password, validate_password_strength, generate_session_token, invalidate_tokens_for_user
+from app.middleware import request_client_ip
 
 router = APIRouter()
 
@@ -25,7 +26,7 @@ _MAX_IPS = 500  # ponytail: cap dict size to prevent memory leak
 
 def _check_rate_limit(request: Request):
     """Raise 429 if this IP exceeds max login attempts in the window."""
-    ip = request.client.host if request.client else "unknown"
+    ip = request_client_ip(request)
     now = time.time()
     window_start = now - _LOGIN_WINDOW
     attempts = _login_attempts.get(ip, [])
@@ -37,7 +38,7 @@ def _check_rate_limit(request: Request):
 
 def _record_failed_login(request: Request):
     """Record a failed login attempt for rate limiting."""
-    ip = request.client.host if request.client else "unknown"
+    ip = request_client_ip(request)
     now = time.time()
     # ponytail: cap dict size; drop oldest IPs if over limit
     if len(_login_attempts) > _MAX_IPS:
@@ -177,7 +178,7 @@ async def student_login(data: StudentLoginRequest, request: Request):
         _record_failed_login(request)
         await audit(action=Action.LOGIN_FAILED, username=data.username, request=request,
                     success=False, error="student account not found", role="student")
-        raise HTTPException(status_code=401, detail="Student account not found.")  # i18n: user-facing error message
+        raise HTTPException(status_code=401, detail="Invalid student credentials.")  # i18n: user-facing error message
 
     scholar_id, hashed_pwd, reset_req, srow_name, srow_grade = row
 

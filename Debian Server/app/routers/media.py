@@ -4,6 +4,7 @@ import re
 import logging
 import asyncio
 import subprocess
+import time
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from app.database import UPLOAD_DIR, THUMBNAILS_DIR
@@ -13,6 +14,12 @@ from app.routers.media_streaming import router as media_streaming_router
 
 router = APIRouter()
 router.include_router(media_streaming_router)
+
+# A failed generation is remembered briefly. Without this, one corrupt video
+# would re-run ffmpeg (up to 15s) on every request, so a single client could
+# turn a broken file into a CPU amplifier. Bounded by the resource catalog.
+_failed_thumbs: dict[str, float] = {}
+_THUMB_FAILURE_TTL_SECONDS = 600
 
 def _probe_vaapi() -> list:
     """Return ffmpeg args for VAAPI hardware decode, or [] if unavailable.
@@ -179,6 +186,8 @@ async def resource_thumbnail(resource_id: str):
         return FileResponse(thumb_path, media_type="image/png")
     if not file_path or not await asyncio.to_thread(os.path.exists, file_path):
         raise HTTPException(status_code=404, detail="File not found")  # i18n: user-facing error message
+    if _failed_thumbs.get(resource_id, 0.0) > time.monotonic():
+        raise HTTPException(status_code=404, detail="Thumbnail generation failed")  # i18n: user-facing error message
     async with _gen_lock(resource_id):
         # Single-flight re-check: another request may have generated the
         # thumbnail while this one waited for the lock.
@@ -212,8 +221,10 @@ async def resource_thumbnail(resource_id: str):
             else:
                 raise HTTPException(status_code=404, detail="No thumbnail for this type")  # i18n: user-facing error message
         except HTTPException:
+            _failed_thumbs[resource_id] = time.monotonic() + _THUMB_FAILURE_TTL_SECONDS
             raise
         except Exception as e:
+            _failed_thumbs[resource_id] = time.monotonic() + _THUMB_FAILURE_TTL_SECONDS
             logging.error(f"thumbnail {resource_id}: {e}", exc_info=True)
             raise HTTPException(status_code=500, detail="Thumbnail generation failed.")  # i18n: user-facing error message
     return FileResponse(thumb_path, media_type="image/png")
