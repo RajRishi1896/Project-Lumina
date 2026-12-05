@@ -118,7 +118,7 @@ Operational details:
 - **Content standards.** Uploads validate against a controlled subject taxonomy and grades 1 to 13 (0 reserved for pre-primary, 13 for bridging and exam prep; "General" also accepted); source and license metadata are collected at upload with defaults (`Unknown` / `Internal Only`) when omitted. Duplicate uploads on `title + subject + grade + language + resource_type` are rejected with a `409` response plus an explicit `force_upload` override. Upload language metadata accepts `en`, `hi`, `kn`, `fr` (Tamil/Telugu UI exists but is not yet an upload language option). Quiz creation requires every question to carry a correct answer (`correct_answer` or `correct_answers`); answerless quizzes are rejected with `400` because the app cannot load or grade them.
 - **Audit logging.** Admin actions and resource status transitions append to `data/admin_actions.log` with UTC timestamps and acting user IDs; retention is configurable.
 - **No external dependencies.** The server starts and serves every endpoint with no internet connection.
-- **Security hardening.** Admin password defaults to `lumina2026` on first boot (reset via `reset_admin.sh`). Teachers can only edit/delete their own resources (admin override via `can_manage_resource()`). CORS tightened to specific methods and headers. GZip compression on JSON responses >500 bytes (skips Range requests for streaming). Password strength validation enforced on all new accounts. Profile icon uploads require authentication.
+- **Security hardening.** The built-in `admin` account gets a generated password on first boot, written to `data/admin_bootstrap_password.txt` (mode 0600) and printed by `setup_hub.sh`; choose it yourself with `sudo LUMINA_ADMIN_PASSWORD='<password>' bash setup_hub.sh` on a fresh hub, and use `reset_admin.sh` to change it later or restore a disabled admin. Teachers can only edit/delete their own resources (admin override via `can_manage_resource()`). CORS tightened to specific methods and headers. GZip compression on JSON responses >500 bytes (skips Range requests for streaming). Password strength validation enforced on all new accounts. Profile icon uploads require authentication.
 
 ### Web dashboard
 
@@ -212,7 +212,7 @@ cd "EduMesh-Android"
 flutter run                          # Connects via lumina.hub -> 10.42.0.1:8000
 ```
 
-The first-boot admin login is `admin` / `lumina2026`. This known bootstrap credential remains an exception to the chosen-password policy; change it before allowing classroom access.
+The first-boot admin login is `admin` with the generated password: `setup_hub.sh` prints it once and it is stored in `data/admin_bootstrap_password.txt`. On a fresh hub, choose it instead with `sudo LUMINA_ADMIN_PASSWORD='<password>' bash setup_hub.sh`; the value is validated against the same strength rules as every other account. Change it before allowing classroom access.
 
 On the hub, `sudo bash ./reset_admin.sh` prompts for a chosen password without echo, revokes the built-in admin's token chains, and restarts the service. It can restore a disabled account while its role remains `admin`. If interrupted or the restart fails, follow its recovery instruction before using the hub.
 
@@ -245,6 +245,27 @@ A teacher opening the dashboard from a *different* device must import `Debian Se
 Development on a non-Debian machine needs the same generator run once: without a certificate `main.py` serves plaintext, and the app will not talk to a hub it cannot authenticate.
 
 **What this does not buy you.** A self-signed certificate stops passive sniffing on the hotspot, which is the realistic threat in a classroom. It does not stop an active man-in-the-middle: anyone who can join the WiFi and intercept the first handshake is not stopped by a CA the hub generated for itself. Pin the CA out of band if that threat applies to you.
+
+### Remote access (opt-in)
+
+The hub stays local-only until an admin enables remote access. Setup has two parts.
+
+1. Deploy the Cloudflare Worker in `cloudflare-worker/` once: create its KV namespace, set `PUBLISH_SECRET`, and note the `workers.dev` URL. Then set `LUMINA_RENDEZVOUS_URL` in the hub service environment and restart. See `cloudflare-worker/README.md`.
+2. Call `POST /remote/enable` with an admin session from the hub LAN (the OpenAPI page at `/docs` works locally). This starts a Cloudflare Quick Tunnel and publishes the endpoint to the Worker. A UPnP mapping is added only where the hub certificate can name a public address; today it cannot, so Tier 3 stays off and the tunnel is the remote path. `POST /remote/disable` reverses the enabled parts, and `POST /remote/publish` refreshes the record; the hub also refreshes it every four minutes while enabled.
+
+A paired phone tries the routes in order: hotspot gateway, WebRTC data channel, direct WAN mapping, Cloudflare tunnel. Pairing also needs an admin:
+
+- `POST /remote/pairing-code` returns a short code, kept in memory and valid briefly.
+- While the phone is still on the hub WiFi, the student enters the code under **Remote access** on the login page. `POST /remote/pair` exchanges it for a per-device signing key; the hub stores the device ID and key hash in `remote_devices`.
+- `GET /remote/devices` lists paired devices; `DELETE /remote/devices/{device_id}` revokes one.
+
+Remote requests carry `X-Lumina-School-Token`: an HMAC over method, path, query, timestamp, and nonce. Tokens last five minutes for API calls and six hours for read-only media paths, because a player keeps one header for a whole video.
+
+Known limits:
+
+- Downloads, PDFs, and video streams use HTTP (tunnel or WAN origin); the WebRTC data channel refuses media paths.
+- The web dashboard and Kiwix article assets still need the LAN. Treat classroom administration and ZIM browsing as local-only until those flows sign every subresource request.
+- `cloudflared`, `aiortc`, and `miniupnpc` are optional at boot: the hub starts without them and reports the affected tiers as unavailable. Direct WAN (Tier 3) is not advertised: the hub certificate names LAN addresses only, and serving plain HTTP over the WAN would expose passwords and session cookies. Add it only once a certificate covers a public name (for example a DDNS host); until then the tunnel is the only remote path.
 
 ### APK deployment
 
@@ -311,6 +332,10 @@ Toolchain: Flutter 3.47.9 / Dart 3.13.7, AGP 9.5.0, Gradle 9.8.2, Kotlin 2.4.21,
 | Earlier cold-launch smoke (12 October) | No-data-clear launch reached Android resumed state and stayed alive for 5 s | 5 s observation |
 
 Python, Bash and JavaScript syntax checks, locale-key parity (785 web / 431 Flutter keys), and the configured Ruff selection (`F401,PLR0913,T201,TD001`) passed. A clean Windows venv installed the runtime set and then the dev/test set, and a `pip --python-version 3.11 --platform manylinux` dry run resolved the full Debian 12 set. A disposable production-launcher smoke previously checked CA-verified HTTPS, both listeners, `/docs`, `/redoc`, `/openapi.json`, public English translations, probes, CA download, HTTP redirects, and rejection without CA trust. Linux restore and physical hotspot validation remain necessary.
+
+**Remote-access pipeline (3 December 2026):** `python -m pytest -q --ignore=e2e` → 192 passed, 13 skipped, 3 warnings (one third-party `anyio` deprecation and two duplicate-operation-ID warnings raised by the docs test); `python -m pytest tests/test_dos_guards.py -q` → 10 passed; `flutter test` → 88 passed; `dart analyze lib/` → no issues; `flutter build apk --debug` → built `app-debug.apk` (the build warns that `app_settings`, `flutter_webrtc`, and `pdfx` still apply the Kotlin Gradle plugin, which a future Flutter release will reject). The remote tests cover token binding, the media-vs-API token age split, Quick Tunnel URL parsing, pairing through the middleware guard, the direct-WAN host check, the no-public-TLS WAN gate, tunnel-failure UPnP cleanup, and the in-process ASGI bridge. They do not cover a real `cloudflared` process, `aiortc`, `miniupnpc`, a router's UPnP mapping, or WebRTC across two networks; none of those three packages is installed on this machine. On this machine `%TEMP%\pytest-of-<user>` is access-denied to the running user, so the server suite ran with `--basetemp`; an undamaged environment does not need that flag.
+
+**Remote-access abuse guards (3 December 2026):** the rate limiter now derives the client address from `CF-Connecting-IP` only when the TCP peer is loopback, so a LAN client cannot mint a fresh bucket per request by sending `CF-Ray`; the limiter and a 2 MB JSON body cap run before the remote token check, so an unauthenticated flood costs neither an HMAC nor a device lookup. Login failures share that same per-client address instead of one loopback bucket. bcrypt runs behind two concurrency slots. Peer sessions are capped at 16 globally and 2 per device, with the slot released in the signaling `finally`; a message burst is rate-limited before a task is spawned and at most eight bridge calls run per session. `/zim/search` is rate-limited while article and asset reads stay exempt. A failed thumbnail generation is remembered for ten minutes so a corrupt video cannot re-run ffmpeg per request. `/docs`, `/redoc`, and `/openapi.json` are no longer reachable through the tunnel: they map every route and schema, and they remain available on the LAN. The Worker edge-caches `/resolve` for 30 seconds and purges that key on publish and delete; the README documents the Cloudflare rate-limiting rule that the Worker itself cannot apply per IP. `tests/test_dos_guards.py` pins these behaviours. Not addressed: no token replay cache (a captured token is bound to method, path, and a five-minute window), and an authenticated flood of `/files/` can still saturate disk I/O because media paths stay exempt from the limiter.
 
 **Quiz-download visibility repair (17 October):** download queries now require a standalone quiz-cache key only for `quiz_cache` markers. File-backed course quizzes remain visible without that key, while markers whose payload is missing stay hidden. The native SQLite regression covers all three download lookups and removal of a file-backed quiz row; no schema or saved-data changes are needed. Profile-switch and interrupted-cache-replacement candidates described above remain open.
 
