@@ -68,6 +68,63 @@ async def lifespan(application: FastAPI):
 
     await asyncio.to_thread(init_db)
 
+    # Remote access is opt-in and persisted: a hub that was enabled before a
+    # power cut republishes its new Quick Tunnel URL on the next boot.
+    from app.remote import devices as remote_devices
+    from app.remote import rendezvous as remote_rendezvous
+    from app.remote import state as remote_state
+    from app.remote import tunnel as remote_tunnel
+    from app.remote import upnp as remote_upnp
+
+    remote_state.load(refresh=True)
+    remote_devices.reset_cache()
+
+    async def _prepare_remote():
+        """Restore a previously enabled tunnel; a disabled hub exposes nothing."""
+        wan_allowed = remote_upnp.direct_wan_allowed()
+        if not wan_allowed:
+            # Clear WAN fields written by an older build so status and the
+            # rendezvous record cannot advertise a plaintext route.
+            remote_state.save(wan_url=None, wan_usable=False)
+        if not remote_state.load()["enabled"]:
+            return
+        if wan_allowed:
+            mapping = await asyncio.to_thread(remote_upnp.map_port)
+            if mapping:
+                remote_state.save(
+                    wan_url=f"https://{mapping['external_ip']}:{mapping['external_port']}",
+                    wan_usable=True,
+                )
+        try:
+            await remote_tunnel.tunnel.start()
+            await remote_rendezvous.publish()
+        except Exception:
+            logging.getLogger("lumina.remote").exception(
+                "Remote tunnel restore failed; remote access needs attention"
+            )
+
+    remote_task = asyncio.create_task(_prepare_remote())
+
+    async def _remote_heartbeat():
+        """Refresh the Worker record before its ten-minute TTL expires.
+
+        Quick Tunnel URLs change on restart, and the record is the only way a
+        paired phone finds the new one. A silent Worker outage must not kill
+        the loop.
+        """
+        while True:
+            await asyncio.sleep(240)
+            if not remote_state.load()["enabled"]:
+                continue
+            try:
+                await remote_rendezvous.publish()
+            except Exception:
+                logging.getLogger("lumina.remote").exception(
+                    "Rendezvous heartbeat failed; retrying in four minutes"
+                )
+
+    heartbeat_task = asyncio.create_task(_remote_heartbeat())
+
     from app.routers.system_stats import detect_wifi_caps
     await detect_wifi_caps()
 
@@ -147,12 +204,18 @@ async def lifespan(application: FastAPI):
     yield  # application runs here
 
     # --- SHUTDOWN ---
-    for task in (reindex_task, prune_task, log_prune_task, recycle_task):
+    for task in (reindex_task, prune_task, log_prune_task, recycle_task,
+                 remote_task, heartbeat_task):
         task.cancel()
     await asyncio.gather(
-        reindex_task, prune_task, log_prune_task, recycle_task,
-        return_exceptions=True,
+        reindex_task, prune_task, log_prune_task, recycle_task, remote_task,
+        heartbeat_task, return_exceptions=True,
     )
+    try:
+        await remote_tunnel.tunnel.stop()
+        await asyncio.to_thread(remote_upnp.remove_port)
+    except Exception:
+        logging.getLogger("lumina.remote").exception("Remote shutdown cleanup failed")
 
 
 app = FastAPI(
@@ -196,7 +259,10 @@ app.add_middleware(
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "Accept", "Accept-Encoding"],
+    allow_headers=[
+        "Authorization", "Content-Type", "Accept", "Accept-Encoding",
+        "X-Lumina-School-Token",
+    ],
 )
 
 # GZip compression for API responses and text content.
@@ -223,12 +289,28 @@ class _SmartGZip:
 
 app.add_middleware(_SmartGZip, minimum_size=500)
 
-# Request ID, structured logging, and rate limiting
-from app.middleware import RequestIDMiddleware, RequestLoggingMiddleware, RateLimitMiddleware
+# Request ID, structured logging, rate limiting, and the request body cap
+from app.middleware import (
+    BodySizeLimitMiddleware,
+    RateLimitMiddleware,
+    RequestIDMiddleware,
+    RequestLoggingMiddleware,
+)
 
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(RequestIDMiddleware)
+
+# Remote guard: unauthenticated tunnel traffic must not reach a router, a
+# static file, or the file tree.
+from app.remote.guard import RemoteAccessMiddleware
+
+app.add_middleware(RemoteAccessMiddleware)
+
+# Added last so they run before the guard: an unauthenticated flood is cut by
+# the body cap and the per-IP limit without spending an HMAC and a device
+# lookup on every request.
 app.add_middleware(RateLimitMiddleware, default_limit=200, default_window=60)
+app.add_middleware(BodySizeLimitMiddleware)
 
 # Security headers
 @app.middleware("http")
@@ -286,6 +368,8 @@ from app.routers.flashcard_submissions import router as flashcard_submissions_ro
 from app.routers.teacher_quiz_resources import router as teacher_quiz_resources_router
 from app.routers.resource_topics import router as resource_topics_router
 from app.routers.student_courses import router as student_courses_router
+from app.routers.remote import router as remote_router
+from app.routers.signaling import router as signaling_router
 from zim_handler import router as zim_router
 
 app.include_router(auth_router)
@@ -312,6 +396,8 @@ app.include_router(flashcard_submissions_router)
 app.include_router(student_courses_router)
 app.include_router(teacher_quiz_resources_router)
 app.include_router(resource_topics_router)
+app.include_router(remote_router)
+app.include_router(signaling_router)
 app.include_router(zim_router, prefix="/zim")
 
 # Static file mounts (must be after routes)

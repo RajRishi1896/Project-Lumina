@@ -8,3 +8,8 @@ bcrypt==5.0.0
 PyMuPDF==2.1
 qrcode==8.2
 libzim==4.0.0
+
+# Remote access. Optional at runtime: the hub boots and serves the local
+# hotspot without them, reporting the affected tier as unavailable.
+aiortc>=1.9,<2
+miniupnpc>=2.2,<3

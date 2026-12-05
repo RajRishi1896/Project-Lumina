@@ -6,12 +6,23 @@ import uuid
 from app.database import gen_uid
 
 
-def apply_schema(conn: sqlite3.Connection, default_admin_hash: str) -> None:
-    """Create tables, apply additive migrations, build indexes, and seed defaults."""
+def apply_schema(conn: sqlite3.Connection,
+                 default_admin_hash: str | None = None) -> None:
+    """Create tables, apply additive migrations, build indexes, and seed defaults.
+
+    ``default_admin_hash`` is optional because the caller decides the first
+    admin password after checking whether an admin already exists.
+    """
     c = conn.cursor()
     c.execute(
         'CREATE TABLE IF NOT EXISTS scholars (id TEXT PRIMARY KEY, name TEXT, '
         'hashed_password TEXT, reset_required INTEGER DEFAULT 0, grade TEXT DEFAULT "", username TEXT UNIQUE)'
+    )
+    c.execute(
+        'CREATE TABLE IF NOT EXISTS remote_devices (id TEXT PRIMARY KEY, '
+        'name TEXT NOT NULL DEFAULT "", device_key TEXT NOT NULL, '
+        'created_at DATETIME DEFAULT CURRENT_TIMESTAMP, '
+        'revoked INTEGER NOT NULL DEFAULT 0)'
     )
     c.execute('''CREATE TABLE IF NOT EXISTS resources (
         id TEXT PRIMARY KEY,
@@ -314,16 +325,17 @@ def apply_schema(conn: sqlite3.Connection, default_admin_hash: str) -> None:
         except Exception as e:
             logging.warning(f"FTS5 startup rebuild failed: {e}")
 
-    try:
-        admin_id = f"LUMINA_01-T{uuid.uuid4().hex}"
-        c.execute(
-            "INSERT INTO users (username, hashed_password, name, department, scholar_id, role) "
-            "VALUES (?, ?, ?, ?, ?, 'admin')",
-            ("admin", default_admin_hash, "Administrator", "System", admin_id),
-        )
-        logging.info("DEFAULT ADMIN ACCOUNT CREATED (Username: admin)")
-    except sqlite3.IntegrityError:
-        pass
+    if default_admin_hash:
+        try:
+            admin_id = f"LUMINA_01-T{uuid.uuid4().hex}"
+            c.execute(
+                "INSERT INTO users (username, hashed_password, name, department, scholar_id, role) "
+                "VALUES (?, ?, ?, ?, ?, 'admin')",
+                ("admin", default_admin_hash, "Administrator", "System", admin_id),
+            )
+            logging.info("DEFAULT ADMIN ACCOUNT CREATED (Username: admin)")
+        except sqlite3.IntegrityError:
+            pass
 
     try:
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")

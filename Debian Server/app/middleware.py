@@ -14,8 +14,26 @@ import uuid
 import logging
 from collections import defaultdict
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
 
 logger = logging.getLogger("lumina.middleware")
+
+_LOOPBACK = {"127.0.0.1", "::1"}
+
+
+def request_client_ip(request) -> str:
+    """Return the calling address, preferring Cloudflare's original-client header.
+
+    Tunneled requests reach the hub from loopback, so keying limits and logs on
+    ``request.client`` would merge every remote student into one bucket. The
+    header is trusted only when the TCP peer really is the local tunnel: on the
+    LAN any client can send ``CF-Ray``/``CF-Connecting-IP`` and would otherwise
+    mint a fresh rate-limit bucket, and exhaust someone else's, per request.
+    """
+    peer = request.client.host if request.client else ""
+    if peer in _LOOPBACK and request.headers.get("CF-Ray"):
+        return request.headers.get("CF-Connecting-IP") or "cf-unknown"
+    return peer or "unknown"
 
 # Client-supplied X-Request-ID values are only honoured when they are short
 # opaque tokens: anything else (newlines, HTML, oversized blobs) would land in
@@ -55,7 +73,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         start = time.monotonic()
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = request_client_ip(request)
         request_id = getattr(request.state, "request_id", "-")
 
         try:
@@ -86,6 +104,9 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 ROUTE_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "/api/upload": (20, 60),
     "/teacher/upload-zim": (5, 300),
+    "/remote/pair": (10, 60),
+    "/remote/enable": (5, 60),
+    "/remote/pairing-code": (10, 60),
 }
 
 
@@ -168,16 +189,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         # ZIM read paths are exempt (offline browsing); ZIM uploads are NOT:
         # they fall through to the /teacher/upload-zim (5, 300) override.
-        if path.startswith("/zim/") and request.method == "GET":
+        # Search stays limited: it runs an FTS query, unlike an article read.
+        if (path.startswith("/zim/") and request.method == "GET"
+                and path != "/zim/search"):
             return await call_next(request)
 
-        client_ip = request.client.host if request.client else "unknown"
-        if client_ip in ("127.0.0.1", "::1"):
+        client_ip = request_client_ip(request)
+        if not request.headers.get("CF-Ray") and client_ip in ("127.0.0.1", "::1"):
             return await call_next(request)
         allowed, retry_after = self._check(client_ip, path)
 
         if not allowed:
-            from fastapi.responses import JSONResponse
             return JSONResponse(
                 {"error": "rate_limit_exceeded", "retry_after": retry_after},
                 status_code=429,
@@ -190,3 +212,56 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
         return await call_next(request)
+
+
+# ── Request Body Cap ──────────────────────────────────────────────────────────
+
+# An unauthenticated client can otherwise make the hub buffer an arbitrarily
+# large JSON payload before Pydantic rejects it. Upload routes stream to disk
+# and enforce their own per-file limits, so they are exempt.
+MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
+_UPLOAD_PREFIXES = ("/teacher/upload", "/api/teacher/courses/")
+
+
+class BodySizeLimitMiddleware:
+    """Refuse request bodies above a cap before a router buffers them."""
+
+    def __init__(self, app, max_bytes: int = MAX_JSON_BODY_BYTES,
+                 exempt_prefixes: tuple[str, ...] = _UPLOAD_PREFIXES) -> None:
+        self.app = app
+        self._max = max_bytes
+        self._exempt = exempt_prefixes
+
+    async def __call__(self, scope, receive, send) -> None:
+        """Reject an oversized declared length; truncate an undeclared one."""
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        if scope["path"].startswith(self._exempt):
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope["headers"]).get(b"content-length")
+        if declared and declared.isdigit() and int(declared) > self._max:
+            response = JSONResponse({"error": "request_too_large"}, status_code=413)
+            await response(scope, receive, send)
+            return
+
+        total = 0
+
+        async def limited_receive():
+            """Stop delivering bytes once the cap is crossed.
+
+            Truncating instead of raising keeps the error path quiet: the
+            router sees a short body and answers 4xx, and no oversized buffer
+            is ever built. Chunked bodies therefore end as a validation error
+            rather than a 413; the memory guarantee is the same.
+            """
+            nonlocal total
+            message = await receive()
+            if message["type"] == "http.request":
+                total += len(message.get("body", b""))
+                if total > self._max:
+                    return {"type": "http.request", "body": b"", "more_body": False}
+            return message
+
+        await self.app(scope, limited_receive, send)
