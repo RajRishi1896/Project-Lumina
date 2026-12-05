@@ -64,6 +64,14 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname.startsWith("/resolve/")) {
+      // The endpoint is public so an unpaired device can find the hub. The
+      // native binding meters per client IP at the edge; without it (local
+      // development) the edge cache below still absorbs a retry storm.
+      if (env.RESOLVE_LIMITER) {
+        const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+        const verdict = await env.RESOLVE_LIMITER.limit({ key: clientIp });
+        if (!verdict.success) return json({ error: "rate_limited" }, 429);
+      }
       const schoolId = schoolIdFrom(url.pathname, "/resolve/");
       if (!schoolId) return json({ error: "invalid_school_id" }, 400);
       const cacheKey = resolveCacheKey(schoolId, url.origin);

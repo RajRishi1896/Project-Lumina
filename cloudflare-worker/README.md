@@ -8,7 +8,7 @@ address without re-pairing.
 
 ```bash
 cd cloudflare-worker
-npm install --global wrangler
+npm install --global wrangler        # 4.36 or later for the rate-limit binding
 wrangler login
 wrangler kv namespace create LUMINA_KV
 # Paste the printed id into wrangler.toml.
@@ -51,9 +51,18 @@ cannot be turned into an open redirect to arbitrary hosts.
 ## Abuse limits
 
 `/resolve` is public by design: a device that is not paired yet has to find the
-hub. The edge cache absorbs retry storms, but a deliberate flood still costs KV
-reads, and the free tier has a daily read quota. Add a Cloudflare rate-limiting
-rule for `workers.dev` (for example 60 requests per minute per IP on
-`/resolve/*`) in the dashboard. That limit lives in Cloudflare's edge, so it
-protects the Worker before a request reaches it; the Worker itself cannot meter
-per-IP traffic without writing a KV row per request.
+hub. Two layers keep a flood cheap:
+
+- The `RESOLVE_LIMITER` binding in `wrangler.toml` allows 60 requests per
+  minute per client IP. It is enforced by Cloudflare's edge and does not write
+  to KV. The count is approximate and applies per Cloudflare location, not
+  globally. Remove the `[[ratelimits]]` block only if your account cannot
+  create the binding; the endpoint still works, just unmetered.
+- Successful answers are edge-cached for 30 seconds, so a relaunch loop costs
+  one KV read per half minute instead of one per request.
+
+For defense in depth, a Cloudflare dashboard rate-limiting rule on
+`workers.dev` `/resolve/*` also protects the Worker before a request reaches
+it. The Worker itself cannot meter per-IP traffic without a binding or a KV row
+per request, and a KV row per request would burn the same quota it is meant to
+protect.

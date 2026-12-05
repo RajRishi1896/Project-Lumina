@@ -8,3 +8,10 @@ compatibility_date = "2025-01-01"
 [[kv_namespaces]]
 binding = "LUMINA_KV"
 id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# Native per-IP limit for the public resolve endpoint. This is enforced at
+# the edge and costs no KV write, unlike a counter kept in KV.
+[[ratelimits]]
+name = "RESOLVE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
