@@ -107,6 +107,11 @@ ROUTE_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "/remote/pair": (10, 60),
     "/remote/enable": (5, 60),
     "/remote/pairing-code": (10, 60),
+    # Media reads are a long-lived stream, not a page asset, so they get a
+    # generous bucket instead of an exemption. Ten requests a second per
+    # client bounds a disk flood without touching normal playback or Range
+    # seeking. Byte rate and concurrency are still unbounded.
+    "/files": (600, 60),
 }
 
 
@@ -183,9 +188,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
         """Enforce the per-IP rate limit, returning 429 with Retry-After when exceeded."""
-        # Skip rate limiting for static files, ZIM local reads, health checks, and localhost
         path = request.url.path
-        if path.startswith("/static/") or path.startswith("/files/") or path in ("/ping", "/generate_204"):
+        # Static pages and probes stay exempt: they are small, public, and a
+        # page load fans out into many of them. Media files are not exempt;
+        # they fall through to the /files bucket below.
+        if path.startswith("/static/") or path in ("/ping", "/generate_204"):
             return await call_next(request)
         # ZIM read paths are exempt (offline browsing); ZIM uploads are NOT:
         # they fall through to the /teacher/upload-zim (5, 300) override.

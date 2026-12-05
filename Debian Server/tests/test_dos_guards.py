@@ -56,16 +56,31 @@ async def test_spoofed_cloudflare_headers_cannot_mint_fresh_limit_buckets():
 async def test_remote_flood_is_limited_before_the_token_check():
     """Unauthenticated tunnel traffic must not reach the HMAC/DB path freely."""
     state.save(enabled=True)
-    transport = ASGITransport(app=api_app, client=("10.42.0.51", 5000))
-    async with AsyncClient(transport=transport, base_url="http://test") as lan:
+    transport = ASGITransport(app=api_app, client=("127.0.0.1", 5000))
+    async with AsyncClient(transport=transport, base_url="http://test") as local:
         statuses = [
-            (await lan.get(
+            (await local.get(
                 "/whoami",
                 headers={"CF-Ray": "real", "CF-Connecting-IP": "203.0.113.7"},
             )).status_code
             for _ in range(205)
         ]
     assert 429 in statuses, "the remote guard answered every request without a limit"
+
+
+def test_lan_cloudflare_headers_do_not_make_a_request_remote():
+    """Spoofed headers must not push a hotspot client into the remote guard."""
+    from starlette.requests import Request
+
+    from app.remote.guard import is_remote
+
+    request = Request({
+        "type": "http", "method": "GET", "path": "/whoami",
+        "query_string": b"", "scheme": "http", "server": ("hub", 8000),
+        "client": ("10.42.0.88", 1234),
+        "headers": [(b"cf-ray", b"1"), (b"cf-connecting-ip", b"203.0.113.5")],
+    })
+    assert is_remote(request) is False
 
 
 async def test_api_docs_are_not_public_over_the_tunnel():
@@ -204,6 +219,17 @@ async def test_zim_search_is_limited_while_article_reads_stay_exempt():
     reads = await flood("10.42.0.61", "/zim/asset")
     assert 429 in search, "unbounded FTS queries"
     assert 429 not in reads, "article/asset reads must stay exempt for offline pages"
+
+
+async def test_media_reads_are_bucketed_not_exempt():
+    """An authenticated media flood must hit a limit instead of the disk."""
+    transport = ASGITransport(app=api_app, client=("10.42.0.70", 5000))
+    async with AsyncClient(transport=transport, base_url="http://test") as lan:
+        statuses = [
+            (await lan.get("/files/not-a-real-file.pdf")).status_code
+            for _ in range(605)
+        ]
+    assert 429 in statuses, "media reads bypassed the rate limiter"
 
 
 async def test_failed_thumbnail_generation_is_not_retried(monkeypatch, tmp_path):

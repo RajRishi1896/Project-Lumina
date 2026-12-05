@@ -22,6 +22,8 @@ from app.remote.devices import device_key
 
 logger = logging.getLogger("lumina.remote")
 
+_LOOPBACK = {"127.0.0.1", "::1"}
+
 # Public pages and probes remain reachable so a new device can pair and the
 # captive portal keeps working before it holds a token. Interactive API docs
 # are deliberately absent: they map every route and schema, which is a gift to
@@ -40,8 +42,17 @@ _EXEMPT_PREFIXES = (
 
 
 def is_remote(request) -> bool:
-    """Whether the request reached the hub through a public entry point."""
-    if request.headers.get("CF-Ray") or request.headers.get("CF-Connecting-IP"):
+    """Whether the request reached the hub through a public entry point.
+
+    Cloudflare headers are trusted only from the local tunnel process: on the
+    hotspot any client can send them, and treating that as remote would lock a
+    student out of the hub with a header they should not control.
+    """
+    peer = request.client.host if request.client else ""
+    if peer in _LOOPBACK and (
+        request.headers.get("CF-Ray")
+        or request.headers.get("CF-Connecting-IP")
+    ):
         return True
     host = request.url.hostname or ""
     if host.endswith(".trycloudflare.com"):
