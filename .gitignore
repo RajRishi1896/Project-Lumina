@@ -81,6 +81,8 @@ coverage/
 !docs/adr/ADR-009-admin-supplied-temp-passwords.md
 !docs/adr/ADR-010-offline-quiz-versions.md
 !docs/i18n-debt.md
+!docs/HUB-SETUP.md
+!docs/OPERATOR_GUIDE.md
 
 # === Ocode plugins ===
 hooks/

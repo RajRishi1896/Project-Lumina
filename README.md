@@ -199,6 +199,8 @@ Direct dependencies of the Flutter app are listed in `pubspec.yaml`; server depe
 
 ## Setup and Deployment
 
+> **First time installing on a hub laptop?** Follow [docs/HUB-SETUP.md](docs/HUB-SETUP.md) end to end. It covers hardware checks, Debian installation, expected output, and troubleshooting. The commands below are the short version.
+
 ### Development
 
 ```bash
@@ -220,8 +222,7 @@ On the hub, `sudo bash ./reset_admin.sh` prompts for a chosen password without e
 
 ```bash
 cd /opt/lumina/"Debian Server"
-sudo bash ./setup_hub.sh             # Idempotent. Run once.
-sudo systemctl start lumina-hub      # Or: sudo systemctl restart lumina-hub
+sudo bash ./setup_hub.sh             # Idempotent. Starts the hub.
 sudo systemctl start lumina-hotspot  # Activates the WiFi hotspot
 ```
 

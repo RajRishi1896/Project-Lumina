@@ -13,7 +13,8 @@ wrangler login
 wrangler kv namespace create LUMINA_KV
 # Paste the printed id into wrangler.toml.
 
-# Copy publish_secret from the hub's data/remote_identity.json.
+# Read publish_secret from the hub's data/remote_identity.json. If the file
+# does not exist yet, call GET /remote/status once; the hub creates it then.
 wrangler secret put PUBLISH_SECRET
 wrangler deploy
 ```
@@ -31,9 +32,10 @@ sudo systemctl edit lumina-hub
 sudo systemctl restart lumina-hub
 ```
 
-`data/remote_identity.json` is created on first boot with mode 0600. Its
-`publish_secret` must match the Worker secret. Rotating the file changes the
-school ID and invalidates paired devices.
+`data/remote_identity.json` is created on first use (for example by a
+`GET /remote/status` call) with mode 0600. Its `publish_secret` must match the
+Worker secret. Rotating the file changes the school ID and invalidates paired
+devices.
 
 ## API
 
