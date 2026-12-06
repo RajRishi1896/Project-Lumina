@@ -19,7 +19,7 @@ echo "-----------------------------------"
 
 # 1. Update and Install Core Dependencies
 echo "[INFO] Installing System dependencies..."
-PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3)
+PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode)
 MISSING_PACKAGES=()
 for package in "${PACKAGES[@]}"; do
     if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
