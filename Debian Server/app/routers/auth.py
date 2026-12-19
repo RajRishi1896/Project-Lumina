@@ -10,7 +10,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app.async_db import db_exec, db_fetch_one, db_run
 from app.audit import audit, Action
 from app.models import ScholarReg, StudentLoginRequest, ScholarRegisterResponse, StudentLoginResponse, LoginTokenResponse, TokenResponse, LogoutRequest
-from app.dependencies import hash_password, verify_password, validate_password_strength, generate_session_token, invalidate_tokens_for_user
+from app.dependencies import (hash_password, verify_password_or_dummy, needs_rehash,
+                               validate_password_strength, generate_session_token,
+                               invalidate_tokens_for_user)
 from app.middleware import request_client_ip
 
 router = APIRouter()
@@ -21,34 +23,59 @@ router = APIRouter()
 _login_attempts: dict[str, list[float]] = {}
 _MAX_LOGIN_ATTEMPTS = 10
 _LOGIN_WINDOW = 60  # seconds
+_MAX_ACCOUNT_ATTEMPTS = 10
+_ACCOUNT_WINDOW = 900  # seconds
 _MAX_IPS = 500  # ponytail: cap dict size to prevent memory leak
 
 
-def _check_rate_limit(request: Request):
-    """Raise 429 if this IP exceeds max login attempts in the window."""
-    ip = request_client_ip(request)
-    now = time.time()
-    window_start = now - _LOGIN_WINDOW
-    attempts = _login_attempts.get(ip, [])
-    attempts = [t for t in attempts if t > window_start]
-    if len(attempts) >= _MAX_LOGIN_ATTEMPTS:
-        raise HTTPException(status_code=429, detail="Too many login attempts. Try again later.")  # i18n: user-facing error message
-    _login_attempts[ip] = attempts
+def _account_key(username: str) -> str:
+    return f"account:{username.strip().lower()}"
 
 
-def _record_failed_login(request: Request):
-    """Record a failed login attempt for rate limiting."""
+def _enforce_bucket(key: str, limit: int, window: int, now: float):
+    """Raise 429 with Retry-After when one rate-limit bucket is full."""
+    window_start = now - window
+    attempts = [t for t in _login_attempts.get(key, []) if t > window_start]
+    _login_attempts[key] = attempts
+    if len(attempts) >= limit:
+        retry_after = max(1, int(attempts[0] + window - now) + 1)
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts. Try again later.",  # i18n: user-facing error message
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def _check_rate_limit(request: Request, username: str | None = None):
+    """Raise 429 if this IP or account exceeds its failed-login limit."""
+    now = time.time()
+    _enforce_bucket(request_client_ip(request), _MAX_LOGIN_ATTEMPTS, _LOGIN_WINDOW, now)
+    if username:
+        _enforce_bucket(_account_key(username), _MAX_ACCOUNT_ATTEMPTS, _ACCOUNT_WINDOW, now)
+
+
+def _record_failed_login(request: Request, username: str | None = None):
+    """Record a failed login attempt per IP and per account."""
     ip = request_client_ip(request)
     now = time.time()
-    # ponytail: cap dict size; drop oldest IPs if over limit
+    # ponytail: cap dict size; drop oldest entries if over limit
     if len(_login_attempts) > _MAX_IPS:
-        cutoff = now - _LOGIN_WINDOW
+        cutoff = now - max(_LOGIN_WINDOW, _ACCOUNT_WINDOW)
         stale = [k for k, v in _login_attempts.items() if not v or v[-1] < cutoff]
         for k in stale[:len(stale) // 2 + 1]:
             _login_attempts.pop(k, None)
-    attempts = _login_attempts.get(ip, [])
-    attempts.append(now)
-    _login_attempts[ip] = attempts
+    keys = [ip]
+    if username:
+        keys.append(_account_key(username))
+    for key in keys:
+        attempts = _login_attempts.get(key, [])
+        attempts.append(now)
+        _login_attempts[key] = attempts
+
+
+def _clear_account_failures(username: str):
+    """Reset the per-account failure window after a successful login."""
+    _login_attempts.pop(_account_key(username), None)
 
 
 def _secure_cookie(request) -> bool:
@@ -171,29 +198,31 @@ async def student_login(data: StudentLoginRequest, request: Request):
         HTTPException 429: If rate limited.
         HTTPException 500: If the login process fails unexpectedly.
     """
-    _check_rate_limit(request)
+    _check_rate_limit(request, data.username)
     row = await db_fetch_one("SELECT id, hashed_password, reset_required, name, grade FROM scholars WHERE username = ?", (data.username,))
 
     if not row:
-        _record_failed_login(request)
+        await asyncio.to_thread(verify_password_or_dummy, data.password, None)
+        _record_failed_login(request, data.username)
         await audit(action=Action.LOGIN_FAILED, username=data.username, request=request,
                     success=False, error="student account not found", role="student")
         raise HTTPException(status_code=401, detail="Invalid student credentials.")  # i18n: user-facing error message
 
     scholar_id, hashed_pwd, reset_req, srow_name, srow_grade = row
-
-    if not hashed_pwd:
-        _record_failed_login(request)
-        await audit(action=Action.LOGIN_FAILED, username=data.username, request=request,
-                    success=False, error="password not set", role="student")
-        raise HTTPException(status_code=401, detail="Password not set. Contact teacher to set your password.")  # i18n: user-facing error message
-
-    password_ok = await asyncio.to_thread(verify_password, data.password, hashed_pwd)
+    password_ok = await asyncio.to_thread(verify_password_or_dummy, data.password, hashed_pwd)
     if not password_ok:
-        _record_failed_login(request)
+        _record_failed_login(request, data.username)
         await audit(action=Action.LOGIN_FAILED, username=data.username, request=request,
-                    success=False, error="invalid password", role="student")
+                    success=False, error="password not set" if not hashed_pwd else "invalid password",
+                    role="student")
+        if not hashed_pwd:
+            raise HTTPException(status_code=401, detail="Password not set. Contact teacher to set your password.")  # i18n: user-facing error message
         raise HTTPException(status_code=401, detail="Invalid student credentials.")  # i18n: user-facing error message
+
+    if needs_rehash(hashed_pwd):
+        new_hash = await asyncio.to_thread(hash_password, data.password)
+        await db_exec("UPDATE scholars SET hashed_password = ? WHERE id = ?", (new_hash, scholar_id))
+    _clear_account_failures(data.username)
 
     tokens = await generate_session_token(scholar_id, "student")
 
@@ -226,34 +255,39 @@ async def login(response: Response, request: Request, username: str = Form(...),
     Returns:
         Dict with access token, token type, username, name, department, scholar ID, role, and reset-required flag.
     """
-    _check_rate_limit(request)
+    _check_rate_limit(request, username)
     row = await db_fetch_one("SELECT hashed_password, name, department, scholar_id, reset_required, role FROM users WHERE username = ?", (username,))
     reset_req = row[4] if row else 0
-    if username == "admin":
-        reset_req = 0
 
     if not row:
-        _record_failed_login(request)
+        await asyncio.to_thread(verify_password_or_dummy, password, None)
+        _record_failed_login(request, username)
         await audit(action=Action.LOGIN_FAILED, username=username, request=request,
                     success=False, error="account not found")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials. Please try again.")  # i18n: user-facing login error
     if row[0] == 'DISABLED':
-        _record_failed_login(request)
+        await asyncio.to_thread(verify_password_or_dummy, password, row[0])
+        _record_failed_login(request, username)
         await audit(action=Action.LOGIN_FAILED, username=username, request=request,
                     success=False, error="account disabled", severity="warning")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This account has been disabled by an administrator.")  # i18n: user-facing login error
-    password_ok = await asyncio.to_thread(verify_password, password, row[0])
+    password_ok = await asyncio.to_thread(verify_password_or_dummy, password, row[0])
     if not password_ok:
-        _record_failed_login(request)
+        _record_failed_login(request, username)
         await audit(action=Action.LOGIN_FAILED, username=username, request=request,
                     success=False, error="invalid password")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials. Please try again.")  # i18n: user-facing login error
+
+    if needs_rehash(row[0]):
+        new_hash = await asyncio.to_thread(hash_password, password)
+        await db_exec("UPDATE users SET hashed_password = ? WHERE username = ?", (new_hash, username))
+    _clear_account_failures(username)
 
     user_role = row[5]
     # Same token path as students: prunes to newest 5 sessions and
     # invalidates cached sessions for the user.
     tokens = await generate_session_token(username, user_role)
-    scholar_id = row[3]
+    scholar_id = row[3] or ""
     await audit(action=Action.LOGIN, username=username, request=request, role=user_role)
     response.set_cookie(key="lumina_session", value=tokens["session_token"], httponly=True, max_age=86400, samesite="lax", secure=_secure_cookie(request))
     return {

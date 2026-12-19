@@ -490,6 +490,81 @@ async def test_logout_does_not_revoke_tokens_from_username_alone(client):
     assert (await client.get("/whoami", headers=_auth(active.json()["token"]))).status_code == 200
 
 
+async def test_login_upgrades_legacy_bcrypt_cost(client):
+    """A weak stored bcrypt hash is upgraded to the current cost after login."""
+    import bcrypt
+    from app.dependencies import needs_rehash
+
+    sid, _ = await _make_student("stud_rehash")
+    await _make_teacher("teacher_rehash")
+    weak = bcrypt.hashpw(b"TestPass123", bcrypt.gensalt(rounds=4)).decode()
+    await db_exec("UPDATE scholars SET hashed_password = ? WHERE id = ?", (weak, sid))
+    await db_exec(
+        "UPDATE users SET hashed_password = ? WHERE username = ?",
+        (weak, "teacher_rehash"),
+    )
+    assert needs_rehash(weak)
+
+    student = await client.post("/student/token", json={
+        "username": "stud_rehash", "password": "TestPass123",
+    })
+    teacher = await client.post("/token", data={
+        "username": "teacher_rehash", "password": "TestPass123",
+    })
+    assert student.status_code == 200, student.text
+    assert teacher.status_code == 200, teacher.text
+
+    for rows in (
+        await _fetch_rows("SELECT hashed_password FROM scholars WHERE id = ?", (sid,)),
+        await _fetch_rows("SELECT hashed_password FROM users WHERE username = 'teacher_rehash'"),
+    ):
+        stored = rows[0][0]
+        assert not needs_rehash(stored)
+        assert verify_password("TestPass123", stored)
+
+
+async def test_unknown_and_disabled_logins_still_run_bcrypt(client, monkeypatch):
+    """Missing or disabled accounts do not return faster than wrong passwords."""
+    from app import dependencies
+    from app.routers import auth as auth_router
+
+    auth_router._login_attempts.clear()
+    calls = []
+    original = dependencies.bcrypt_lib.checkpw
+
+    def counted(password, hashed):
+        calls.append(hashed)
+        return original(password, hashed)
+
+    monkeypatch.setattr(dependencies.bcrypt_lib, "checkpw", counted)
+    unknown_student = await client.post("/student/token", json={
+        "username": "nobody_here_bcrypt", "password": "WrongPass123",
+    })
+    unknown_teacher = await client.post("/token", data={
+        "username": "nobody_here_bcrypt", "password": "WrongPass123",
+    })
+    await db_exec("UPDATE users SET hashed_password = 'DISABLED' WHERE username = 'admin'")
+    disabled_admin = await client.post("/token", data={
+        "username": "admin", "password": "WrongPass123",
+    })
+    assert unknown_student.status_code == 401
+    assert unknown_teacher.status_code == 401
+    assert disabled_admin.status_code == 401
+    assert len(calls) >= 3, "login returned before running bcrypt"
+    auth_router._login_attempts.clear()
+
+
+async def test_admin_reset_required_flag_is_not_ignored(client):
+    """A forced-reset flag on the built-in admin is reported by login and profile."""
+    await db_exec("UPDATE users SET reset_required = 1 WHERE username = 'admin'")
+    resp = await client.post("/token", data={"username": "admin", "password": "lumina2026"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["reset_required"] == 1
+    me = await client.get("/teacher/me", headers=_auth(resp.json()["access_token"]))
+    assert me.status_code == 200
+    assert me.json()["reset_required"] == 1
+
+
 async def _fetch_rows(sql, params=()):
     """Fetch rows outside a request context (SQLite thread wrapper)."""
     from app.async_db import db_fetch

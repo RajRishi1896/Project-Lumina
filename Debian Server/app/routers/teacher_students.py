@@ -263,8 +263,6 @@ async def get_teacher_me(teacher_user: str = Depends(verify_teacher)):
         (teacher_user,))
     if row:
         reset_val = row[3] or 0
-        if teacher_user == "admin":
-            reset_val = 0
         return {"username": teacher_user, "name": row[0] or teacher_user, "department": row[1] or "General", "scholar_id": row[2], "reset_required": reset_val}
     return {"username": teacher_user, "reset_required": 0}
 

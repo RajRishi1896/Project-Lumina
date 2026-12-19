@@ -1,7 +1,8 @@
 """Authentication dependencies and password helpers for Lumina EduMesh Hub."""
+from functools import lru_cache
+import secrets
 import threading
 import time
-import uuid
 import bcrypt as bcrypt_lib
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, Request
@@ -15,6 +16,9 @@ from app.async_db import db_fetch_one, db_exec, db_run
 # than memory. Raise only after measuring login latency on the target box.
 _MAX_CONCURRENT_HASHES = 2
 _hash_slots = threading.BoundedSemaphore(_MAX_CONCURRENT_HASHES)
+# OWASP-recommended bcrypt work factor. Raise only after measuring login
+# latency on the target hub; older lower-cost hashes upgrade on next login.
+_BCRYPT_ROUNDS = 12
 
 # ponytail: per-token session cache. Avoids DB hit on every authenticated request.
 # TTL 60s, max 2000 entries. Upgrade to Redis-backed if multi-node.
@@ -95,7 +99,9 @@ def hash_password(password: str) -> str:
         Bcrypt-hashed password as a string.
     """
     with _hash_slots:
-        return bcrypt_lib.hashpw(password.encode(), bcrypt_lib.gensalt()).decode()
+        return bcrypt_lib.hashpw(
+            password.encode(), bcrypt_lib.gensalt(rounds=_BCRYPT_ROUNDS)
+        ).decode()
 
 
 def verify_password(password: str, hashed: str) -> bool:
@@ -117,6 +123,42 @@ def verify_password(password: str, hashed: str) -> bool:
             return bcrypt_lib.checkpw(password.encode(), hashed.encode())
     except ValueError:
         return False
+
+
+@lru_cache(maxsize=1)
+def _dummy_password_hash() -> str:
+    """Return a throwaway hash used to equalise unknown-account login timing."""
+    return hash_password(secrets.token_urlsafe(16))
+
+
+def _looks_like_bcrypt(value: object) -> bool:
+    return isinstance(value, str) and value.startswith(("$2a$", "$2b$", "$2y$"))
+
+
+def verify_password_or_dummy(password: str, hashed: str | None) -> bool:
+    """Verify a password, spending bcrypt time even when no usable hash exists.
+
+    Unknown usernames, disabled accounts, and accounts without a password must
+    not be distinguishable from a wrong password by response timing.
+    """
+    if not _looks_like_bcrypt(hashed):
+        verify_password(password, _dummy_password_hash())
+        return False
+    return verify_password(password, hashed)
+
+
+def needs_rehash(hashed: str) -> bool:
+    """Return True when a stored bcrypt hash is weaker than the current cost."""
+    try:
+        _, version, cost, _ = hashed.split("$", 3)
+    except (AttributeError, ValueError):
+        return True
+    if version not in ("2a", "2b", "2y"):
+        return True
+    try:
+        return int(cost) < _BCRYPT_ROUNDS
+    except ValueError:
+        return True
 
 
 def validate_password_strength(password: str) -> tuple[bool, str]:
@@ -284,9 +326,9 @@ async def generate_session_token(username: str, role: str) -> dict:
         Dict with ``session_token``, ``refresh_token``, and ``persistent_key``.
     """
     _cache_invalidate_user(username)
-    stoken = f"LUMINA_HUB-{uuid.uuid4().hex}"
-    rtoken = f"LUMINA_REF-{uuid.uuid4().hex}"
-    ptoken = f"LUMINA_PER-{uuid.uuid4().hex}"
+    stoken = f"LUMINA_HUB-{secrets.token_urlsafe(32)}"
+    rtoken = f"LUMINA_REF-{secrets.token_urlsafe(32)}"
+    ptoken = f"LUMINA_PER-{secrets.token_urlsafe(32)}"
 
     def _create_tokens(conn):
         """Prune old sessions and insert the new session/refresh/persistent rows."""

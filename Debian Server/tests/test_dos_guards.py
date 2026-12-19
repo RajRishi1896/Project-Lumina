@@ -135,6 +135,30 @@ def test_lan_client_cannot_spoof_a_victims_login_bucket():
     assert request_client_ip(lan) == "10.42.0.77"
 
 
+def test_login_limit_also_tracks_username_across_ips():
+    """Rotating client IPs cannot give one account unlimited password guesses."""
+    from starlette.requests import Request
+
+    def request_from(cf_ip):
+        return Request({
+            "type": "http", "method": "POST", "path": "/student/token",
+            "query_string": b"", "scheme": "https", "server": ("hub", 8000),
+            "client": ("127.0.0.1", 1234),
+            "headers": [(b"cf-ray", b"1"), (b"cf-connecting-ip", cf_ip.encode())],
+        })
+
+    for n in range(auth_router._MAX_ACCOUNT_ATTEMPTS):
+        auth_router._record_failed_login(request_from(f"198.51.100.{n + 1}"), "TargetUser")
+
+    with pytest.raises(HTTPException) as blocked:
+        auth_router._check_rate_limit(request_from("203.0.113.9"), "targetuser")
+    assert blocked.value.status_code == 429
+    assert "Retry-After" in blocked.value.headers
+
+    auth_router._clear_account_failures("targetuser")
+    auth_router._check_rate_limit(request_from("203.0.113.10"), "targetuser")
+
+
 async def test_oversized_json_body_is_refused_before_parsing(client):
     """A huge JSON payload must not be buffered whole; uploads stay exempt."""
     response = await client.post(
