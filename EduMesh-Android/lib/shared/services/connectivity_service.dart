@@ -41,6 +41,7 @@ class ConnectivityService extends ChangeNotifier {
     _platformSub = Connectivity().onConnectivityChanged.listen((results) {
       final hasConnection = results.any((r) => r != ConnectivityResult.none);
       if (hasConnection) {
+        ApiClient.forceReconnect();
         _checkNow();
       } else {
         _setOffline();

@@ -119,12 +119,15 @@ class ApiClient {
         handler.next(options);
       },
       onError: (error, handler) async {
-        if (error.type == DioExceptionType.connectionError ||
-            error.type == DioExceptionType.connectionTimeout ||
-            error.type == DioExceptionType.receiveTimeout ||
-            error.error is HandshakeException) {
+        if (error.requestOptions.extra['lumina_probe'] != true &&
+            (error.type == DioExceptionType.connectionError ||
+                error.type == DioExceptionType.connectionTimeout ||
+                error.type == DioExceptionType.receiveTimeout ||
+                error.error is HandshakeException)) {
           // The next request re-evaluates the tier order instead of staying
-          // pinned to a route that just died.
+          // pinned to a route that just died. Internal probes report their
+          // result to ConnectionManager, so they must not invalidate the
+          // attempt that is still evaluating the next tier.
           _connection.invalidate();
         }
         // A handshake failure means the hub presents a certificate our pinned
@@ -411,19 +414,27 @@ class ApiClient {
   }
 
   /// The classroom gateway probe used by the tier state machine.
+  ///
+  /// Bounded to three seconds: off the hotspot this probe usually misses, and
+  /// waiting for the general request timeout delays remote failover.
   static Future<bool> _probeLocalHub() async {
+    final cancelToken = CancelToken();
     try {
       await _ensureInitialized();
       if (certificateError != null) return false;
       final response = await _dio.get<dynamic>(
         '/ping',
+        cancelToken: cancelToken,
         options: Options(
-          receiveTimeout: const Duration(seconds: 4),
-          sendTimeout: const Duration(seconds: 4),
+          connectTimeout: const Duration(seconds: 2),
+          receiveTimeout: const Duration(seconds: 2),
+          sendTimeout: const Duration(seconds: 2),
+          extra: const {'lumina_probe': true},
         ),
-      );
+      ).timeout(const Duration(seconds: 3));
       return response.statusCode == 200;
     } catch (_) {
+      cancelToken.cancel('local probe finished');
       return false;
     }
   }
@@ -761,6 +772,10 @@ class ApiClient {
 
   /// Drops cached pairing state so the next request re-reads storage.
   static void reloadRemoteCredentials() => _connection.reloadCredentials();
+
+  /// Clears the cached transport result so the next request probes
+  /// immediately, used when the platform reports a network change.
+  static void forceReconnect() => _connection.invalidate(force: true);
 
   static Future<bool>? _autoConfigureInFlight;
 

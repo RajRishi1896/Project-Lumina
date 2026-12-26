@@ -75,18 +75,25 @@ class QuickTunnel:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        # A URL left by a previous run is dead: drop it until this process
+        # prints its own URL so the heartbeat cannot republish a stale one.
+        state.save(tunnel_url=None)
         found: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         tail: list[str] = []
-        pumps = [
+        reads = [
             asyncio.create_task(self._read(self._process.stdout, found, tail)),
             asyncio.create_task(self._read(self._process.stderr, found, tail)),
         ]
+        pumps = [*reads, asyncio.create_task(self._fail_if_exited(reads, found))]
         try:
             url = await asyncio.wait_for(found, START_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
             await self.stop()
             detail = tail[-1] if tail else "no output"
             raise TunnelError(f"cloudflared did not publish a URL: {detail}") from None
+        except TunnelError:
+            await self.stop()
+            raise
         finally:
             for task in pumps:
                 task.cancel()
@@ -111,6 +118,15 @@ class QuickTunnel:
             if match and not found.done():
                 found.set_result(match.group(0))
 
+    @staticmethod
+    async def _fail_if_exited(reads, found: asyncio.Future) -> None:
+        """Fail the URL wait when cloudflared exits without printing one."""
+        await asyncio.gather(*reads, return_exceptions=True)
+        if not found.done():
+            found.set_exception(
+                TunnelError("cloudflared exited before publishing a URL")
+            )
+
     async def stop(self) -> None:
         """Terminate cloudflared and clear the published URL."""
         process = self._process
@@ -130,6 +146,10 @@ class QuickTunnel:
 
 
 tunnel = QuickTunnel()
+# Serializes tunnel start/stop and rendezvous publish/unpublish across the
+# admin routes and the background heartbeat, so disabling cannot race a late
+# publish or a tunnel start that was already in flight.
+lifecycle_lock = asyncio.Lock()
 
 
 def read_state_file() -> dict:

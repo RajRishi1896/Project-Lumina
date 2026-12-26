@@ -46,29 +46,34 @@ class RendezvousClient {
   const RendezvousClient(this.baseUrl);
 
   final String baseUrl;
+  static final RegExp _trailingSlashRe = RegExp(r'/+$');
 
   /// Returns null when the Worker has no live record or cannot be reached.
+  ///
+  /// [timeout] bounds the whole resolve rather than each socket step, so a
+  /// stalled connection cannot multiply the wait.
   Future<RemoteEndpoints?> resolve(
     String schoolId, {
     Duration timeout = const Duration(seconds: 6),
   }) async {
     final client = HttpClient()..connectionTimeout = timeout;
     try {
-      final request = await client
-          .getUrl(Uri.parse(
-              '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/resolve/${Uri.encodeComponent(schoolId)}'))
-          .timeout(timeout);
-      final response = await request.close().timeout(timeout);
-      final body = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(timeout);
-      if (response.statusCode != 200) return null;
-      return RemoteEndpoints.fromJson(jsonDecode(body));
+      return await _fetch(client, schoolId).timeout(timeout);
     } catch (_) {
       return null;
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<RemoteEndpoints?> _fetch(HttpClient client, String schoolId) async {
+    final base = baseUrl.replaceFirst(_trailingSlashRe, '');
+    final request = await client.getUrl(
+      Uri.parse('$base/resolve/${Uri.encodeComponent(schoolId)}'),
+    );
+    final response = await request.close();
+    final body = await response.transform(utf8.decoder).join();
+    if (response.statusCode != 200) return null;
+    return RemoteEndpoints.fromJson(jsonDecode(body));
   }
 }

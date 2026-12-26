@@ -213,6 +213,37 @@ async def test_direct_wan_host_requires_a_token(client):
     assert (await client.get("/remote/status")).status_code == 200
 
 
+def test_tunnel_start_fails_fast_when_process_exits_without_url(monkeypatch):
+    """A cloudflared crash fails start() at once instead of after 25 seconds."""
+    import asyncio
+    from app.remote import tunnel as tunnel_module
+
+    class _ExitedProcess:
+        def __init__(self):
+            self.returncode = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+
+        def terminate(self):
+            self.returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def fake_exec(*args, **kwargs):
+        return _ExitedProcess()
+
+    monkeypatch.setattr(tunnel_module.shutil, "which", lambda name: "cloudflared")
+    monkeypatch.setattr(tunnel_module.asyncio, "create_subprocess_exec", fake_exec)
+    quick = tunnel_module.QuickTunnel()
+    started = time.monotonic()
+    with pytest.raises(tunnel_module.TunnelError, match="exited"):
+        asyncio.run(quick.start())
+    assert time.monotonic() - started < 5
+
+
 async def test_tunnel_failure_closes_the_wan_mapping(admin_client, monkeypatch):
     """A mapping opened for a tunnel that never starts is not left public."""
     from app.remote import tunnel

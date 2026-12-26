@@ -49,6 +49,18 @@ class P2PAdapter implements HttpClientAdapter {
       headers: headers,
       body: body,
     );
+    if (response.transportFailed) {
+      // The peer link dropped or timed out. Surface it as a transport error so
+      // the Dio error interceptor invalidates the tier instead of handing the
+      // caller a plain 503 that never triggers re-evaluation.
+      throw DioException(
+        requestOptions: options,
+        type: response.status == 504
+            ? DioExceptionType.receiveTimeout
+            : DioExceptionType.connectionError,
+        error: 'Peer-to-peer transport failed.',
+      );
+    }
     return ResponseBody.fromString(
       response.body,
       response.status,

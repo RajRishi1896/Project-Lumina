@@ -71,6 +71,7 @@ async def lifespan(application: FastAPI):
     # Remote access is opt-in and persisted: a hub that was enabled before a
     # power cut republishes its new Quick Tunnel URL on the next boot.
     from app.remote import devices as remote_devices
+    from app.remote import heartbeat as remote_heartbeat
     from app.remote import rendezvous as remote_rendezvous
     from app.remote import state as remote_state
     from app.remote import tunnel as remote_tunnel
@@ -81,55 +82,43 @@ async def lifespan(application: FastAPI):
 
     async def _prepare_remote():
         """Restore a previously enabled tunnel; a disabled hub exposes nothing."""
-        wan_allowed = remote_upnp.direct_wan_allowed()
-        if not wan_allowed:
-            # Clear WAN fields written by an older build so status and the
-            # rendezvous record cannot advertise a plaintext route.
-            remote_state.save(wan_url=None, wan_usable=False)
-        if not remote_state.load()["enabled"]:
-            auto_enable = os.environ.get("LUMINA_REMOTE_AUTO_ENABLE", "").strip().lower()
-            if (auto_enable not in ("1", "true", "yes", "on")
-                    or not remote_rendezvous.configured()):
-                return
-            remote_state.save(enabled=True)
-        if wan_allowed:
-            mapping = await asyncio.to_thread(remote_upnp.map_port)
-            if mapping:
-                remote_state.save(
-                    wan_url=f"https://{mapping['external_ip']}:{mapping['external_port']}",
-                    wan_usable=True,
-                )
-        try:
-            await remote_tunnel.tunnel.start()
-            await remote_rendezvous.publish()
-        except Exception:
-            logging.getLogger("lumina.remote").exception(
-                "Remote tunnel restore failed; remote access needs attention"
-            )
-
-    remote_task = asyncio.create_task(_prepare_remote())
-
-    async def _remote_heartbeat():
-        """Refresh the Worker record before its ten-minute TTL expires.
-
-        Quick Tunnel URLs change on restart, and the record is the only way a
-        paired phone finds the new one. A silent Worker outage must not kill
-        the loop.
-        """
-        while True:
-            await asyncio.sleep(240)
+        async with remote_tunnel.lifecycle_lock:
+            wan_allowed = remote_upnp.direct_wan_allowed()
+            if not wan_allowed:
+                # Clear WAN fields written by an older build so status and the
+                # rendezvous record cannot advertise a plaintext route.
+                remote_state.save(wan_url=None, wan_usable=False)
             if not remote_state.load()["enabled"]:
-                continue
+                auto_enable = os.environ.get("LUMINA_REMOTE_AUTO_ENABLE", "").strip().lower()
+                if (auto_enable not in ("1", "true", "yes", "on")
+                        or not remote_rendezvous.configured()):
+                    return
+                remote_state.save(enabled=True)
+            if wan_allowed:
+                mapping = await asyncio.to_thread(remote_upnp.map_port)
+                if mapping:
+                    remote_state.save(
+                        wan_url=f"https://{mapping['external_ip']}:{mapping['external_port']}",
+                        wan_usable=True,
+                    )
             try:
-                if not remote_tunnel.tunnel.alive():
-                    await remote_tunnel.tunnel.start()
+                await remote_tunnel.tunnel.start()
                 await remote_rendezvous.publish()
             except Exception:
                 logging.getLogger("lumina.remote").exception(
-                    "Remote heartbeat failed; retrying in four minutes"
+                    "Remote tunnel restore failed; remote access needs attention"
                 )
 
-    heartbeat_task = asyncio.create_task(_remote_heartbeat())
+    remote_task = asyncio.create_task(_prepare_remote())
+
+    heartbeat_task = asyncio.create_task(
+        remote_heartbeat.run(
+            remote_state,
+            remote_tunnel.tunnel,
+            remote_rendezvous,
+            lock=remote_tunnel.lifecycle_lock,
+        )
+    )
 
     from app.routers.system_stats import detect_wifi_caps
     await detect_wifi_caps()

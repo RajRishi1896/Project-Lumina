@@ -1,4 +1,5 @@
-/// Transport tiers, evaluated in order for every restore of connectivity.
+/// Transport tiers chosen by `ConnectionManager`: local first, a raced remote
+/// HTTP route next, and the WebRTC peer channel upgraded in the background.
 enum ConnectionTier {
   /// The classroom hotspot gateway answered on the LAN.
   local,

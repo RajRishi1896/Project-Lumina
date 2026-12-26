@@ -63,33 +63,34 @@ async def remote_status() -> RemoteStatus:
 async def enable_remote(request: Request,
                         admin: str = Depends(verify_admin)) -> RemoteActionResponse:
     """Turn on every remote tier that this network allows."""
-    if tunnel.tunnel.alive() is False:
-        # Tier 3 is offered only where a public certificate can name the WAN
-        # address; otherwise the mapping would expose a plaintext port.
-        wan = (
-            await asyncio.to_thread(map_port) if direct_wan_allowed() else None
-        )
-        wan_url = (
-            f"https://{wan['external_ip']}:{wan['external_port']}" if wan else None
-        )
+    async with tunnel.lifecycle_lock:
+        if tunnel.tunnel.alive() is False:
+            # Tier 3 is offered only where a public certificate can name the WAN
+            # address; otherwise the mapping would expose a plaintext port.
+            wan = (
+                await asyncio.to_thread(map_port) if direct_wan_allowed() else None
+            )
+            wan_url = (
+                f"https://{wan['external_ip']}:{wan['external_port']}" if wan else None
+            )
 
-        try:
-            public_url = await tunnel.tunnel.start()
-        except tunnel.TunnelError as error:
-            # The mapping was opened for a tunnel that never came up; close it.
-            if wan:
-                await asyncio.to_thread(remove_port)
-            state.save(enabled=False, tunnel_url=None, wan_url=None, wan_usable=False)
-            raise HTTPException(status_code=503, detail=str(error)) from error
+            try:
+                public_url = await tunnel.tunnel.start()
+            except tunnel.TunnelError as error:
+                # The mapping was opened for a tunnel that never came up; close it.
+                if wan:
+                    await asyncio.to_thread(remove_port)
+                state.save(enabled=False, tunnel_url=None, wan_url=None, wan_usable=False)
+                raise HTTPException(status_code=503, detail=str(error)) from error
 
-        state.save(
-            enabled=True,
-            wan_url=wan_url,
-            wan_usable=wan is not None,
-        )
-        logger.info("Remote access enabled at %s", public_url)
+            state.save(
+                enabled=True,
+                wan_url=wan_url,
+                wan_usable=wan is not None,
+            )
+            logger.info("Remote access enabled at %s", public_url)
 
-    published = await rendezvous.publish()
+        published = await rendezvous.publish()
     await audit(
         Action.CHANGE_SETTINGS,
         username=admin,
@@ -106,10 +107,13 @@ async def enable_remote(request: Request,
              tags=["Remote"])
 async def disable_remote(admin: str = Depends(verify_admin)) -> RemoteActionResponse:
     """Turn off every public entry point."""
-    await tunnel.tunnel.stop()
-    await rendezvous.unpublish()
-    await asyncio.to_thread(remove_port)
-    state.save(enabled=False, wan_url=None, wan_usable=False)
+    async with tunnel.lifecycle_lock:
+        # Mark disabled first so a waiter that acquires the lock next sees the
+        # new state instead of starting the tunnel again.
+        state.save(enabled=False, wan_url=None, wan_usable=False)
+        await tunnel.tunnel.stop()
+        await rendezvous.unpublish()
+        await asyncio.to_thread(remove_port)
     await audit(
         Action.CHANGE_SETTINGS,
         username=admin,
@@ -126,7 +130,8 @@ async def disable_remote(admin: str = Depends(verify_admin)) -> RemoteActionResp
              tags=["Remote"])
 async def publish_remote(admin: str = Depends(verify_admin)) -> RemoteActionResponse:
     """Refresh the Worker record without restarting the tunnel."""
-    published = await rendezvous.publish()
+    async with tunnel.lifecycle_lock:
+        published = await rendezvous.publish()
     await audit(
         Action.CHANGE_SETTINGS,
         username=admin,

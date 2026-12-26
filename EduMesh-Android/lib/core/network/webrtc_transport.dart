@@ -39,18 +39,31 @@ class WebRtcTransport implements P2PTransport {
   bool _closed = false;
 
   @override
+  bool get isAlive =>
+      !_closed &&
+      _channel != null &&
+      _channel!.state == RTCDataChannelState.RTCDataChannelOpen;
+
+  void _ensureOpen() {
+    if (_closed) throw StateError('transport closed');
+  }
+
+  @override
   Future<bool> connect() async {
     try {
       final room = await _createRoom();
       if (room == null) return false;
+      _ensureOpen();
 
       final peer = await createPeerConnection({'iceServers': _iceServers});
       _peer = peer;
+      _ensureOpen();
       final channel = await peer.createDataChannel(
         'lumina',
         RTCDataChannelInit()..ordered = true,
       );
       _channel = channel;
+      _ensureOpen();
 
       final opened = Completer<bool>();
       channel.onDataChannelState = (state) {
@@ -62,8 +75,11 @@ class WebRtcTransport implements P2PTransport {
       channel.onMessage = _onMessage;
 
       final offer = await peer.createOffer();
+      _ensureOpen();
       await peer.setLocalDescription(offer);
+      _ensureOpen();
       await _waitForIce(peer);
+      _ensureOpen();
 
       final socket = IOWebSocketChannel.connect(
         _signalingUri(room),
@@ -72,9 +88,11 @@ class WebRtcTransport implements P2PTransport {
       );
       _socket = socket;
       await socket.ready.timeout(const Duration(seconds: 12));
+      _ensureOpen();
       socket.sink.add(jsonEncode({'type': 'offer', 'sdp': offer.sdp}));
 
       final rawAnswer = await socket.stream.first.timeout(_connectTimeout);
+      _ensureOpen();
       final answer = jsonDecode(rawAnswer as String);
       if (answer is! Map || answer['type'] != 'answer' || answer['sdp'] is! String) {
         throw StateError('signaling did not return an answer');
@@ -82,9 +100,11 @@ class WebRtcTransport implements P2PTransport {
       await peer.setRemoteDescription(
         RTCSessionDescription(answer['sdp'] as String, 'answer'),
       );
+      _ensureOpen();
 
       final connected = await opened.future.timeout(_connectTimeout);
       if (!connected) throw StateError('data channel did not open');
+      _ensureOpen();
 
       // The hub closes signaling as soon as the channel is live.
       unawaited(socket.sink.close());
@@ -158,8 +178,12 @@ class WebRtcTransport implements P2PTransport {
     String body = '',
   }) async {
     final channel = _channel;
-    if (_closed || channel == null || channel.state != RTCDataChannelState.RTCDataChannelOpen) {
-      return const P2PResponse(status: 503, body: '{"error":"p2p_disconnected"}');
+    if (!isAlive || channel == null) {
+      return const P2PResponse(
+        status: 503,
+        body: '{"error":"p2p_disconnected"}',
+        transportFailed: true,
+      );
     }
     final id = _nextId++;
     final completer = Completer<P2PResponse>();
@@ -176,7 +200,11 @@ class WebRtcTransport implements P2PTransport {
       return await completer.future.timeout(_requestTimeout);
     } on TimeoutException {
       _pending.remove(id);
-      return const P2PResponse(status: 504, body: '{"error":"p2p_timeout"}');
+      return const P2PResponse(
+        status: 504,
+        body: '{"error":"p2p_timeout"}',
+        transportFailed: true,
+      );
     }
   }
 
@@ -208,27 +236,34 @@ class WebRtcTransport implements P2PTransport {
 
   @override
   Future<void> close() async {
-    if (_closed) return;
     _closed = true;
+    // Take ownership of whatever connect() has assigned so far. A second close
+    // (including one racing an in-flight connect) still releases new fields
+    // instead of returning early and leaking the native peer or socket.
+    final channel = _channel;
+    final peer = _peer;
+    final socket = _socket;
+    _channel = null;
+    _peer = null;
+    _socket = null;
     for (final completer in _pending.values) {
       if (!completer.isCompleted) {
-        completer.complete(
-          const P2PResponse(status: 503, body: '{"error":"p2p_disconnected"}'),
-        );
+        completer.complete(const P2PResponse(
+          status: 503,
+          body: '{"error":"p2p_disconnected"}',
+          transportFailed: true,
+        ));
       }
     }
     _pending.clear();
     try {
-      await _channel?.close();
+      await channel?.close();
     } catch (_) {}
     try {
-      await _peer?.close();
+      await peer?.close();
     } catch (_) {}
     try {
-      await _socket?.sink.close();
+      await socket?.sink.close();
     } catch (_) {}
-    _channel = null;
-    _peer = null;
-    _socket = null;
   }
 }
