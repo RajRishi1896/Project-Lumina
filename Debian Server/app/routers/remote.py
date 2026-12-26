@@ -23,7 +23,7 @@ from app.models_remote import (
     RemoteStatus,
     SignalRoomResponse,
 )
-from app.remote import devices, identity, rendezvous, rooms, state, tunnel, webrtc
+from app.remote import devices, heartbeat, identity, rendezvous, rooms, state, tunnel, webrtc
 from app.remote.guard import is_remote
 from app.remote.upnp import direct_wan_allowed, map_port, remove_port
 
@@ -91,6 +91,7 @@ async def enable_remote(request: Request,
             logger.info("Remote access enabled at %s", public_url)
 
         published = await rendezvous.publish()
+    heartbeat.wake_event.set()
     await audit(
         Action.CHANGE_SETTINGS,
         username=admin,
@@ -114,6 +115,7 @@ async def disable_remote(admin: str = Depends(verify_admin)) -> RemoteActionResp
         await tunnel.tunnel.stop()
         await rendezvous.unpublish()
         await asyncio.to_thread(remove_port)
+    heartbeat.wake_event.set()
     await audit(
         Action.CHANGE_SETTINGS,
         username=admin,

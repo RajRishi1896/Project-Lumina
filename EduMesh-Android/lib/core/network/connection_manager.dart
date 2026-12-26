@@ -11,9 +11,9 @@ import 'webrtc_transport.dart';
 ///
 /// Order: classroom gateway first; remote HTTP endpoints are raced and the
 /// first to answer carries requests; the WebRTC data channel upgrades the
-/// route in the background so signaling never delays a request. Concurrent
-/// callers share one attempt, and an offline result is cached briefly so a
-/// burst of requests cannot fan out into probe storms.
+/// route in the background so signaling never delays a request. A live route
+/// stays usable while it refreshes: once the retry window expires the next
+/// request returns immediately and re-evaluation runs in the background.
 class ConnectionManager {
   ConnectionManager({
     required this.localProbe,
@@ -23,10 +23,16 @@ class ConnectionManager {
     Future<RemoteEndpoints?> Function(RemoteCredentials credentials)?
         endpointResolver,
     DateTime Function()? now,
+    Duration connectDeadline = const Duration(seconds: 5),
+    Duration localHeadStart = const Duration(milliseconds: 100),
+    Duration probeTimeout = const Duration(seconds: 4),
   })  : _p2pFactory = p2pFactory ?? _defaultP2PFactory,
         _credentialsLoader = credentialsLoader ?? RemoteCredentials.load,
         _endpointResolver = endpointResolver ?? _defaultEndpointResolver,
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        _connectDeadline = connectDeadline,
+        _localHeadStart = localHeadStart,
+        _probeTimeout = probeTimeout;
 
   final Future<bool> Function() localProbe;
   final P2PTransport Function(String httpBase, RemoteCredentials credentials)
@@ -34,11 +40,19 @@ class ConnectionManager {
   final Future<RemoteCredentials?> Function() _credentialsLoader;
   final Future<RemoteEndpoints?> Function(RemoteCredentials) _endpointResolver;
   final DateTime Function() _now;
+  final Duration _connectDeadline;
+  final Duration _localHeadStart;
+  final Duration _probeTimeout;
 
   static const _retryWindow = Duration(seconds: 30);
   static const _offlineRetryWindow = Duration(seconds: 5);
-  static const _probeTimeout = Duration(seconds: 4);
+  static const _localProbeTimeout = Duration(seconds: 3);
   static const _endpointCacheTtl = Duration(seconds: 120);
+  static const _p2pRetryDelays = [
+    Duration(seconds: 60),
+    Duration(seconds: 120),
+    Duration(seconds: 300),
+  ];
   static final RegExp _trailingSlashRe = RegExp(r'/+$');
   static final DateTime _epoch = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -49,14 +63,31 @@ class ConnectionManager {
   int _credentialsEpoch = 0;
   P2PTransport? _p2p;
   P2PTransport? _p2pPending;
+  int _p2pFailures = 0;
+  DateTime _p2pRetryAt = _epoch;
+  String? _p2pLastBase;
   DateTime _lastAttempt = _epoch;
   Future<ConnectionTier>? _connecting;
   int _generation = 0;
+  int _attemptId = 0;
   RemoteEndpoints? _cachedEndpoints;
   String? _cachedEndpointsKey;
   DateTime _cachedEndpointsAt = _epoch;
+  final Map<String, HttpClient> _probeClients = {};
+
+  /// Releases pooled probe connections and any live peer transport.
+  void dispose() {
+    for (final client in _probeClients.values) {
+      client.close(force: true);
+    }
+    _probeClients.clear();
+    _teardownP2P();
+  }
 
   ConnectionTier get tier => _tier;
+
+  /// Exposed for tests to await a background refresh deterministically.
+  Future<ConnectionTier>? get debugPendingAttempt => _connecting;
 
   /// The HTTP endpoint that carries downloads even while P2P is active.
   ///
@@ -102,12 +133,20 @@ class ConnectionManager {
 
   /// Evaluates the tiers, at most once per retry window unless forced.
   ///
-  /// Concurrent callers await the same in-flight attempt. A failed attempt
-  /// is remembered briefly instead of re-probing for every waiting request.
+  /// Concurrent callers share one attempt, and an offline result is cached
+  /// briefly so a burst of requests cannot fan out into probe storms. When a
+  /// route already works, an expired retry window refreshes it in the
+  /// background and returns that route immediately.
   Future<ConnectionTier> ensureConnected({bool force = false}) async {
     if (force) invalidate(force: true);
+    if (_tier == ConnectionTier.p2p && _p2p?.isAlive != true) {
+      invalidate();
+    }
     final active = _connecting;
-    if (active != null) return active;
+    if (active != null) {
+      if (_tier == ConnectionTier.offline) return active;
+      return _tier;
+    }
     final now = _now();
     final window =
         _tier == ConnectionTier.offline ? _offlineRetryWindow : _retryWindow;
@@ -117,6 +156,12 @@ class ConnectionManager {
     final generation = _generation;
     final future = _connect(generation);
     _connecting = future;
+    if (_tier != ConnectionTier.offline) {
+      unawaited(future.whenComplete(() {
+        if (identical(_connecting, future)) _connecting = null;
+      }));
+      return _tier;
+    }
     try {
       return await future;
     } finally {
@@ -125,78 +170,155 @@ class ConnectionManager {
   }
 
   Future<ConnectionTier> _connect(int generation) async {
+    final attempt = ++_attemptId;
+    bool live() => attempt == _attemptId && generation == _generation;
+    var result = ConnectionTier.offline;
     try {
-      return await _attemptConnect(generation);
+      result = await _attemptConnect(generation, live).timeout(
+        _connectDeadline,
+        onTimeout: () {
+          if (live()) _setOffline();
+          return _tier;
+        },
+      );
+    } catch (_) {
+      if (live()) _setOffline();
+      result = _tier;
     } finally {
-      // Measure the retry window from completion so a long failed probe does
-      // not make the offline cache expire before the attempt even returns.
-      if (!_stale(generation)) _lastAttempt = _now();
+      if (generation == _generation) {
+        // Measure the retry window from completion so a long failed probe does
+        // not make the offline cache expire before the attempt even returns.
+        _lastAttempt = _now();
+        // Late results from a probe that lost the race or timed out must not
+        // mutate the route chosen by this attempt.
+        if (attempt == _attemptId) _attemptId++;
+      }
     }
+    return result;
   }
 
-  Future<ConnectionTier> _attemptConnect(int generation) async {
-    if (await _safeLocalProbe()) {
-      if (_stale(generation)) return _tier;
-      _teardownP2P();
-      _tier = ConnectionTier.local;
-      _httpBaseUrl = null;
-      return _tier;
-    }
-    if (_stale(generation)) return _tier;
-
-    // Keep a live peer channel; a channel that has closed falls through to a
-    // fresh remote evaluation instead of pinning dead requests to P2P.
-    if (_tier == ConnectionTier.p2p && _p2p != null && _p2p!.isAlive) {
-      return _tier;
+  Future<ConnectionTier> _attemptConnect(
+    int generation,
+    bool Function() live,
+  ) async {
+    final preserveP2P = _tier == ConnectionTier.p2p && _p2p?.isAlive == true;
+    final local = _safeLocalProbe();
+    if (preserveP2P) {
+      final localOk = await local;
+      if (!live() || !localOk) return _tier;
+      return _applyLocal();
     }
     _teardownP2P();
 
-    final credentials = await _ensureCredentialsLoaded();
-    if (_stale(generation)) return _tier;
-    if (credentials == null) return _setOffline();
-
-    final cacheKey = '${credentials.rendezvousUrl}|${credentials.schoolId}';
-    var endpoints = _cachedEndpointsFor(cacheKey);
-    final fromCache = endpoints != null;
-    if (endpoints == null) {
-      endpoints = await _endpointResolver(credentials);
-      if (_stale(generation)) return _tier;
-      if (endpoints == null) return _setOffline();
-      _storeEndpoints(cacheKey, endpoints);
+    bool? fastLocal;
+    try {
+      fastLocal = await local.timeout(_localHeadStart);
+    } on TimeoutException {
+      fastLocal = null;
+    }
+    if (!live()) return _tier;
+    if (fastLocal == true) return _applyLocal();
+    if (fastLocal == false) {
+      final route = await _remoteRoute(generation, live);
+      if (!live()) return _tier;
+      return route == null ? _setOffline() : _applyRemote(route, generation);
     }
 
-    var tier = await _probeFirst(endpoints);
-    if (_stale(generation)) return _tier;
-    if (tier == null && fromCache) {
+    // The hub is not on this LAN (or is slow to answer). Start resolving the
+    // remote route without waiting out the full local-probe timeout and let
+    // the first tier that answers win.
+    final remote = _remoteRoute(generation, live);
+    final localRoute = local.then<_Route?>(
+      (ok) => ok ? const _Route.local() : null,
+    );
+    final route = await _firstSuccess([localRoute, remote]);
+    if (!live()) return _tier;
+    if (route == null) return _setOffline();
+    return route.isLocal
+        ? _applyLocal()
+        : _applyRemote(route, generation);
+  }
+
+  Future<_Route?> _remoteRoute(int generation, bool Function() live) async {
+    try {
+      final credentials = await _ensureCredentialsLoaded();
+      if (!live() || credentials == null) return null;
+      final cacheKey = '${credentials.rendezvousUrl}|${credentials.schoolId}';
+      final cached = _cachedEndpointsFor(cacheKey);
+      if (cached != null) {
+        final tier = await _probeFirst(cached);
+        if (!live()) return null;
+        if (tier != null) {
+          return _Route.remote(
+            tier: tier,
+            httpBase: _routeUrl(cached, tier),
+            credentials: credentials,
+          );
+        }
+      }
       // A cached endpoint can go stale when the hub restarts its tunnel.
       final fresh = await _endpointResolver(credentials);
-      if (_stale(generation)) return _tier;
-      if (fresh != null) {
-        _storeEndpoints(cacheKey, fresh);
-        endpoints = fresh;
-        tier = await _probeFirst(fresh);
-        if (_stale(generation)) return _tier;
-      }
+      if (!live() || fresh == null) return null;
+      _storeEndpoints(cacheKey, fresh);
+      final tier = await _probeFirst(fresh);
+      if (!live() || tier == null) return null;
+      return _Route.remote(
+        tier: tier,
+        httpBase: _routeUrl(fresh, tier),
+        credentials: credentials,
+      );
+    } catch (_) {
+      return null;
     }
-    if (tier == null) return _setOffline();
+  }
 
+  ConnectionTier _applyLocal() {
+    _teardownP2P();
+    _tier = ConnectionTier.local;
+    _httpBaseUrl = null;
+    _resetP2PBackoff();
+    return _tier;
+  }
+
+  ConnectionTier _applyRemote(_Route route, int generation) {
+    final httpBase = route.httpBase;
+    final credentials = route.credentials;
+    if (httpBase == null || credentials == null) return _setOffline();
+    _httpBaseUrl = httpBase;
     // A background upgrade may have completed while this refresh was probing;
     // keep the live peer tier instead of downgrading it and spawning another.
-    if (_tier == ConnectionTier.p2p && _p2p != null) return _tier;
-
-    _httpBaseUrl =
-        tier == ConnectionTier.wan ? endpoints.wanUrl : endpoints.tunnelUrl;
-    _tier = tier;
-    _startP2PUpgrade(_httpBaseUrl!, credentials, generation);
+    if (_tier == ConnectionTier.p2p && _p2p?.isAlive == true) return _tier;
+    _tier = route.tier;
+    _startP2PUpgrade(httpBase, credentials, generation);
     return _tier;
   }
 
   Future<bool> _safeLocalProbe() async {
     try {
-      return await localProbe();
+      return await localProbe().timeout(_localProbeTimeout);
     } catch (_) {
       return false;
     }
+  }
+
+  static Future<_Route?> _firstSuccess(List<Future<_Route?>> futures) {
+    final result = Completer<_Route?>();
+    var pending = futures.length;
+    if (pending == 0) return Future<_Route?>.value();
+    for (final future in futures) {
+      future.then((route) {
+        if (route != null) {
+          if (!result.isCompleted) result.complete(route);
+          return;
+        }
+        pending--;
+        if (pending == 0 && !result.isCompleted) result.complete(null);
+      }, onError: (Object _) {
+        pending--;
+        if (pending == 0 && !result.isCompleted) result.complete(null);
+      });
+    }
+    return result.future;
   }
 
   ConnectionTier _setOffline() {
@@ -217,6 +339,10 @@ class ConnectionManager {
     _httpBaseUrl = null;
     _lastAttempt = _epoch;
     _connecting = null;
+    if (force) {
+      _p2pLastBase = null;
+      _resetP2PBackoff();
+    }
     _teardownP2P();
   }
 
@@ -231,16 +357,27 @@ class ConnectionManager {
 
   bool _stale(int generation) => generation != _generation;
 
+  void _resetP2PBackoff() {
+    _p2pFailures = 0;
+    _p2pRetryAt = _epoch;
+  }
+
   void _startP2PUpgrade(
     String httpBase,
     RemoteCredentials credentials,
     int generation,
   ) {
     if (_p2p != null || _p2pPending != null) return;
+    if (_p2pLastBase != httpBase) {
+      _p2pLastBase = httpBase;
+      _resetP2PBackoff();
+    }
+    if (_now().isBefore(_p2pRetryAt)) return;
     final P2PTransport transport;
     try {
       transport = _p2pFactory(httpBase, credentials);
     } catch (_) {
+      _recordP2PFailure();
       return;
     }
     _p2pPending = transport;
@@ -262,9 +399,21 @@ class ConnectionManager {
       if (previous != null) unawaited(previous.close());
       _p2p = transport;
       _tier = ConnectionTier.p2p;
+      _resetP2PBackoff();
       return;
     }
+    if (stillOwned && !connected && !_stale(generation)) {
+      _recordP2PFailure();
+    }
     await transport.close();
+  }
+
+  void _recordP2PFailure() {
+    _p2pFailures++;
+    final index = _p2pFailures > _p2pRetryDelays.length
+        ? _p2pRetryDelays.length - 1
+        : _p2pFailures - 1;
+    _p2pRetryAt = _now().add(_p2pRetryDelays[index]);
   }
 
   /// Races every advertised remote endpoint and resolves to the first answer.
@@ -292,6 +441,11 @@ class ConnectionManager {
     return winner.future;
   }
 
+  static String _routeUrl(RemoteEndpoints endpoints, ConnectionTier tier) =>
+      tier == ConnectionTier.wan
+          ? endpoints.wanUrl!
+          : endpoints.tunnelUrl!;
+
   RemoteEndpoints? _cachedEndpointsFor(String key) {
     final cached = _cachedEndpoints;
     if (cached == null || _cachedEndpointsKey != key) return null;
@@ -309,19 +463,31 @@ class ConnectionManager {
     _cachedEndpointsAt = _now();
   }
 
-  static Future<bool> _probe(String base) async {
-    final client = HttpClient()..connectionTimeout = _probeTimeout;
+  /// Reuses pooled keep-alive connections across probes to one origin.
+  ///
+  /// A timeout force-closes that origin's client and drops it from the map,
+  /// so a stalled response cannot hold a socket or block later probes; the
+  /// next probe gets a fresh client.
+  Future<bool> _probe(String base) async {
+    final origin = base.replaceFirst(_trailingSlashRe, '');
+    final client = _probeClients.putIfAbsent(
+      origin,
+      () => HttpClient()
+        ..connectionTimeout = _probeTimeout
+        ..idleTimeout = const Duration(seconds: 30),
+    );
     try {
-      return await _probeOnce(client, base).timeout(_probeTimeout);
+      return await _probeOnce(client, origin).timeout(_probeTimeout);
     } catch (_) {
-      return false;
-    } finally {
+      if (identical(_probeClients[origin], client)) {
+        _probeClients.remove(origin);
+      }
       client.close(force: true);
+      return false;
     }
   }
 
-  static Future<bool> _probeOnce(HttpClient client, String base) async {
-    final origin = base.replaceFirst(_trailingSlashRe, '');
+  Future<bool> _probeOnce(HttpClient client, String origin) async {
     final request = await client.getUrl(Uri.parse('$origin/ping'));
     final response = await request.close();
     await response.drain<void>();
@@ -338,4 +504,23 @@ class ConnectionManager {
     RemoteCredentials credentials,
   ) =>
       WebRtcTransport(httpBase: httpBase, credentials: credentials);
+}
+
+class _Route {
+  const _Route.local()
+      : tier = ConnectionTier.local,
+        httpBase = null,
+        credentials = null;
+
+  const _Route.remote({
+    required this.tier,
+    required String this.httpBase,
+    required RemoteCredentials this.credentials,
+  });
+
+  final ConnectionTier tier;
+  final String? httpBase;
+  final RemoteCredentials? credentials;
+
+  bool get isLocal => tier == ConnectionTier.local;
 }

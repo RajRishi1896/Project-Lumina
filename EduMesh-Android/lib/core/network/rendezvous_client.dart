@@ -51,10 +51,11 @@ class RendezvousClient {
   /// Returns null when the Worker has no live record or cannot be reached.
   ///
   /// [timeout] bounds the whole resolve rather than each socket step, so a
-  /// stalled connection cannot multiply the wait.
+  /// stalled connection cannot multiply the wait. The default leaves a probe
+  /// inside the connection manager's five-second attempt budget.
   Future<RemoteEndpoints?> resolve(
     String schoolId, {
-    Duration timeout = const Duration(seconds: 6),
+    Duration timeout = const Duration(seconds: 4),
   }) async {
     final client = HttpClient()..connectionTimeout = timeout;
     try {

@@ -79,6 +79,9 @@ async def lifespan(application: FastAPI):
 
     remote_state.load(refresh=True)
     remote_devices.reset_cache()
+    # Bind the heartbeat wake event to this lifespan's loop; a module-level
+    # Event would stay bound to the first loop across in-process restarts.
+    remote_heartbeat.wake_event = asyncio.Event()
 
     async def _prepare_remote():
         """Restore a previously enabled tunnel; a disabled hub exposes nothing."""
@@ -94,6 +97,7 @@ async def lifespan(application: FastAPI):
                         or not remote_rendezvous.configured()):
                     return
                 remote_state.save(enabled=True)
+                remote_heartbeat.wake_event.set()
             if wan_allowed:
                 mapping = await asyncio.to_thread(remote_upnp.map_port)
                 if mapping:
@@ -117,6 +121,7 @@ async def lifespan(application: FastAPI):
             remote_tunnel.tunnel,
             remote_rendezvous,
             lock=remote_tunnel.lifecycle_lock,
+            wake=remote_heartbeat.wake_event,
         )
     )
 

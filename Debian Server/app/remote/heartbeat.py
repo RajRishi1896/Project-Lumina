@@ -4,8 +4,8 @@ The Worker record expires after ten minutes, so a healthy hub republishes
 every four minutes. A failed tunnel start or publish happens most often at
 boot, before the network is up, and should recover in seconds instead of
 waiting a whole healthy interval: failures back off from 15 seconds up to
-four minutes. While remote access is disabled the loop only rechecks cheap
-in-memory state every 15 seconds.
+four minutes. While remote access is disabled the loop sleeps on a wake event
+instead of polling; enabling or disabling remote access wakes it immediately.
 """
 
 import asyncio
@@ -15,14 +15,21 @@ HEALTHY_INTERVAL_SECONDS = 240
 INITIAL_RETRY_SECONDS = 15
 MAX_RETRY_SECONDS = 240
 
+# Set by the remote admin routes after enable/disable so the heartbeat stops
+# its idle wait or healthy sleep and re-reads state at once. The app lifespan
+# installs a fresh Event bound to its own loop before starting the task.
+wake_event = asyncio.Event()
+
 
 async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
-              max_iterations=None, lock=None):
+              max_iterations=None, lock=None, wake=None):
     """Publish periodically, restarting a dead tunnel and backing off on failure.
 
     The first check runs soon after boot so a failed startup restore recovers
     in seconds; healthy runs then settle into the four-minute interval.
     ``lock`` serializes start, stop and publish with the admin routes.
+    ``wake`` (normally :data:`wake_event`) replaces timer polling while
+    disabled and lets enable/disable interrupt a waiting interval.
     ``max_iterations`` bounds the loop for tests; production leaves it unset.
     """
     if lock is None:
@@ -31,7 +38,21 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
     retrying = False
     iterations = 0
     while max_iterations is None or iterations < max_iterations:
-        await sleep(delay)
+        if wake is None:
+            await sleep(delay)
+        elif not state.load()["enabled"]:
+            await wake.wait()
+            wake.clear()
+            delay = INITIAL_RETRY_SECONDS
+            retrying = False
+        else:
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=delay)
+                wake.clear()
+                delay = INITIAL_RETRY_SECONDS
+                retrying = False
+            except asyncio.TimeoutError:
+                pass
         iterations += 1
         async with lock:
             if not state.load()["enabled"]:

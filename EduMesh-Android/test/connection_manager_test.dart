@@ -53,6 +53,33 @@ class _FakeP2PTransport implements P2PTransport {
   }
 }
 
+class _StallingServer {
+  _StallingServer(this.server) {
+    server.listen((request) async {
+      requests++;
+      if (stall) {
+        try {
+          await request.response.done;
+        } catch (_) {}
+        return;
+      }
+      request.response.statusCode = HttpStatus.ok;
+      await request.response.close();
+    });
+  }
+
+  final HttpServer server;
+  bool stall = true;
+  int requests = 0;
+
+  String get url => 'http://${server.address.address}:${server.port}';
+
+  static Future<_StallingServer> start() async =>
+      _StallingServer(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+
+  Future<void> close() => server.close(force: true);
+}
+
 class _PingServer {
   _PingServer(this.server, this.gate) {
     server.listen((request) async {
@@ -211,12 +238,14 @@ void main() {
 
     now = now.add(const Duration(seconds: 31));
     expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    await manager.debugPendingAttempt;
     expect(resolverCalls, 1);
     expect(oldTunnel.requests, 2);
 
     oldTunnel.healthy = false;
     now = now.add(const Duration(seconds: 31));
     expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    await manager.debugPendingAttempt;
     expect(manager.httpBaseUrl, newTunnel.url);
     expect(resolverCalls, 2);
     expect(oldTunnel.requests, 3);
@@ -305,6 +334,264 @@ void main() {
     expect(loads, 2);
     expect(manager.credentials, same(_credentials));
     expect(await manager.hasRemoteCredentials, isTrue);
+  });
+
+  test('stale live route returns immediately and refreshes in background',
+      () async {
+    final tunnel = await _PingServer.start();
+    addTearDown(tunnel.close);
+    var now = DateTime(2026, 1, 1, 12);
+    var localCalls = 0;
+    final manager = ConnectionManager(
+      localProbe: () {
+        localCalls++;
+        if (localCalls == 1) return Future<bool>.value(false);
+        return Future<bool>.delayed(const Duration(milliseconds: 500), () => false);
+      },
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) async => RemoteEndpoints(
+        tunnelUrl: tunnel.url,
+        wanUrl: null,
+        wanUsable: false,
+      ),
+      p2pFactory: (_, __) => _FakeP2PTransport(result: false),
+      now: () => now,
+    );
+
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    await manager.debugPendingAttempt;
+    now = now.add(const Duration(seconds: 31));
+
+    final stopwatch = Stopwatch()..start();
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    stopwatch.stop();
+    // The 500ms local probe must not sit on the request path; returning in
+    // under 50ms is more than 10x faster than waiting for it.
+    expect(stopwatch.elapsedMilliseconds, lessThan(50));
+    expect(manager.debugPendingAttempt, isNotNull);
+    expect(localCalls, 2);
+    await manager.debugPendingAttempt;
+    expect(manager.httpBaseUrl, tunnel.url);
+    expect(localCalls, 2);
+  });
+
+  test('cold connect races the local probe against the remote route',
+      () async {
+    final tunnel = await _PingServer.start();
+    addTearDown(tunnel.close);
+    final localGate = Completer<bool>();
+    final manager = ConnectionManager(
+      localProbe: () => localGate.future,
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) async => RemoteEndpoints(
+        tunnelUrl: tunnel.url,
+        wanUrl: null,
+        wanUsable: false,
+      ),
+      p2pFactory: (_, __) => _FakeP2PTransport(result: false),
+      localHeadStart: const Duration(milliseconds: 10),
+    );
+
+    final stopwatch = Stopwatch()..start();
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    stopwatch.stop();
+    // The local probe is still pending, but the remote route already answered.
+    expect(stopwatch.elapsedMilliseconds, lessThan(250));
+    expect(manager.httpBaseUrl, tunnel.url);
+    expect(tunnel.requests, 1);
+    localGate.complete(false);
+  });
+
+  test('fast local answer skips remote resolution', () async {
+    var resolverCalls = 0;
+    final manager = ConnectionManager(
+      localProbe: () async => true,
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) async {
+        resolverCalls++;
+        return null;
+      },
+      p2pFactory: (_, __) => _FakeP2PTransport(result: false),
+    );
+
+    expect(await manager.ensureConnected(), ConnectionTier.local);
+    expect(manager.httpBaseUrl, isNull);
+    expect(resolverCalls, 0);
+  });
+
+  test('connect deadline bounds a hung rendezvous resolve', () async {
+    final hung = Completer<RemoteEndpoints?>();
+    var resolverCalls = 0;
+    final manager = ConnectionManager(
+      localProbe: () async => false,
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) {
+        resolverCalls++;
+        return hung.future;
+      },
+      connectDeadline: const Duration(milliseconds: 150),
+    );
+
+    final stopwatch = Stopwatch()..start();
+    expect(await manager.ensureConnected(), ConnectionTier.offline);
+    stopwatch.stop();
+    expect(stopwatch.elapsedMilliseconds, greaterThanOrEqualTo(120));
+    expect(stopwatch.elapsedMilliseconds, lessThan(500));
+    expect(resolverCalls, 1);
+
+    // The offline retry cache still absorbs the following request.
+    expect(await manager.ensureConnected(), ConnectionTier.offline);
+    expect(resolverCalls, 1);
+    hung.complete(null);
+  });
+
+  test('probe client reuses one pooled connection across refreshes', () async {
+    final tunnel = await _PingServer.start();
+    addTearDown(tunnel.close);
+    var now = DateTime(2026, 1, 1, 12);
+    final manager = ConnectionManager(
+      localProbe: () async => false,
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) async => RemoteEndpoints(
+        tunnelUrl: tunnel.url,
+        wanUrl: null,
+        wanUsable: false,
+      ),
+      p2pFactory: (_, __) => _FakeP2PTransport(result: false),
+      now: () => now,
+    );
+
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    expect(tunnel.requests, 1);
+    for (var i = 0; i < 3; i++) {
+      now = now.add(const Duration(seconds: 31));
+      await manager.ensureConnected();
+      await manager.debugPendingAttempt;
+    }
+    expect(tunnel.requests, 4);
+    expect(tunnel.server.connectionsInfo().total, 1);
+  });
+
+  test('failed P2P upgrades back off instead of retrying every refresh',
+      () async {
+    final tunnel = await _PingServer.start();
+    addTearDown(tunnel.close);
+    var now = DateTime(2026, 1, 1, 12);
+    var p2pCreated = 0;
+    final manager = ConnectionManager(
+      localProbe: () async => false,
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) async => RemoteEndpoints(
+        tunnelUrl: tunnel.url,
+        wanUrl: null,
+        wanUsable: false,
+      ),
+      p2pFactory: (_, __) {
+        p2pCreated++;
+        return _FakeP2PTransport(result: false);
+      },
+      now: () => now,
+    );
+
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    await Future<void>.delayed(Duration.zero);
+    expect(p2pCreated, 1);
+
+    // 31s later: tunnel refresh runs, but the 60s P2P backoff still holds.
+    now = now.add(const Duration(seconds: 31));
+    await manager.ensureConnected();
+    await manager.debugPendingAttempt;
+    expect(p2pCreated, 1);
+
+    // 62s after the first failure: one retry, then a 120s backoff.
+    now = now.add(const Duration(seconds: 31));
+    await manager.ensureConnected();
+    await manager.debugPendingAttempt;
+    await Future<void>.delayed(Duration.zero);
+    expect(p2pCreated, 2);
+
+    // A refresh inside the 120s backoff must not create another transport.
+    now = now.add(const Duration(seconds: 31));
+    await manager.ensureConnected();
+    await manager.debugPendingAttempt;
+    expect(p2pCreated, 2);
+
+    // After the backoff expires the next refresh retries once.
+    now = now.add(const Duration(seconds: 121));
+    await manager.ensureConnected();
+    await manager.debugPendingAttempt;
+    await Future<void>.delayed(Duration.zero);
+    expect(p2pCreated, 3);
+  });
+
+  test('P2P backoff survives invalidate and reconnect to the same origin',
+      () async {
+    final tunnel = await _PingServer.start();
+    addTearDown(tunnel.close);
+    var now = DateTime(2026, 1, 1, 12);
+    var p2pCreated = 0;
+    final manager = ConnectionManager(
+      localProbe: () async => false,
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) async => RemoteEndpoints(
+        tunnelUrl: tunnel.url,
+        wanUrl: null,
+        wanUsable: false,
+      ),
+      p2pFactory: (_, __) {
+        p2pCreated++;
+        return _FakeP2PTransport(result: false);
+      },
+      now: () => now,
+    );
+
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    await Future<void>.delayed(Duration.zero);
+    expect(p2pCreated, 1);
+
+    // A transient tunnel failure reconnects to the same origin; it must not
+    // discard the 60-second P2P backoff earned by the failure above.
+    manager.invalidate();
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    expect(p2pCreated, 1);
+
+    now = now.add(const Duration(seconds: 61));
+    await manager.ensureConnected();
+    await manager.debugPendingAttempt;
+    await Future<void>.delayed(Duration.zero);
+    expect(p2pCreated, 2);
+  });
+
+  test('probe timeout discards a stalled client and the next probe recovers',
+      () async {
+    final stall = await _StallingServer.start();
+    addTearDown(stall.close);
+    var now = DateTime(2026, 1, 1, 12);
+    final manager = ConnectionManager(
+      localProbe: () async => false,
+      credentialsLoader: () async => _credentials,
+      endpointResolver: (_) async => RemoteEndpoints(
+        tunnelUrl: stall.url,
+        wanUrl: null,
+        wanUsable: false,
+      ),
+      p2pFactory: (_, __) => _FakeP2PTransport(result: false),
+      now: () => now,
+      probeTimeout: const Duration(milliseconds: 150),
+    );
+    addTearDown(manager.dispose);
+
+    final stopwatch = Stopwatch()..start();
+    expect(await manager.ensureConnected(), ConnectionTier.offline);
+    stopwatch.stop();
+    expect(stopwatch.elapsedMilliseconds, inInclusiveRange(120, 900));
+    expect(stall.requests, 1);
+
+    stall.stall = false;
+    now = now.add(const Duration(seconds: 6));
+    expect(await manager.ensureConnected(), ConnectionTier.tunnel);
+    expect(manager.httpBaseUrl, stall.url);
+    expect(stall.requests, 2);
   });
 
   test('P2P adapter maps transport failures to connection errors', () async {

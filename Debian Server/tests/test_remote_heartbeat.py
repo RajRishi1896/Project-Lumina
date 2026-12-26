@@ -191,6 +191,43 @@ def test_sustained_failure_holds_at_max_retry_interval():
     assert rendezvous.publish_calls == 7
 
 
+def test_wake_event_keeps_disabled_hub_idle_then_publishes_on_enable():
+    async def scenario():
+        wake = asyncio.Event()
+        sleeps = []
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+
+        state = _State(enabled=False)
+        tunnel = _Tunnel()
+        tunnel.running = True
+        rendezvous = _Rendezvous([])
+        task = asyncio.create_task(
+            heartbeat.run(
+                state,
+                tunnel,
+                rendezvous,
+                sleep=fake_sleep,
+                max_iterations=1,
+                wake=wake,
+            )
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert sleeps == []
+        assert rendezvous.publish_calls == 0
+        assert not task.done()
+
+        state.enabled = True
+        wake.set()
+        await asyncio.wait_for(task, timeout=1)
+        assert rendezvous.publish_calls == 1
+        assert sleeps == []
+
+    asyncio.run(scenario())
+
+
 def test_heartbeat_waits_for_lifecycle_lock_before_publishing():
     async def scenario():
         delays = []

@@ -23,9 +23,14 @@ class ConnectivityService extends ChangeNotifier {
   bool _online = true;
   int _checkSeq = 0;
   bool _startupFlushed = false;
+  int _offlineFailures = 0;
+  bool _started = false;
   StreamSubscription<List<ConnectivityResult>>? _platformSub;
   Timer? _heartbeat;
   static const String _pingPath = '/ping';
+  static const Duration _onlineInterval = Duration(seconds: 30);
+  static const Duration _initialOfflineInterval = Duration(seconds: 30);
+  static const Duration _maxOfflineInterval = Duration(minutes: 5);
 
   /// Whether the server is currently reachable (both platform and HTTP).
   bool get isOnline => _online;
@@ -33,14 +38,34 @@ class ConnectivityService extends ChangeNotifier {
   /// Whether connectivity monitoring has been started by the app lifecycle.
   bool get isStarted => _heartbeat != null || _platformSub != null;
 
+  /// Delay before the next heartbeat after [offlineFailures] failed checks.
+  ///
+  /// Online checks stay at 30 seconds. Offline checks back off from 30
+  /// seconds to five minutes; a platform network event wakes the monitor
+  /// immediately, so the longer tail does not delay real reconnects.
+  static Duration heartbeatDelay({
+    required bool online,
+    required int offlineFailures,
+  }) {
+    if (online) return _onlineInterval;
+    var delay = _initialOfflineInterval;
+    for (var i = 1; i < offlineFailures && delay < _maxOfflineInterval; i++) {
+      delay *= 2;
+    }
+    return delay > _maxOfflineInterval ? _maxOfflineInterval : delay;
+  }
+
   /// Starts connectivity monitoring with platform listeners.
   void start() {
     _platformSub?.cancel();
     _heartbeat?.cancel();
+    _started = true;
+    _offlineFailures = 0;
 
     _platformSub = Connectivity().onConnectivityChanged.listen((results) {
       final hasConnection = results.any((r) => r != ConnectivityResult.none);
       if (hasConnection) {
+        _offlineFailures = 0;
         ApiClient.forceReconnect();
         _checkNow();
       } else {
@@ -49,8 +74,6 @@ class ConnectivityService extends ChangeNotifier {
     });
 
     _checkNow();
-    _heartbeat =
-        Timer.periodic(const Duration(seconds: 30), (_) => _checkNow());
   }
 
   void _setOffline() {
@@ -60,9 +83,25 @@ class ConnectivityService extends ChangeNotifier {
     if (_online != wasOnline) {
       notifyListeners();
     }
+    _scheduleNext();
+  }
+
+  void _scheduleNext() {
+    if (!_started) return;
+    _heartbeat?.cancel();
+    final delay = heartbeatDelay(
+      online: _online,
+      offlineFailures: _offlineFailures,
+    );
+    _heartbeat = Timer(delay, () {
+      _heartbeat = null;
+      _checkNow();
+    });
   }
 
   Future<void> _checkNow() async {
+    _heartbeat?.cancel();
+    _heartbeat = null;
     final mySeq = ++_checkSeq;
     final wasOnline = _online;
     try {
@@ -75,6 +114,7 @@ class ConnectivityService extends ChangeNotifier {
       );
       if (mySeq != _checkSeq) return;
       _online = true;
+      _offlineFailures = 0;
       if (!_startupFlushed) {
         // Cold start while already online: no offline->online transition
         // will ever fire (because _online starts true), so flush the
@@ -86,6 +126,7 @@ class ConnectivityService extends ChangeNotifier {
     } catch (_) {
       if (mySeq != _checkSeq) return;
       _online = false;
+      _offlineFailures++;
       // A cached hub address may have gone stale after the hub moved. Trigger
       // one bounded re-resolution on failure; successful pings do not need to
       // rediscover the same endpoint.
@@ -97,6 +138,7 @@ class ConnectivityService extends ChangeNotifier {
         unawaited(_flushPending());
       }
     }
+    if (mySeq == _checkSeq) _scheduleNext();
   }
 
   Future<void> _flushPending() async {
