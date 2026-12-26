@@ -6,6 +6,11 @@ address without re-pairing.
 
 ## Deploy once
 
+`sudo bash ./setup_remote.sh` from `Debian Server/` automates the steps below:
+it installs `wrangler` if needed, logs in, creates the KV namespace and writes
+its id into `wrangler.toml`, uploads `PUBLISH_SECRET`, deploys the Worker, and
+configures the hub's systemd drop-in. The manual steps remain available:
+
 ```bash
 cd cloudflare-worker
 npm install --global wrangler        # 4.36 or later for the rate-limit binding

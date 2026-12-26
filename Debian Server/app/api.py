@@ -87,7 +87,11 @@ async def lifespan(application: FastAPI):
             # rendezvous record cannot advertise a plaintext route.
             remote_state.save(wan_url=None, wan_usable=False)
         if not remote_state.load()["enabled"]:
-            return
+            auto_enable = os.environ.get("LUMINA_REMOTE_AUTO_ENABLE", "").strip().lower()
+            if (auto_enable not in ("1", "true", "yes", "on")
+                    or not remote_rendezvous.configured()):
+                return
+            remote_state.save(enabled=True)
         if wan_allowed:
             mapping = await asyncio.to_thread(remote_upnp.map_port)
             if mapping:
@@ -117,10 +121,12 @@ async def lifespan(application: FastAPI):
             if not remote_state.load()["enabled"]:
                 continue
             try:
+                if not remote_tunnel.tunnel.alive():
+                    await remote_tunnel.tunnel.start()
                 await remote_rendezvous.publish()
             except Exception:
                 logging.getLogger("lumina.remote").exception(
-                    "Rendezvous heartbeat failed; retrying in four minutes"
+                    "Remote heartbeat failed; retrying in four minutes"
                 )
 
     heartbeat_task = asyncio.create_task(_remote_heartbeat())

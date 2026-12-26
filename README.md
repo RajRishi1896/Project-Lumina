@@ -249,12 +249,21 @@ Development on a non-Debian machine needs the same generator run once: without a
 
 ### Remote access (opt-in)
 
-The hub stays local-only until an admin enables remote access. Setup has two parts.
+The hub stays local-only until remote access is enabled. On the hub, after `setup_hub.sh` has installed `cloudflared`, the one-command path is:
+
+```bash
+cd "Debian Server"
+sudo bash ./setup_remote.sh
+```
+
+`setup_remote.sh` deploys the Cloudflare Worker in `cloudflare-worker/` (creating the KV namespace and setting `PUBLISH_SECRET` from `data/remote_identity.json`), writes the systemd drop-in `/etc/systemd/system/lumina-hub.service.d/remote.conf` with `LUMINA_RENDEZVOUS_URL` and `LUMINA_REMOTE_AUTO_ENABLE=1`, restarts `lumina-hub`, and waits for `/remote/status` to report an active tunnel. With `LUMINA_REMOTE_AUTO_ENABLE=1` the hub starts the Quick Tunnel on boot and the four-minute heartbeat restarts it if it dies and republishes the endpoint to the Worker. Set `LUMINA_RENDEZVOUS_URL` in the environment to skip the Worker deploy and reuse an existing deployment.
+
+The same two parts can be done by hand:
 
 1. Deploy the Cloudflare Worker in `cloudflare-worker/` once: create its KV namespace, set `PUBLISH_SECRET`, and note the `workers.dev` URL. Then set `LUMINA_RENDEZVOUS_URL` in the hub service environment and restart. See `cloudflare-worker/README.md`.
 2. Call `POST /remote/enable` with an admin session from the hub LAN (the OpenAPI page at `/docs` works locally). This starts a Cloudflare Quick Tunnel and publishes the endpoint to the Worker. A UPnP mapping is added only where the hub certificate can name a public address; today it cannot, so Tier 3 stays off and the tunnel is the remote path. `POST /remote/disable` reverses the enabled parts, and `POST /remote/publish` refreshes the record; the hub also refreshes it every four minutes while enabled.
 
-A paired phone tries the routes in order: hotspot gateway, WebRTC data channel, direct WAN mapping, Cloudflare tunnel. Pairing also needs an admin:
+A paired phone tries the routes in order: hotspot gateway, WebRTC data channel, direct WAN mapping, Cloudflare tunnel. While a student is logged in on the school WiFi, the app pairs itself through the authenticated LAN route `POST /remote/pair-device`; the hub refuses that route for requests that arrived through a remote entry point, and when remote access or its rendezvous URL is not enabled. Manual pairing codes remain available from an admin:
 
 - `POST /remote/pairing-code` returns a short code, kept in memory and valid briefly.
 - While the phone is still on the hub WiFi, the student enters the code under **Remote access** on the login page. `POST /remote/pair` exchanges it for a per-device signing key; the hub stores the device ID and key hash in `remote_devices`.
