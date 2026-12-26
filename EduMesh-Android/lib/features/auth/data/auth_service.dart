@@ -162,6 +162,7 @@ class AuthService {
       await DBHelper().switchProfile(hubGeneratedId);
       if (_sessionGeneration != generation) return 'registration_failed';
       CatalogService.resetSyncCooldown();
+      unawaited(ApiClient.autoConfigureRemote(deviceName: username));
       return null;
     } catch (e) {
       if (e is DioException && e.response != null) {
@@ -249,6 +250,9 @@ class AuthService {
             await DBHelper().switchProfile(scholarId);
             if (_sessionGeneration != generation) return null;
             CatalogService.resetSyncCooldown();
+            if (!resetReq) {
+              unawaited(ApiClient.autoConfigureRemote(deviceName: username));
+            }
             return resetReq ? 'reset_required' : 'ok';
           }
         }

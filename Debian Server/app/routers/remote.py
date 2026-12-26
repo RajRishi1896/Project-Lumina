@@ -8,12 +8,14 @@ signing key; the key never expires on its own and is revoked per device.
 
 import asyncio
 import logging
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.audit import Action, audit
-from app.dependencies import verify_admin
+from app.dependencies import verify_admin, verify_user
 from app.models_remote import (
+    PairDeviceRequest,
     PairingCodeResponse,
     PairRequest,
     PairResponse,
@@ -22,6 +24,7 @@ from app.models_remote import (
     SignalRoomResponse,
 )
 from app.remote import devices, identity, rendezvous, rooms, state, tunnel, webrtc
+from app.remote.guard import is_remote
 from app.remote.upnp import direct_wan_allowed, map_port, remove_port
 
 logger = logging.getLogger("lumina.remote")
@@ -173,11 +176,44 @@ async def pair_device(payload: PairRequest) -> PairResponse:
     redeemed = await devices.redeem_pairing_code(payload.code, payload.device_name)
     if redeemed is None:
         raise HTTPException(status_code=400, detail="That pairing code is invalid or expired.")
-    import os
     return PairResponse(
         school_id=identity.load()["school_id"],
         device_id=redeemed["device_id"],
         device_key=redeemed["device_key"],
+        rendezvous_url=os.environ.get("LUMINA_RENDEZVOUS_URL", "").strip() or None,
+    )
+
+
+@router.post("/remote/pair-device", response_model=PairResponse,
+             summary="Auto-pair a device on the school network",
+             description="Registers a logged-in device on the hub LAN and returns its per-device HMAC key. Refused for remote entry points and when remote access or its rendezvous URL is not enabled.",
+             tags=["Remote"],
+             responses={
+                 401: {"description": "A valid hub session is required"},
+                 403: {"description": "Auto-pairing is only available on the local hub network"},
+                 409: {"description": "Remote access or its rendezvous URL is not enabled"},
+             })
+async def pair_device_on_lan(
+    request: Request,
+    payload: PairDeviceRequest,
+    username: str = Depends(verify_user),
+) -> PairResponse:
+    """Pair a logged-in LAN device and return the device credentials."""
+    if getattr(request.state, "remote", False) or is_remote(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Auto-pairing is only available on the local hub network.",
+        )
+    if not rendezvous.configured() or not state.load()["enabled"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Remote access is not enabled on this hub.",
+        )
+    device = await devices.register_device(payload.device_name)
+    return PairResponse(
+        school_id=identity.load()["school_id"],
+        device_id=device["device_id"],
+        device_key=device["device_key"],
         rendezvous_url=os.environ.get("LUMINA_RENDEZVOUS_URL", "").strip() or None,
     )
 

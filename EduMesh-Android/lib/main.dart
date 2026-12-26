@@ -89,6 +89,8 @@ void main() async {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         await ApiClient.get('/student/profile');
+        final username = await authService.getLoggedUsername();
+        unawaited(ApiClient.autoConfigureRemote(deviceName: username));
       } on DioException catch (e) {
         // Dio throws on non-2xx: a 401/404 here means the stored account no
         // longer exists on the hub. The interceptor also force-logs-out on

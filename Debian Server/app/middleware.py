@@ -105,6 +105,7 @@ ROUTE_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "/api/upload": (20, 60),
     "/teacher/upload-zim": (5, 300),
     "/remote/pair": (10, 60),
+    "/remote/pair-device": (10, 60),
     "/remote/enable": (5, 60),
     "/remote/pairing-code": (10, 60),
     # Media reads are a long-lived stream, not a page asset, so they get a

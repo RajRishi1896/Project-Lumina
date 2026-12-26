@@ -35,6 +35,19 @@ def create_pairing_code() -> tuple[str, int]:
     return code, PAIRING_TTL_SECONDS
 
 
+async def register_device(name: str) -> dict:
+    """Create a paired device row and return its credentials."""
+    device_id = "DEV-" + secrets.token_hex(8)
+    key = secrets.token_urlsafe(32)
+    normalized = (name or "").strip()[:80] or "Student device"
+    await db_exec(
+        "INSERT INTO remote_devices (id, name, device_key) VALUES (?, ?, ?)",
+        (device_id, normalized, key),
+    )
+    _key_cache[device_id] = key
+    return {"device_id": device_id, "device_key": key}
+
+
 async def redeem_pairing_code(code: str, device_name: str) -> dict | None:
     """Consume a valid code and register a device, or return None."""
     normalized = (code or "").strip().upper()
@@ -42,15 +55,7 @@ async def redeem_pairing_code(code: str, device_name: str) -> dict | None:
     if expires is None or expires <= time.time():
         return None
 
-    device_id = "DEV-" + secrets.token_hex(8)
-    key = secrets.token_urlsafe(32)
-    name = (device_name or "").strip()[:80] or "Student device"
-    await db_exec(
-        "INSERT INTO remote_devices (id, name, device_key) VALUES (?, ?, ?)",
-        (device_id, name, key),
-    )
-    _key_cache[device_id] = key
-    return {"device_id": device_id, "device_key": key}
+    return await register_device(device_name)
 
 
 async def device_key(device_id: str) -> str | None:

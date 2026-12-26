@@ -18,6 +18,16 @@ class PairRequest(BaseModel):
     )
 
 
+class PairDeviceRequest(BaseModel):
+    """A logged-in device on the hub LAN asks to pair automatically."""
+
+    device_name: str = Field(
+        default="", max_length=80,
+        description="Human-readable label stored with the paired device.",
+        json_schema_extra={"example": "Aarav's phone"},
+    )
+
+
 class PairResponse(BaseModel):
     """Credentials the device stores to sign later remote requests."""
 

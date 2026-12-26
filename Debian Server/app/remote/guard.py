@@ -37,7 +37,7 @@ _EXEMPT_PREFIXES = (
     "/tls/",
     "/favicon.ico",
     "/signaling/",
-    "/remote/pair",
+    "/remote/pair/",
 )
 
 

@@ -103,6 +103,98 @@ async def test_pairing_rejects_unknown_code(client):
     assert response.status_code == 400
 
 
+async def test_auto_pair_issues_working_device_token_from_lan(client, monkeypatch):
+    monkeypatch.setenv("LUMINA_RENDEZVOUS_URL", "https://worker.test")
+    state.save(enabled=True)
+    registered = await client.post("/register", json={
+        "username": "autopair_student", "password": "StudentPass456"})
+    assert registered.status_code == 200, registered.text
+    token = registered.json()["token"]
+
+    paired = await client.post(
+        "/remote/pair-device",
+        json={"device_name": "Aarav's phone"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert paired.status_code == 200, paired.text
+    credentials = paired.json()
+    assert credentials["school_id"].startswith("LUMINA-")
+    assert credentials["device_id"].startswith("DEV-")
+    assert credentials["rendezvous_url"] == "https://worker.test"
+
+    signed = tokens.issue(
+        credentials["device_id"], credentials["device_key"], "GET", "/remote/status"
+    )
+    allowed = await client.get("/remote/status", headers={
+        "CF-Ray": "test",
+        "CF-Connecting-IP": "203.0.113.9",
+        "X-Lumina-School-Token": signed,
+    })
+    assert allowed.status_code == 200, allowed.text
+
+
+async def test_auto_pair_requires_a_local_session(client, monkeypatch):
+    monkeypatch.setenv("LUMINA_RENDEZVOUS_URL", "https://worker.test")
+    state.save(enabled=True)
+    response = await client.post("/remote/pair-device", json={"device_name": "x"})
+    assert response.status_code == 401
+
+
+async def test_auto_pair_rejects_remote_origin(client, monkeypatch):
+    """A tunneled request cannot mint extra device keys even with valid creds."""
+    monkeypatch.setenv("LUMINA_RENDEZVOUS_URL", "https://worker.test")
+    state.save(enabled=True)
+    registered = await client.post("/register", json={
+        "username": "autopair_remote", "password": "StudentPass456"})
+    assert registered.status_code == 200, registered.text
+    token = registered.json()["token"]
+    local = await client.post(
+        "/remote/pair-device",
+        json={"device_name": "Local phone"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert local.status_code == 200, local.text
+    credentials = local.json()
+
+    tunnel_headers = {"CF-Ray": "test", "CF-Connecting-IP": "203.0.113.9"}
+    blocked = await client.post(
+        "/remote/pair-device",
+        json={"device_name": "Extra phone"},
+        headers={
+            **tunnel_headers,
+            "Authorization": f"Bearer {token}",
+            "X-Lumina-School-Token": tokens.issue(
+                credentials["device_id"], credentials["device_key"],
+                "POST", "/remote/pair-device",
+            ),
+        },
+    )
+    assert blocked.status_code == 403
+
+    unauthenticated = await client.post(
+        "/remote/pair-device", json={"device_name": "Bot"},
+        headers=tunnel_headers,
+    )
+    assert unauthenticated.status_code == 401
+
+
+async def test_auto_pair_requires_enabled_remote_and_rendezvous(client, monkeypatch):
+    registered = await client.post("/register", json={
+        "username": "autopair_disabled", "password": "StudentPass456"})
+    assert registered.status_code == 200, registered.text
+    headers = {"Authorization": f"Bearer {registered.json()['token']}"}
+
+    monkeypatch.setenv("LUMINA_RENDEZVOUS_URL", "https://worker.test")
+    state.save(enabled=False)
+    disabled = await client.post("/remote/pair-device", json={}, headers=headers)
+    assert disabled.status_code == 409
+
+    state.save(enabled=True)
+    monkeypatch.delenv("LUMINA_RENDEZVOUS_URL", raising=False)
+    unconfigured = await client.post("/remote/pair-device", json={}, headers=headers)
+    assert unconfigured.status_code == 409
+
+
 async def test_pairing_code_requires_a_rendezvous_url(admin_client, monkeypatch):
     """A code that cannot be used from home is not issued and is not burned."""
     monkeypatch.delenv("LUMINA_RENDEZVOUS_URL", raising=False)

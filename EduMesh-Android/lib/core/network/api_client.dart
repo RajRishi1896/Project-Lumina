@@ -12,6 +12,7 @@ import '../../features/auth/data/auth_service.dart';
 import 'connection_manager.dart';
 import 'connection_tier.dart';
 import 'p2p_adapter.dart';
+import 'remote_credentials.dart';
 
 /// A singleton HTTP client wrapper around [Dio] that handles server discovery,
 /// trust-on-first-use of the hub certificate, token-based authentication, and
@@ -760,6 +761,75 @@ class ApiClient {
 
   /// Drops cached pairing state so the next request re-reads storage.
   static void reloadRemoteCredentials() => _connection.reloadCredentials();
+
+  static Future<bool>? _autoConfigureInFlight;
+
+  /// Automatically pairs this device for remote access when the hub allows it.
+  ///
+  /// Runs only on the local pinned hub with the current Bearer session.
+  /// Concurrent calls share one attempt so login and startup cannot create two
+  /// devices. Returns whether remote credentials are stored; never throws.
+  static Future<bool> autoConfigureRemote({String? deviceName}) {
+    final inFlight = _autoConfigureInFlight;
+    if (inFlight != null) return inFlight;
+    final attempt = _autoConfigureRemote(deviceName)
+        .whenComplete(() => _autoConfigureInFlight = null);
+    _autoConfigureInFlight = attempt;
+    return attempt;
+  }
+
+  static Future<bool> _autoConfigureRemote(String? deviceName) async {
+    try {
+      if (await _connection.hasRemoteCredentials) return true;
+      if (!await _probeLocalHub()) return false;
+      final timeouts = Options(
+        receiveTimeout: const Duration(seconds: 8),
+        sendTimeout: const Duration(seconds: 8),
+      );
+      final status = await _dio.get<Map<String, dynamic>>(
+        '/remote/status',
+        options: timeouts,
+      );
+      final statusData = status.data;
+      if (statusData == null ||
+          statusData['enabled'] != true ||
+          statusData['rendezvous_configured'] != true) {
+        return false;
+      }
+      final trimmed = deviceName?.trim() ?? '';
+      final pair = await _dio.post<Map<String, dynamic>>(
+        '/remote/pair-device',
+        data: {'device_name': trimmed.isEmpty ? 'Student device' : trimmed},
+        options: timeouts,
+      );
+      final data = pair.data;
+      if (data == null) return false;
+      final schoolId = data['school_id'];
+      final deviceId = data['device_id'];
+      final deviceKey = data['device_key'];
+      final rendezvousUrl = data['rendezvous_url'];
+      if (schoolId is! String ||
+          schoolId.isEmpty ||
+          deviceId is! String ||
+          deviceId.isEmpty ||
+          deviceKey is! String ||
+          deviceKey.isEmpty ||
+          rendezvousUrl is! String ||
+          rendezvousUrl.isEmpty) {
+        return false;
+      }
+      await RemoteCredentials(
+        schoolId: schoolId,
+        deviceId: deviceId,
+        deviceKey: deviceKey,
+        rendezvousUrl: rendezvousUrl,
+      ).save();
+      reloadRemoteCredentials();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Re-resolves a failed cached endpoint at most once per retry window.
   /// mDNS is preferred; the hotspot gateway remains a bounded fallback when a
