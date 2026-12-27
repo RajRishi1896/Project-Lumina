@@ -492,6 +492,7 @@ deactivate
 sudo systemctl restart lumina-hub.service
 ```
 
+- **Update the app download:** `setup_hub.sh` calls `build_app.sh`, which builds a signed release APK into `uploads/EduMesh.apk` only when the Android source, Flutter/Android SDK, and `android/key.properties` plus keystore are present on the setup machine. That toolchain takes roughly 10–14 GB persistent disk (16–20 GB peak with build intermediates) and 4+ GB RAM, so most hubs should keep a prebuilt `app-release.apk` copied from a dev machine instead. Set `LUMINA_BUILD_APP=0` to skip the check.
 - **Move the install folder:** re-run setup from the new location so the systemd units point there, then `sudo systemctl daemon-reload`.
 - **Nightly reboot:** the hub reboots at 3:00 AM by design. The hotspot and hub start again on boot.
 

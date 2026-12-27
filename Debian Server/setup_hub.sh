@@ -9,6 +9,8 @@
 #          otherwise a random one is generated and stored mode 0600.
 #          LUMINA_SETUP_REMOTE=1 runs setup_remote.sh at the end without
 #          prompting (it may print a Cloudflare login link).
+#          LUMINA_BUILD_APP=0 skips the optional Android build step;
+#          LUMINA_APP_DIR/FLUTTER_BIN override build_app.sh autodetection.
 # Idempotent: Yes, safe to re-run as a repair install. Existing configs
 #             are overwritten with the latest defaults.
 set -e
@@ -38,7 +40,7 @@ fi
 # 2. Create Directory Structure
 echo "[INFO] Creating Hub structure..."
 mkdir -p uploads data static app zim_pages thumbnails profile_icons
-chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh hub_network.py 2>/dev/null || true
+chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh hub_network.py build_app.sh 2>/dev/null || true
 
 # 3. Install Python requirements
 echo "[INFO] Installing Python requirements..."
@@ -49,6 +51,13 @@ fi
 source venv/bin/activate
 pip install --upgrade pip 2>/dev/null || true
 pip install -r requirements.txt
+
+# 3a. Optional: build the Android app when source, Flutter/Android SDK, and
+# release signing exist on this machine. Low-spec hubs skip it and keep any
+# prebuilt uploads/EduMesh.apk; see build_app.sh for the toolchain requirements.
+if [ -x "$HUB_DIR/build_app.sh" ]; then
+    bash "$HUB_DIR/build_app.sh" || echo "[WARNING] App build failed; keeping existing uploads/EduMesh.apk."
+fi
 
 # 4. Cloudflare Quick Tunnel binary (Tier 4 fallback). Optional: without it
 # the hub still boots and reports the tier as unavailable.
