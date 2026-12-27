@@ -33,6 +33,7 @@ def render_units(install_root: Path) -> dict[str, str]:
     root_text = root.as_posix()
     python = (root / "venv" / "bin" / "python").as_posix()
     main = (root / "main.py").as_posix()
+    network_helper = (root / "hub_network.py").as_posix()
     hotspot = (root / "start_hotspot.sh").as_posix()
     hotspot_http = (root / "hotspot_http.py").as_posix()
     tune_disk = (root / "tune_disk.sh").as_posix()
@@ -45,7 +46,9 @@ def render_units(install_root: Path) -> dict[str, str]:
             "",
             "[Service]",
             "User=root",
-            f"WorkingDirectory={_systemd_quote(root_text)}",
+            f"WorkingDirectory={root_text}",
+            f"ExecStartPre=-/usr/bin/env {_systemd_quote(python, command_argument=True)} "
+            f"{_systemd_quote(network_helper, command_argument=True)} --no-restart",
             f"ExecStart=/usr/bin/env {_systemd_quote(python, command_argument=True)} "
             f"{_systemd_quote(main, command_argument=True)} --no-banner",
             "Restart=always",
@@ -121,12 +124,52 @@ def render_cron(install_root: Path) -> str:
     )
 
 
+def render_network_dispatcher(install_root: Path) -> str:
+    """Return the NetworkManager dispatcher hook that refreshes hub networking."""
+    root = install_root.resolve()
+    python = (root / "venv" / "bin" / "python").as_posix()
+    helper = (root / "hub_network.py").as_posix()
+    return "\n".join(
+        (
+            "#!/bin/bash",
+            "# Managed by Lumina Hub provisioning. Refreshes the boot banner, LAN DNS,",
+            "# and TLS certificate when NetworkManager reports an address change.",
+            'case "${2:-}" in',
+            "    up|dhcp4-change|down|pre-down) ;;",
+            "    *) exit 0 ;;",
+            "esac",
+            f"exec {_shell_quote(python)} {_shell_quote(helper)} --quiet",
+            "",
+        )
+    )
+
+
+def render_avahi_service() -> str:
+    """Return the mDNS service record the app uses to find the hub on a LAN."""
+    return "\n".join(
+        (
+            '<?xml version="1.0" standalone="no"?>',
+            '<!DOCTYPE service-group SYSTEM "avahi-service.dtd">',
+            "<service-group>",
+            "  <name>EduMeshHub</name>",
+            "  <service>",
+            "    <type>_http._tcp</type>",
+            "    <port>8000</port>",
+            "  </service>",
+            "</service-group>",
+            "",
+        )
+    )
+
+
 def write_configuration(
     install_root: Path,
     systemd_dir: Path,
     cron_file: Path,
+    dispatcher_dir: Path = Path("/etc/NetworkManager/dispatcher.d"),
+    avahi_services_dir: Path = Path("/etc/avahi/services"),
 ) -> None:
-    """Write the generated units and cron file to the requested locations."""
+    """Write the generated units, cron file, dispatcher hook, and mDNS record."""
     systemd_dir.mkdir(parents=True, exist_ok=True)
     for filename, contents in render_units(install_root).items():
         unit_path = systemd_dir / filename
@@ -136,6 +179,16 @@ def write_configuration(
     cron_file.parent.mkdir(parents=True, exist_ok=True)
     cron_file.write_text(render_cron(install_root), encoding="utf-8")
     cron_file.chmod(0o644)
+
+    dispatcher_dir.mkdir(parents=True, exist_ok=True)
+    dispatcher = dispatcher_dir / "90-lumina-network"
+    dispatcher.write_text(render_network_dispatcher(install_root), encoding="utf-8")
+    dispatcher.chmod(0o755)
+
+    avahi_services_dir.mkdir(parents=True, exist_ok=True)
+    record = avahi_services_dir / "edumesh.service"
+    record.write_text(render_avahi_service(), encoding="utf-8")
+    record.chmod(0o644)
 
 
 def main() -> None:
@@ -147,8 +200,24 @@ def main() -> None:
     parser.add_argument(
         "--cron-file", type=Path, default=Path("/etc/cron.d/lumina-hub")
     )
+    parser.add_argument(
+        "--dispatcher-dir",
+        type=Path,
+        default=Path("/etc/NetworkManager/dispatcher.d"),
+    )
+    parser.add_argument(
+        "--avahi-services-dir",
+        type=Path,
+        default=Path("/etc/avahi/services"),
+    )
     args = parser.parse_args()
-    write_configuration(args.install_root, args.systemd_dir, args.cron_file)
+    write_configuration(
+        args.install_root,
+        args.systemd_dir,
+        args.cron_file,
+        args.dispatcher_dir,
+        args.avahi_services_dir,
+    )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,16 @@ set -e
 SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname -- "$SCRIPT_PATH")"
 
+# A selected base WiFi uplink owns the single WiFi radio.
+UPLINK_MODE=""
+if [ -f "$SCRIPT_DIR/data/uplink_mode" ]; then
+    UPLINK_MODE="$(tr -d '[:space:]' < "$SCRIPT_DIR/data/uplink_mode")"
+fi
+if [ "$UPLINK_MODE" = "wifi" ]; then
+    echo "[INFO] Base WiFi uplink is selected; hotspot stays off. Run 'sudo bash ./setup_uplink.sh --hotspot' to restore it."
+    exit 0
+fi
+
 echo "[INFO] Initializing Wi-Fi Hotspot (Lumina Hub)..."
 
 # 1. Force NetworkManager to manage all interfaces

@@ -7,6 +7,8 @@
 # Args:    None
 # Env:     LUMINA_ADMIN_PASSWORD=<password> sets the first admin password;
 #          otherwise a random one is generated and stored mode 0600.
+#          LUMINA_SETUP_REMOTE=1 runs setup_remote.sh at the end without
+#          prompting (it may print a Cloudflare login link).
 # Idempotent: Yes, safe to re-run as a repair install. Existing configs
 #             are overwritten with the latest defaults.
 set -e
@@ -19,7 +21,7 @@ echo "-----------------------------------"
 
 # 1. Update and Install Core Dependencies
 echo "[INFO] Installing System dependencies..."
-PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode)
+PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables ffmpeg sqlite3 curl ca-certificates iw qrencode avahi-daemon)
 MISSING_PACKAGES=()
 for package in "${PACKAGES[@]}"; do
     if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
@@ -36,7 +38,7 @@ fi
 # 2. Create Directory Structure
 echo "[INFO] Creating Hub structure..."
 mkdir -p uploads data static app zim_pages thumbnails profile_icons
-chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh 2>/dev/null || true
+chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh hub_network.py 2>/dev/null || true
 
 # 3. Install Python requirements
 echo "[INFO] Installing Python requirements..."
@@ -82,9 +84,6 @@ else
     echo "[WARNING] UFW not installed. Skipping firewall."
 fi
 
-# Detect the upstream interface for the LAN DNS forwarder.
-LAN_IFACE=$(ip -o -4 route show default | awk '{print $5}')
-
 # 6. Configure Captive Portal DNS via NetworkManager
 echo "[INFO] Configuring Captive Portal DNS..."
 mkdir -p /etc/NetworkManager/dnsmasq-shared.d
@@ -93,29 +92,20 @@ address=/#/10.42.0.1
 local=/#/
 EOF"
 
-# 6a. Configure LAN DNS forwarder (dnsmasq)
-# Forwards LAN DNS upstream; bound to the LAN interface only so it never
-# conflicts with NetworkManager's captive-portal dnsmasq on the hotspot.
-echo "[INFO] Configuring LAN DNS forwarder..."
-mkdir -p /etc/dnsmasq.d
-bash -c "cat > /etc/dnsmasq.d/lumina-lan.conf <<EOF
-server=$(ip route | grep default | awk '{print $3}')
-
-bind-interfaces
-interface=$LAN_IFACE
-no-dhcp-interface=$LAN_IFACE
-port=53
-domain-needed
-bogus-priv
-EOF"
+# 6a. The LAN DNS forwarder (/etc/dnsmasq.d/lumina-lan.conf) is rendered by
+# hub_network.py once TLS material exists below. It stays valid even when no
+# wired uplink is present, so setup never writes an empty interface/server.
 rm -f /etc/dnsmasq.d/lumina.conf 2>/dev/null || true
 sed -i '/lumina.hub/d' /etc/hosts 2>/dev/null || true
 systemctl enable dnsmasq 2>/dev/null || true
-systemctl restart dnsmasq 2>/dev/null || true
 
 # 7. Install & Enable the Systemd Service and scheduled jobs
 echo "[INFO] Installing systemd services and cron jobs..."
 python3 "$HUB_DIR/provisioning_config.py" --install-root "$HUB_DIR"
+if systemctl list-unit-files avahi-daemon.service >/dev/null 2>&1; then
+    systemctl enable avahi-daemon >/dev/null 2>&1 || true
+    systemctl restart avahi-daemon 2>/dev/null || true
+fi
 
 # 7a-disk. Disk headroom tuning (noatime, 2 MiB readahead, low swappiness).
 # The oneshot unit re-applies tuning on every boot (Before=lumina-hub), and
@@ -170,74 +160,43 @@ else
     exit 1
 fi
 
+# 7b. Render the boot banner (/etc/issue) and LAN DNS config with every
+# current router/DHCP address. NetworkManager's dispatcher hook and the hub
+# unit's ExecStartPre keep these current when the address changes later.
+echo "[INFO] Refreshing boot banner and LAN DNS..."
+if "$HUB_DIR/venv/bin/python" "$HUB_DIR/hub_network.py" --no-restart; then
+    echo "[INFO] /etc/issue updated with the current hub addresses"
+else
+    echo "[WARNING] Could not refresh the boot banner now; it updates when networking starts."
+fi
+
 systemctl daemon-reload
 systemctl stop lumina-hub 2>/dev/null || true
 systemctl enable lumina-hub 2>/dev/null || true
 systemctl start lumina-hub
 echo "[INFO] Lumina Hub service started"
 
-# 7c. Report the generated first-boot admin password once the service has
-# created it. There is no known default password.
+# 7c. Wait for the service to write the first-boot admin password so the
+# final summary can print it. There is no known default password.
 for _ in $(seq 1 20); do
     [ -f data/admin_bootstrap_password.txt ] && break
     sleep 1
 done
-if [ -f data/admin_bootstrap_password.txt ]; then
-    echo "-----------------------------------"
-    if [ -n "${LUMINA_ADMIN_PASSWORD:-}" ]; then
-        echo "[INFO] First admin login: admin / (the password you supplied)"
-    else
-        echo "[INFO] First admin login: admin / $(cat data/admin_bootstrap_password.txt)"
-    fi
-    echo "[INFO] Change this password after signing in, then delete"
-    echo "       data/admin_bootstrap_password.txt."
-    echo "-----------------------------------"
-fi
-
-# 7b. Install console QR banner via /etc/issue (shows before login prompt)
-chmod +x show_banner.sh 2>/dev/null || true
-if ! "$HUB_DIR/venv/bin/python" - <<'PY'
-import qrcode
-
-ip = '10.42.0.1'
-qr = qrcode.QRCode(box_size=1, border=1)
-qr.add_data('WIFI:T:WPA;S:Lumina Hub;P:lumina2026;;')
-qr.make(fit=True)
-qr_lines = []
-for row in qr.get_matrix():
-    qr_lines.append('    ' + ''.join('\u2588\u2588' if c else '  ' for c in row))
-qr_block = '\n'.join(qr_lines)
-banner = f'''
-============================================================
-   LUMINA HUB
-============================================================
-
-   Server:    https://{ip}:8000
-   Hotspot:   Lumina Hub
-   Password:  lumina2026
-
-   Scan QR to connect to WiFi:
-
-{qr_block}
-
-   Then open in browser:
-   https://{ip}:8000
-
-============================================================
-'''
-with open('/etc/issue', 'w') as f:
-    f.write(banner)
-print('[INFO] /etc/issue updated with QR banner')
-PY
-then
-    echo "[WARNING] Could not generate QR banner"
-fi
 
 # 8. Install & Enable the Hotspot Systemd Service
 echo "[INFO] Creating hotspot systemd service..."
 systemctl daemon-reload
-systemctl enable lumina-hotspot 2>/dev/null || true
-echo "[INFO] Hotspot enabled. It will start on next boot (or run: systemctl start lumina-hotspot)"
+UPLINK_MODE=""
+if [ -f data/uplink_mode ]; then
+    UPLINK_MODE="$(tr -d '[:space:]' < data/uplink_mode)"
+fi
+if [ "$UPLINK_MODE" = "wifi" ]; then
+    echo "[INFO] Base WiFi uplink is selected; leaving the hotspot disabled."
+    systemctl disable lumina-hotspot 2>/dev/null || true
+else
+    systemctl enable lumina-hotspot 2>/dev/null || true
+    echo "[INFO] Hotspot enabled. It will start on next boot (or run: systemctl start lumina-hotspot)"
+fi
 
 # 9. Prevent Sleep on Lid Close (Headless Laptop Mode)
 echo "[INFO] Disabling Sleep on Lid Close..."
@@ -288,8 +247,112 @@ echo "[INFO] RTC wake alarm armed. Auto-boots on power restore."
 
 echo "-----------------------------------"
 echo "[SUCCESS] HARDENED SETUP COMPLETE!"
-echo "[INFO] Hub Address: https://10.42.0.1:8000"
+echo ""
+
+if [ -s data/admin_bootstrap_password.txt ]; then
+    ADMIN_PASSWORD="$(cat data/admin_bootstrap_password.txt)"
+else
+    ADMIN_PASSWORD="(the password you set in Settings)"
+fi
+
+HUB_URLS="$("$HUB_DIR/venv/bin/python" "$HUB_DIR/hub_network.py" --urls 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')"
+HUB_URLS="${HUB_URLS:-https://10.42.0.1:8000}"
+
+if [ "${UPLINK_MODE:-}" = "wifi" ]; then
+cat <<EOF
+============================================================
+  YOUR HUB IS READY. DO THESE FOUR THINGS:
+============================================================
+
+1. The hub joins your chosen base WiFi/router automatically
+   on every boot. The hotspot is off because one WiFi radio
+   cannot host both networks.
+
+2. On a phone or laptop on the same WiFi/router, open:
+     ${HUB_URLS}
+
+   The router-assigned address is shown at boot on the console
+   and any time with:  sudo bash ./show_hub_info.sh
+
+   To change the base WiFi/router or return to hotspot mode:
+     sudo bash ./setup_uplink.sh
+
+3. Sign in as the administrator:
+     username: admin
+     password: ${ADMIN_PASSWORD}
+
+4. If you are still using the setup password, change it before
+   students arrive. After you sign in, the dashboard shows
+   "Finish setting up your hub"; step 1 opens Settings. The
+   setup password stops working once you set your own.
+
+After the password: use the same checklist to add a teacher
+account, upload content, and connect the first student device.
+
+Re-run this summary any time:  sudo bash ./show_hub_info.sh
+Forgot the password?           sudo bash ./reset_admin.sh
+============================================================
+EOF
+else
+cat <<EOF
+============================================================
+  YOUR HUB IS READY. DO THESE FOUR THINGS:
+============================================================
+
+1. Start the WiFi hotspot (stays on after reboots):
+     sudo systemctl start lumina-hotspot
+
+2. On a phone, join WiFi "Lumina Hub" (password: lumina2026)
+   then open:  https://10.42.0.1:8000
+
+   Current hub addresses:
+     ${HUB_URLS}
+
+   To use the school WiFi/router as the base network so teachers
+   can open the portal at a router-assigned IP:
+     sudo bash ./setup_uplink.sh
+   (An Ethernet cable to the router also works alongside the
+   hotspot; the router-assigned IP is then shown automatically.)
+
+3. Sign in as the administrator:
+     username: admin
+     password: ${ADMIN_PASSWORD}
+
+4. If you are still using the setup password, change it before
+   students arrive. After you sign in, the dashboard shows
+   "Finish setting up your hub"; step 1 opens Settings. The
+   setup password stops working once you set your own.
+
+After the password: use the same checklist to add a teacher
+account, upload content, and connect the first student device.
+
+Re-run this summary any time:  sudo bash ./show_hub_info.sh
+Forgot the password?           sudo bash ./reset_admin.sh
+============================================================
+EOF
+fi
+echo "[INFO] Hub Address(es): ${HUB_URLS}"
 echo "[INFO] Logs: data/hub.log"
 echo "[INFO] Firewall: Active (SSH & API ports open only)"
-echo "[INFO] Run 'sudo systemctl start lumina-hotspot' to activate WiFi hotspot"
+
+# Optional global access: setup_remote.sh prints the Cloudflare login link
+# when Wrangler is not logged in. Ask only on an interactive terminal so
+# unattended installs still finish; LUMINA_SETUP_REMOTE=1 opts in directly.
+if [ ! -f /etc/systemd/system/lumina-hub.service.d/remote.conf ] && command -v cloudflared >/dev/null 2>&1; then
+    SETUP_REMOTE=0
+    if [ "${LUMINA_SETUP_REMOTE:-}" = "1" ]; then
+        SETUP_REMOTE=1
+    elif [ -t 0 ] && [ -t 1 ]; then
+        ANSWER=""
+        read -rp "Set up global remote access now? A Cloudflare login link may appear [y/N]: " ANSWER || ANSWER=""
+        case "$ANSWER" in
+            y|Y|yes|YES) SETUP_REMOTE=1 ;;
+        esac
+    fi
+    if [ "$SETUP_REMOTE" = "1" ]; then
+        bash "$HUB_DIR/setup_remote.sh" || echo "[WARNING] Remote setup did not finish; re-run: sudo bash ./setup_remote.sh"
+    else
+        echo "[INFO] Enable global access any time with: sudo bash ./setup_remote.sh"
+    fi
+fi
 echo "[INFO] The Hub is ready for headless deployment."

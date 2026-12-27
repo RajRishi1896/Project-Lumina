@@ -2,35 +2,10 @@
 # Purpose: Prints the Lumina Hub connection banner + QR code to the laptop console.
 # Usage:   bash ./show_banner.sh
 # Args:    None
-# Idempotent: Yes, prints the console banner and QR code without modifying state.
-IP=$(ip -4 addr show wlp0s20f3 scope global 2>/dev/null | grep -oP '(?<=inet )\d+\.\d+\.\d+\.\d+')
-[ -z "$IP" ] && IP=$(ip -4 addr show scope global | grep inet | head -1 | cut -d/ -f1 | awk '{print $2}')
-
-echo ""
-echo "============================================================"
-echo "   LUMINA HUB"
-echo "============================================================"
-echo ""
-echo "   Server:    https://$IP:8000"
-echo "   Hotspot:   Lumina Hub"
-echo "   Password:  lumina2026"
-echo ""
-echo "   Scan QR to connect to WiFi:"
-echo ""
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-"$SCRIPT_DIR/venv/bin/python" -c "
-import qrcode
-qr = qrcode.QRCode(box_size=1, border=1)
-qr.add_data('WIFI:T:WPA;S:Lumina Hub;P:lumina2026;;')
-qr.make(fit=True)
-for row in qr.get_matrix():
-    print('    ' + ''.join('\u2588\u2588' if c else '  ' for c in row))
-"
-
-echo ""
-echo "   Then open in browser:"
-echo "   https://$IP:8000"
-echo ""
-echo "============================================================"
-echo ""
+# Idempotent: Yes, prints the current banner and QR code without modifying state.
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON="$SCRIPT_DIR/venv/bin/python"
+if [ ! -x "$PYTHON" ]; then
+    PYTHON="python3"
+fi
+exec "$PYTHON" "$SCRIPT_DIR/hub_network.py" --print

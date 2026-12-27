@@ -70,6 +70,7 @@ def _local_addresses() -> list[str]:
                 for interface in json.loads(result.stdout)
                 for address in interface.get("addr_info", [])
                 if address.get("family") == "inet"
+                and not address["local"].startswith("169.254.")
             ))
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
             pass
@@ -111,7 +112,7 @@ def _is_current(binary: str) -> bool:
         return False
     names = _run(binary, "x509", "-in", str(paths.cert), "-noout", "-ext", "subjectAltName")
     actual = {name.strip() for name in names.replace("IP Address:", "IP:").splitlines()[-1].split(",")}
-    return set(_subject_alt_names().split(",")).issubset(actual)
+    return actual == set(_subject_alt_names().split(","))
 
 
 def _generate(binary: str, *, rotate_ca: bool = False) -> None:

@@ -9,6 +9,7 @@ import logging
 import asyncio
 from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -29,15 +30,28 @@ logging.getLogger("lumina.middleware").setLevel(logging.INFO)
 _startup_time = time.time()
 
 
+UPLINK_MODE_FILE = "data/uplink_mode"
+
+
+def _wifi_uplink_selected() -> bool:
+    """Whether the operator chose a base WiFi network instead of the hotspot."""
+    try:
+        return Path(UPLINK_MODE_FILE).read_text(encoding="utf-8").strip() == "wifi"
+    except OSError:
+        return False
+
+
 def _restore_hotspot() -> None:
     """Re-enable the LuminaHub hotspot AP on startup (Linux only).
 
     ``restore_ssh.sh`` tears the AP down and disables its autoconnect so
     the laptop can join a normal WiFi network; starting the hub service
-    brings the hotspot back so students can reconnect. Runs as root via
-    the systemd unit, so ``nmcli`` works without sudo. Never raises.
+    brings the hotspot back so students can reconnect. When setup_uplink.sh
+    selected a base WiFi uplink, the single WiFi radio is reserved for that
+    client connection instead. Runs as root via the systemd unit, so
+    ``nmcli`` works without sudo. Never raises.
     """
-    if sys.platform != "linux":
+    if sys.platform != "linux" or _wifi_uplink_selected():
         return
     import subprocess
 
