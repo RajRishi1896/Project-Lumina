@@ -24,6 +24,8 @@ After the hotspot starts, the laptop's Wi-Fi card becomes the access point. A la
 
 If the laptop has no Ethernet port, do every internet step first, then start the hotspot last. Remote access will not work until the laptop has internet again.
 
+If the laptop has one WiFi radio and you want the hub on the school's WiFi/router instead of hosting its own hotspot, see [Use the school WiFi/router as the base network](#use-the-school-wifirouter-as-the-base-network) below. Choosing that mode turns the hotspot off because one radio cannot host an access point and join a router at the same time. Ethernet and the hotspot can run together.
+
 ## Step 1: Install Debian 12
 
 Install Debian 12 with:
@@ -245,6 +247,24 @@ The laptop's text console login screen also shows the Wi-Fi name, password, and 
 
 From this point, the laptop's Wi-Fi is the access point. If the laptop was online over Wi-Fi, that internet connection is gone until you stop the hotspot or plug in Ethernet.
 
+### Use the school WiFi/router as the base network
+
+Teachers and students on the same WiFi/router as the hub can open the portal at the hub's router-assigned address, for example `https://192.168.0.42:8000`. Two ways to get there:
+
+- **Ethernet to the router (keeps the hotspot).** Plug the hub into a LAN port on the router. The wired connection uses DHCP automatically, so the router assigns the address. The hotspot on the WiFi radio keeps working at the same time.
+- **Join the school WiFi as the base uplink.** If there is no Ethernet cable, choose a WiFi network as the hub's uplink:
+
+```bash
+cd ~/LuminaHub
+sudo bash ./setup_uplink.sh
+```
+
+The script lists nearby WiFi networks so you can pick one (or pass `--wifi "School WiFi"` directly; set `LUMINA_WIFI_PASSWORD` when running without a terminal). It saves the connection as `LuminaBase`, connects with DHCP, disables the hotspot, and stores the choice in `data/uplink_mode`. The hub reconnects to that WiFi automatically on every boot. Switching back is `sudo bash ./setup_uplink.sh --hotspot`; forcing wired DHCP plus the hotspot is `sudo bash ./setup_uplink.sh --ethernet`.
+
+In both cases the login banner (`/etc/issue`) shows the current router-assigned address, and it updates automatically when NetworkManager reports a new lease (a dispatcher hook refreshes the banner, LAN DNS, and the certificate SANs; the hub restarts only when its certificate gains a new address). Run `sudo bash ./show_hub_info.sh` at any time to print the current addresses. Devices on the router network must trust the hub CA before opening the HTTPS address, exactly as on the hotspot. The hotspot-only address `10.42.0.1:8000` is not reachable from the router network.
+
+To arrange internet access through the router for remote access, see [Step 11](#step-11-optional-remote-access).
+
 ## Step 7: Verify the hub
 
 Go to the install root and check the service and the HTTPS listener:
@@ -291,14 +311,8 @@ sudo bash ./show_hub_info.sh
 1. Open `https://10.42.0.1:8000`.
 2. Sign in as `admin` with the password from Step 4.
    - If you let setup generate it, read it with `sudo cat data/admin_bootstrap_password.txt`.
-3. Change it immediately: open **Settings**, then use the **Change Admin Password** card.
-4. Delete the bootstrap file:
-
-```bash
-sudo rm data/admin_bootstrap_password.txt
-```
-
-5. Create teacher accounts: open **Danger Zone**, then **Manage Teacher Accounts** → **+ Create Teacher**.
+3. Change it immediately: open **Settings**, then use the **Change Admin Password** card. The hub deletes `data/admin_bootstrap_password.txt` when the change succeeds.
+4. Create teacher accounts: open **Danger Zone**, then **Manage Teacher Accounts** → **+ Create Teacher**.
 
 If you forget the admin password later:
 
@@ -369,10 +383,24 @@ Skip this if students only use the hub at school. The hub is complete without it
 
 Remote access needs:
 
-- internet on the laptop, over Ethernet or a second network path
+- internet on the laptop, over Ethernet or the base WiFi/router
 - a Cloudflare account
 - a one-time Worker deployment
 - an admin decision to enable it
+
+**Fast path:** `setup_hub.sh` offers this at the end, or run it directly:
+
+```bash
+sudo bash ./setup_remote.sh
+```
+
+`setup_remote.sh` deploys the Worker, sets `PUBLISH_SECRET`, writes the systemd drop-in with `LUMINA_RENDEZVOUS_URL` and `LUMINA_REMOTE_AUTO_ENABLE=1`, restarts the hub, and waits for the tunnel to report ready. The hub starts the tunnel again on every boot and retries failed tunnels/publishes with backoff when internet returns. If Wrangler is not logged in, the script prints the Cloudflare authorization link and, on a headless SSH session, the `ssh -N -L 8976:127.0.0.1:8976 <user>@<hub-ip>` port-forward to complete the browser callback. To reuse an already deployed Worker instead of deploying from the hub, run:
+
+```bash
+sudo env LUMINA_RENDEZVOUS_URL=https://lumina-rendezvous.<subdomain>.workers.dev bash ./setup_remote.sh
+```
+
+The manual steps below do the same thing piece by piece.
 
 1. On a computer with Node.js, create the Worker's KV namespace and deploy the Worker, following [cloudflare-worker/README.md](../cloudflare-worker/README.md). Note the `https://lumina-rendezvous.<subdomain>.workers.dev` URL. You will set `PUBLISH_SECRET` after step 2.
 2. On the hub, create the identity file if it does not exist yet, then read the publish secret:
@@ -453,7 +481,7 @@ Read the known limits in [README.md](../README.md#remote-access-opt-in). Downloa
 
 ## Re-running setup and updating
 
-- **Repair:** run `sudo bash ./setup_hub.sh` again. It rewrites configuration with the current defaults, keeps the database and TLS material, and does not reset an existing admin password.
+- **Repair:** run `sudo bash ./setup_hub.sh` again. It rewrites configuration with the current defaults, keeps the database and TLS material, and does not reset an existing admin password. It also refreshes `/etc/issue`, the LAN DNS config, and the NetworkManager dispatcher hook from the current addresses.
 - **Update the server code:** make a backup, replace the files, install any new dependencies, and restart:
 
 ```bash
@@ -476,7 +504,10 @@ sudo systemctl restart lumina-hub.service
 | Hub not active | `sudo journalctl -u lumina-hub -n 50 --no-pager`, `tail -50 data/hub.log` | Fix the reported error, then `sudo systemctl restart lumina-hub.service`. |
 | Port 8000 already in use | `sudo ss -tlnp` | Find the process holding :8000; stop it or move it to another port. |
 | Certificate error from `curl` | `timedatectl`, `ls -l data/tls` | Fix the clock. If files are missing, run `venv/bin/python scripts/make_hub_cert.py`. |
-| Hotspot not active | `sudo journalctl -u lumina-hotspot -n 50 --no-pager` | Read the error. Check AP support and `rfkill` first. |
+| Hotspot not active | `cat data/uplink_mode`, `sudo journalctl -u lumina-hotspot -n 50 --no-pager` | Read the error. If `data/uplink_mode` is `wifi`, the hotspot is intentionally off; return with `sudo bash ./setup_uplink.sh --hotspot`. Otherwise check AP support and `rfkill` first. |
+| Base WiFi does not reconnect after reboot | `nmcli connection show --active`, `sudo nmcli connection up LuminaBase` | Re-run `sudo bash ./setup_uplink.sh --wifi "<SSID>"`. Confirm the radio is not blocked with `rfkill list`. |
+| Router-network devices cannot open the portal | `sudo bash ./show_hub_info.sh`, `ip -4 -o addr show`, `sudo ufw status` | Use the router-assigned address shown (not `10.42.0.1`). Confirm the device is on the same router network and trusts the hub CA. |
+| Certificate missing the new router address | `openssl x509 -in data/tls/hub.crt -noout -ext subjectAltName` | `sudo venv/bin/python hub_network.py` renews the leaf from current addresses (CA preserved) and restarts the hub if the certificate changed. |
 | Wi-Fi device is `unmanaged` | `nmcli device status` | Debian's installer may have configured Wi-Fi in `/etc/network/interfaces`. Remove the wlan stanza and restart NetworkManager. |
 | No Wi-Fi device at all | `ip link`, `dmesg` | Install the adapter firmware package (for Intel, `firmware-iwlwifi`), then reboot. |
 | Phone sees Wi-Fi but no page | `sudo systemctl status lumina-hub.service`, `sudo ufw status` | Start the hub, confirm the phone is on `Lumina Hub`, open `https://10.42.0.1:8000`. |
@@ -499,7 +530,8 @@ tail -f data/hub.log
 
 - [ ] `[SUCCESS] HARDENED SETUP COMPLETE!` was printed
 - [ ] `lumina-hub` is active and `/ping` returns `{"status":"pong"}`
-- [ ] `lumina-hotspot` is active and the `Lumina Hub` SSID is visible on a phone
+- [ ] either `lumina-hotspot` is active and the `Lumina Hub` SSID is visible, or a base WiFi/router is connected (`sudo bash ./setup_uplink.sh`) and its assigned address works for teachers
+- [ ] the laptop boot screen shows the current hub address(es)
 - [ ] the admin password was changed and `data/admin_bootstrap_password.txt` was deleted
 - [ ] at least one teacher account exists
 - [ ] `uploads/EduMesh.apk` is downloadable from the welcome page

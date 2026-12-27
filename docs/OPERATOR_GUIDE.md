@@ -121,6 +121,15 @@ playback. Ordinary setup renews the server certificate when its addresses or
 expiry change while preserving this CA. Do not use certificate generation's
 `--force` option unless you intend to rotate the CA and reconnect existing clients.
 
+### Use the school WiFi/router as the base network
+
+If teachers and students are on the school's WiFi/router, the hub can serve the portal on that network too.
+
+- **Ethernet to the router:** plug the hub into a router LAN port. Wired DHCP is automatic and the hotspot stays available.
+- **Join the router's WiFi:** run `sudo bash ./setup_uplink.sh` and pick the network (or `sudo bash ./setup_uplink.sh --wifi "School WiFi"`). Because the laptop has one WiFi radio, this disables the hotspot; the hub reconnects to that WiFi on every boot. Restore the hotspot with `sudo bash ./setup_uplink.sh --hotspot`, or force wired DHCP plus hotspot with `sudo bash ./setup_uplink.sh --ethernet`.
+
+The boot console (`/etc/issue`) shows the hub's current addresses, including the router-assigned IP, and updates automatically when NetworkManager gets a new address. `sudo bash ./show_hub_info.sh` prints the same information. Devices on the router network open `https://<hub-ip>:8000` (not `10.42.0.1`) and must trust the hub CA first.
+
 ---
 
 ## First Login
@@ -130,7 +139,7 @@ The hub comes with a built-in admin account:
 | Field | Value |
 |-------|-------|
 | Username | `admin` |
-| First-run password | The password you supplied to `setup_hub.sh`, or the generated one it printed. It is stored in `data/admin_bootstrap_password.txt` (mode 0600) until you delete it. |
+| First-run password | The password you supplied to `setup_hub.sh`, or the generated one it printed. It is stored in `data/admin_bootstrap_password.txt` (mode 0600) until you change the password in Settings. |
 
 The database seeds this credential on first initialization; later service starts
 do not reset an existing password. Setup prints the generated password once.
@@ -139,8 +148,7 @@ Change it immediately after first login.
 1. Open `https://lumina.hub:8000` on a device that trusts the hub certificate
 2. Log in as `admin` with the password from setup
 3. You will see the teacher/admin dashboard
-4. Open **Settings** in the sidebar and use the **Change Admin Password** card
-5. Delete `data/admin_bootstrap_password.txt` after the change succeeds
+4. Open **Settings** in the sidebar and use the **Change Admin Password** card. The hub deletes `data/admin_bootstrap_password.txt` when the change succeeds.
 
 ### If you forget the admin password
 
@@ -449,6 +457,12 @@ tail -50 data/hub.log
 
 ### Students can't connect to WiFi
 
+**Check whether a base WiFi uplink is selected:**
+```bash
+cat data/uplink_mode
+```
+If it says `wifi`, the hotspot is off on purpose (one radio cannot do both). Check `nmcli connection show --active` and `sudo bash ./show_hub_info.sh`. Switch back with `sudo bash ./setup_uplink.sh --hotspot`.
+
 **Check the hotspot is running:**
 ```bash
 sudo systemctl status lumina-hotspot.service
@@ -468,10 +482,11 @@ If `AP` is not listed, your WiFi adapter does not support hotspot mode. Try a US
 
 ### Students connect but can't reach the hub
 
-1. Make sure they're connected to **Lumina Hub** WiFi (not another network)
-2. Open `https://10.42.0.1:8000` directly. On a device other than the hub, first import `data/tls/hub-ca.crt` from a trusted channel; do not bypass a certificate warning.
+1. Make sure they're connected to **Lumina Hub** WiFi, or—when the hub is on the school router/network—to that same router network
+2. Open the matching address directly: `https://10.42.0.1:8000` on the hotspot, or `https://<hub-ip>:8000` with the router-assigned IP shown at boot / by `sudo bash ./show_hub_info.sh`. On a device other than the hub, first import `data/tls/hub-ca.crt` from a trusted channel; do not bypass a certificate warning.
 3. Check the hub is running: `sudo systemctl status lumina-hub.service`
 4. Check the firewall: `sudo ufw status`: ports 8000 (HTTPS) and 8080 (probes and public CA) must be open
+5. If the router-assigned IP changed and the browser rejects the certificate, run `sudo venv/bin/python hub_network.py` to renew the leaf with current addresses and restart the hub only when the certificate changed
 
 ### The hub is slow or unresponsive
 
@@ -658,6 +673,9 @@ Contact the development team if:
 | Restore backup | `sudo bash ./restore_hub.sh /path/to/selected/backup` |
 | Reset admin password | `sudo bash ./reset_admin.sh` |
 | Show hub URL + QR | `sudo bash ./show_hub_info.sh` |
+| Choose base WiFi/router uplink | `sudo bash ./setup_uplink.sh` |
+| Restore hotspot mode | `sudo bash ./setup_uplink.sh --hotspot` |
+| Refresh banner, DNS, cert | `sudo venv/bin/python hub_network.py` |
 | Re-provision | `sudo bash ./setup_hub.sh` |
 | Hub URL (local) | `https://10.42.0.1:8000` |
 | Hub URL (DNS) | `https://lumina.hub:8000` |
