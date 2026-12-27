@@ -1,6 +1,12 @@
-# === Environment ===
+# === Environment and signing secrets ===
 .env
 .env.*
+*.jks
+*.keystore
+key.properties
+.wrangler/
+.dev.vars
+.dev.vars.*
 
 # === Build & Tool Artifacts ===
 **/analysis.txt
