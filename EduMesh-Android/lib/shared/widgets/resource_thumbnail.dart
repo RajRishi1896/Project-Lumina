@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,53 @@ import '../../core/constants/lumina_colors.dart';
 import '../../core/models/resource_model.dart';
 import '../../core/network/api_client.dart';
 import '../../core/utils/file_utils.dart';
+
+/// Bounded in-memory cache for thumbnail bytes, shared by every feed card.
+///
+/// List items are disposed when they scroll off-screen. Without this cache
+/// each remount re-downloads and re-decodes the same image; concurrent cards
+/// for one resource also share a single in-flight request.
+class _ThumbnailCache {
+  static const int _maxEntries = 64;
+  static final LinkedHashMap<String, Uint8List> _bytes = LinkedHashMap();
+  static final Map<String, Future<Uint8List?>> _inFlight = {};
+
+  static Uint8List? peek(String id) {
+    final bytes = _bytes.remove(id);
+    if (bytes == null) return null;
+    _bytes[id] = bytes;
+    return bytes;
+  }
+
+  static Future<Uint8List?> load(String id) {
+    final cached = peek(id);
+    if (cached != null) return Future.value(cached);
+    final pending = _inFlight[id];
+    if (pending != null) return pending;
+    final future = _fetch(id).whenComplete(() {
+      _inFlight.remove(id);
+    });
+    _inFlight[id] = future;
+    return future;
+  }
+
+  static Future<Uint8List?> _fetch(String id) async {
+    try {
+      final resp = await ApiClient.getBinary('/api/thumbnail/$id')
+          .timeout(const Duration(seconds: 8));
+      final bytes = resp.data;
+      if (bytes == null || bytes.isEmpty) return null;
+      _bytes.remove(id);
+      _bytes[id] = bytes;
+      while (_bytes.length > _maxEntries) {
+        _bytes.remove(_bytes.keys.first);
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+}
 
 /// A thumbnail image for a [ResourceModel].
 ///
@@ -42,24 +90,33 @@ class _ResourceThumbnailState extends State<ResourceThumbnail> {
   ResourceModel get resource => widget.resource;
   double get size => widget.size;
 
-  late final Future<Uint8List?> _thumbFuture = _loadThumb();
+  Uint8List? _bytes;
+  int _loadGeneration = 0;
 
-  /// Fetches the thumbnail bytes through the pinned-CA Dio client.
-  ///
-  /// Image.network cannot be used: the platform HTTP client does not trust
-  /// the hub's private CA, so on a pinned TLS hub every thumbnail silently
-  /// never loaded and always fell back to the icon.
-  Future<Uint8List?> _loadThumb() async {
-    if (resource.id.isEmpty) return null;
-    try {
-      final resp = await ApiClient.getBinary('/api/thumbnail/${resource.id}')
-          .timeout(const Duration(seconds: 8));
-      final bytes = resp.data;
-      if (bytes == null || bytes.isEmpty) return null;
-      return bytes;
-    } catch (_) {
-      return null;
-    }
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ResourceThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.resource.id != widget.resource.id) _load();
+  }
+
+  /// Uses cached bytes synchronously on a cache hit so a remounted card paints
+  /// immediately; on a miss the static fallback stays visible until bytes land.
+  void _load() {
+    final id = resource.id;
+    final generation = ++_loadGeneration;
+    _bytes = id.isEmpty ? null : _ThumbnailCache.peek(id);
+    if (id.isEmpty || _bytes != null) return;
+    _ThumbnailCache.load(id).then((bytes) {
+      if (!mounted || generation != _loadGeneration) return;
+      if (bytes == null || bytes.isEmpty) return;
+      setState(() => _bytes = bytes);
+    });
   }
 
   @override
@@ -76,29 +133,19 @@ class _ResourceThumbnailState extends State<ResourceThumbnail> {
   }
 
   Widget _buildContent(BuildContext context, ColorScheme cs) {
+    final bytes = _bytes;
+    if (bytes != null) {
+      return Image.memory(
+        bytes,
+        fit: BoxFit.cover,
+        semanticLabel: resource.title,
+        cacheWidth: (size * MediaQuery.of(context).devicePixelRatio).round(),
+        cacheHeight: (size * MediaQuery.of(context).devicePixelRatio).round(),
+        gaplessPlayback: true,
+      );
+    }
     final l10n = AppLocalizations.of(context)!;
-    final fallback = _buildFallbackIcon(context, cs, l10n);
-    if (resource.id.isEmpty) return fallback;
-    return FutureBuilder<Uint8List?>(
-      future: _thumbFuture,
-      builder: (context, snapshot) {
-        if (snapshot.hasData && snapshot.data != null) {
-          return Image.memory(
-            snapshot.data!,
-            fit: BoxFit.cover,
-            semanticLabel: resource.title,
-            cacheWidth: (size * MediaQuery.of(context).devicePixelRatio).round(),
-            cacheHeight: (size * MediaQuery.of(context).devicePixelRatio).round(),
-            gaplessPlayback: true,
-          );
-        }
-        if (snapshot.hasError) return fallback;
-        return Container(
-          color: cs.surfaceContainerHighest,
-          child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        );
-      },
-    );
+    return _buildFallbackIcon(context, cs, l10n);
   }
 
   Widget _buildFallbackIcon(BuildContext context, ColorScheme cs, AppLocalizations l10n) {
