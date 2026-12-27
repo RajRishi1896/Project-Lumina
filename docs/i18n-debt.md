@@ -1,19 +1,19 @@
 # i18n Translation Debt Tracker
 
-Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing or need translation review. The last full value audit was 2026-09-16. Locale-key parity was checked on 2026-10-17: 785 web keys and 431 Flutter keys matched in all five non-English locales. Re-checked 2026-11-12: 785 web keys unchanged; 435 Flutter keys (1 new) matched in all five non-English locales. No full translation-quality audit was performed. Non-English values for seven web keys and 42 ARB keys are machine-drafted and await native-speaker review.
+Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing or need translation review. The last full value audit was 2026-09-16. Locale-key parity was checked on 2026-10-17: 785 web keys and 431 Flutter keys matched in all five non-English locales. Re-checked 2026-11-12: 785 web keys unchanged; 435 Flutter keys (1 new) matched in all five non-English locales. Re-checked 2026-12-07: 802 web keys (17 new first-run checklist keys); 446 Flutter keys (the 435 figure in earlier notes was stale). A repair pass the same day rewrote 47 corrupted or stale web values across 19 keys in five locales (student-guide bodies, delete confirmations, empty states); those are machine-assisted drafts awaiting native-speaker review. No full translation-quality audit was performed. Non-English values for 43 web keys and 42 ARB keys are machine-drafted and await native-speaker review.
 
 ## Summary
 
 | Surface | Key count | Debt |
 |----------|-----------|-------|
-| Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 785 each | 0 missing; `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, the two admin re-enable messages, and `flashcards.deck_deleted` have non-English drafts pending native-speaker review; 12 French teacher-portal keys are identical-by-language (see below) |
-| Flutter (`app_xx.arb`: en, hi, kn, fr, ta, te) | 435 each | 0 missing; 42 keys per language are machine-assisted drafts pending native-speaker review |
+| Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 802 each | 0 missing; 43 keys have drafts pending review: `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, the two admin re-enable messages, `flashcards.deck_deleted`, the 17 `setup.*` checklist keys, plus 19 keys repaired on 2026-12-07 (47 values: `sg.*` guide bodies, delete/transfer confirmations, empty states); 12 French teacher-portal keys are identical-by-language (see below) |
+| Flutter (`app_xx.arb`: en, hi, kn, fr, ta, te) | 446 each | 0 missing; 42 keys per language are machine-assisted drafts pending native-speaker review |
 
 ---
 
 ## Web JSON (static/lang/*.json): PARTIAL
 
-All 785 web keys were present in all 6 files in the 2026-10-17 parity check. Values intentionally identical to English:
+All 802 web keys were present in all 6 files in the 2026-12-07 parity check. Values intentionally identical to English:
 
 | Category | Examples |
 |----------|----------|
@@ -36,8 +36,11 @@ All 785 web keys were present in all 6 files in the 2026-10-17 parity check. Val
 | 5 | `welcome.guide.getting_started_body` | Welcome guide (student certificate and warning instructions) | hi, kn, fr, ta, te (instructions corrected; machine-drafted, review pending) |
 | 6 | `welcome.guide.troubleshooting_body` | Welcome guide troubleshooting (HTTPS and app-slow guidance) | hi, kn, fr, ta, te (instructions corrected; machine-drafted, review pending) |
 | 7 | `flashcards.deck_deleted` | Teacher flashcard library (notice after deleting a deck) | hi, kn, fr, ta, te (machine-drafted, review pending; local `development` branch, no PR) |
+| 8 | `setup.*` (17 keys) | Admin dashboard first-run checklist (title, progress, four steps, button labels, screen-reader done status) | hi, kn, fr, ta, te (machine-drafted 2026-12-06, review pending; local `development` branch, no PR) |
 
-Total outstanding: 7 keys × 5 languages = 35 unreviewed draft values. (The 12 French teacher-portal keys previously listed here are spelled identically in French and moved to the intentional list above.)
+| 9 | `sg.browse_body`, `sg.download_body`, `sg.flash_body`, `sg.quiz_body`, `sg.profile_body`, `sg.tips_body`, `sg.profile_title`, `sg.back`, `sg.lang_aria`, `content.topics_delete_confirm`, `danger.confirm.delete_subject`, `danger.confirm.delete_grade`, `danger.confirm.force_reset_student`, `students_none_registered`, `danger.transfer.select_target`, `courses.empty`, `content.notif.pwd_updated`, `danger.error.grade_create_failed`, `error_access_denied_message` (19 keys) | Student guide bodies, delete/transfer confirmations, empty states | hi, kn, fr, ta, te (47 values repaired 2026-12-07: removed mojibake, foreign-script contamination, truncated sentences, stale wording; machine-assisted rewrite, review pending; local `development` branch, no PR) |
+
+Total outstanding: 24 keys × 5 languages = 120 draft values from earlier batches, plus 47 repaired values across 19 keys (2026-12-07) = 167 unreviewed draft values. (The 12 French teacher-portal keys previously listed here are spelled identically in French and moved to the intentional list above.)
 
 **Note:** resource upload language metadata accepts only `en`, `hi`, `kn`, `fr` — Tamil/Telugu UI exists but is not yet an upload language option. API error strings remain English-only.
 
@@ -45,7 +48,7 @@ Total outstanding: 7 keys × 5 languages = 35 unreviewed draft values. (The 12 F
 
 ## Flutter ARB (app_hi/kn/fr/ta/te.arb): 42 MT drafts pending native review
 
-The 42 keys below were added to all 6 ARB files. The 2026-11-12 parity check found 435 keys in each file.
+The 42 keys below were added to all 6 ARB files. The 2026-12-07 parity check found 446 keys in each file.
 English is the source; hi/kn/fr/ta/te values are careful machine-assisted drafts flagged
 with `"x_machine_translated": true` inside each `@key` block of the non-English files.
 The original 19 (flashcard review, deck editor, first-login tour, added 2026-08-21) are
@@ -113,3 +116,6 @@ Total outstanding: 42 keys × 5 languages = 210 draft values.
 - 2026-09-17: parity re-verified pre-push (782 web keys, 428 ARB keys, all locales match).
 - 2026-11-09: audit-fix batch added `snackbarSaveFailed`, `downloadCountCompleteNotificationBody`, `downloadCountFailedNotificationBody` (machine-drafted, flagged, review pending) to all six ARB files; parity now 785 web / 434 ARB across all six. ta/te still lack `@`-metadata blocks for most older keys (pre-existing; key parity unaffected).
 - 2026-11-12: forced-sign-out fix added `sessionEndedNotice` (machine-drafted, flagged, review pending) to all six ARB files; parity now 785 web / 435 ARB across all six.
+- 2026-12-06: first-run dashboard checklist added 16 `setup.*` keys to all six web JSON files; parity now 801 web / 435 ARB across all six. Non-English values are machine drafts awaiting native-speaker review.
+- 2026-12-07: the checklist gained `setup.step_done`, a screen-reader status for completed steps, in all six web JSON files; parity now 802 web across all six. Flutter ARB key count re-measured at 446 (previously recorded as 435); all six locales match.
+- 2026-12-07: web repair pass rewrote 47 corrupted or stale values across 19 keys in hi/kn/fr/ta/te. Removed mojibake (Tamil `sg.browse_body`), foreign-script contamination (Telugu `sg.*` bodies carried Kannada/Malayalam/Sinhala characters), Devanagari danda in Kannada `sg.*` bodies, truncated confirmations and empty states (Tamil and Telugu), and stale student-guide copy that no longer matched the English source. Parity unchanged at 802 web keys; the repaired values are machine-assisted drafts pending native review.

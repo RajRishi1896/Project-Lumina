@@ -97,6 +97,7 @@
             } catch(e) { console.error('renderSgGuide error:', e); }
         }
 
+        document.addEventListener('languageChanged', renderSgGuide);
         loadTranslations(currentLang).then(function(){ renderSgGuide(); }).catch(function(){ renderSgGuide(); });
     </script>
 </body>
