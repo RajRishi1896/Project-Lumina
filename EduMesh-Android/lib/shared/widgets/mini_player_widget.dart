@@ -81,29 +81,15 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
   }
 
   Widget _buildOverlay(BuildContext context) {
+    // Only structural mini-player changes rebuild the overlay. Position ticks
+    // rebuild the tiny progress/play leaves below, never the VideoPlayer.
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        _ctrl,
-        if (_ctrl.videoController != null) _ctrl.videoController!,
-      ]),
+      listenable: _ctrl,
       builder: (context, _) {
         if (_ctrl.isQuizActive || !_ctrl.isActive) {
           return const SizedBox.shrink();
         }
         final vc = _ctrl.videoController;
-        bool canShow;
-        double ar;
-        try {
-          canShow =
-              vc != null && vc.value.isInitialized && !vc.value.hasError;
-          ar = (canShow &&
-                  vc.value.aspectRatio > 0 &&
-                  vc.value.aspectRatio.isFinite)
-              ? vc.value.aspectRatio
-              : 16 / 9;
-        } catch (_) {
-          return const SizedBox.shrink();
-        }
         final cs = Theme.of(context).colorScheme;
         final l10n = AppLocalizations.of(context)!;
         final screen = MediaQuery.of(context).size;
@@ -171,9 +157,12 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
                 ],
               ),
               clipBehavior: Clip.antiAlias,
-              child: isExpanded
-                  ? _buildExpanded(vc, canShow, ar, cs, l10n)
-                  : _buildCollapsed(vc, canShow, ar, cs, l10n),
+              child: Material(
+                type: MaterialType.transparency,
+                child: isExpanded
+                    ? _buildExpanded(vc, cs, l10n)
+                    : _buildCollapsed(vc, cs, l10n),
+              ),
             ),
           ),
         );
@@ -183,24 +172,10 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
 
   Widget _buildCollapsed(
     VideoPlayerController? vc,
-    bool canShow,
-    double ar,
     ColorScheme cs,
     AppLocalizations l10n,
   ) {
     final tt = Theme.of(context).textTheme;
-    Duration dur;
-    Duration pos;
-    try {
-      dur = vc?.value.duration ?? Duration.zero;
-      pos = vc?.value.position ?? Duration.zero;
-    } catch (_) {
-      dur = Duration.zero;
-      pos = Duration.zero;
-    }
-    final progress = dur.inMilliseconds > 0
-        ? pos.inMilliseconds / dur.inMilliseconds
-        : 0.0;
 
     return Semantics(
       label: l10n.semanticsCloseMiniPlayer,
@@ -213,18 +188,21 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
                 // Thumbnail
                 SizedBox(
                   width: 96,
-                  child: AspectRatio(
-                    aspectRatio: ar,
-                    child: canShow
-                        ? VideoPlayer(vc!)
-                        : Container(
-                            color: cs.surfaceContainerHigh,
-                            child: Icon(
-                              Icons.play_circle_fill,
-                              color: cs.onSurfaceVariant,
-                              size: 28,
+                  child: _MiniVideoSurface(
+                    controller: vc,
+                    builder: (context, canShow, ar) => AspectRatio(
+                      aspectRatio: ar,
+                      child: canShow
+                          ? VideoPlayer(vc!)
+                          : Container(
+                              color: cs.surfaceContainerHigh,
+                              child: Icon(
+                                Icons.play_circle_fill,
+                                color: cs.onSurfaceVariant,
+                                size: 28,
+                              ),
                             ),
-                          ),
+                    ),
                   ),
                 ),
                 // Title
@@ -255,11 +233,11 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
                     },
                     child: Padding(
                       padding: const EdgeInsets.all(AppSpacing.sm),
-                      child: Icon(
-                        vc != null && vc.value.isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: cs.onSurface,
+                      child: _playPauseIcon(
+                        vc,
+                        cs,
+                        playing: Icons.pause_rounded,
+                        paused: Icons.play_arrow_rounded,
                         size: 24,
                       ),
                     ),
@@ -285,12 +263,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
             ),
           ),
           // Thin progress bar
-          LinearProgressIndicator(
-            value: progress.clamp(0.0, 1.0),
-            minHeight: 2,
-            backgroundColor: cs.outlineVariant,
-            valueColor: AlwaysStoppedAnimation<Color>(cs.primary),
-          ),
+          _buildCollapsedProgress(vc, cs),
         ],
       ),
     );
@@ -298,21 +271,10 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
 
   Widget _buildExpanded(
     VideoPlayerController? vc,
-    bool canShow,
-    double ar,
     ColorScheme cs,
     AppLocalizations l10n,
   ) {
     final tt = Theme.of(context).textTheme;
-    Duration dur;
-    Duration pos;
-    try {
-      dur = vc?.value.duration ?? Duration.zero;
-      pos = vc?.value.position ?? Duration.zero;
-    } catch (_) {
-      dur = Duration.zero;
-      pos = Duration.zero;
-    }
 
     return Column(
       children: [
@@ -332,20 +294,23 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
         Expanded(
           child: GestureDetector(
             onTap: _reopenFullscreen,
-            child: canShow
-                ? Center(
-                    child: AspectRatio(
-                      aspectRatio: ar,
-                      child: VideoPlayer(vc!),
+            child: _MiniVideoSurface(
+              controller: vc,
+              builder: (context, canShow, ar) => canShow
+                  ? Center(
+                      child: AspectRatio(
+                        aspectRatio: ar,
+                        child: VideoPlayer(vc!),
+                      ),
+                    )
+                  : Center(
+                      child: Icon(
+                        Icons.play_circle_fill,
+                        color: cs.onSurfaceVariant,
+                        size: 48,
+                      ),
                     ),
-                  )
-                : Center(
-                    child: Icon(
-                      Icons.play_circle_fill,
-                      color: cs.onSurfaceVariant,
-                      size: 48,
-                    ),
-                  ),
+            ),
           ),
         ),
         // Title + Close
@@ -388,31 +353,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
         // Seek bar
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 2,
-              thumbShape:
-                  const RoundSliderThumbShape(enabledThumbRadius: 5),
-              overlayShape:
-                  const RoundSliderOverlayShape(overlayRadius: 12),
-              activeTrackColor: cs.primary,
-              inactiveTrackColor: cs.outlineVariant,
-              thumbColor: cs.primary,
-            ),
-            child: Slider(
-              value: dur.inMilliseconds > 0
-                  ? pos.inMilliseconds
-                      .toDouble()
-                      .clamp(0.0, dur.inMilliseconds.toDouble())
-                  : 0.0,
-              max: dur.inMilliseconds > 0
-                  ? dur.inMilliseconds.toDouble()
-                  : 1.0,
-              onChanged: (val) {
-                vc?.seekTo(Duration(milliseconds: val.toInt()));
-              },
-            ),
-          ),
+          child: _buildExpandedSlider(vc, cs),
         ),
         // Controls row
         Padding(
@@ -437,12 +378,15 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
                 },
               ),
               _controlButton(
-                icon: vc != null && vc.value.isPlaying
-                    ? Icons.pause_circle_filled
-                    : Icons.play_circle_filled,
+                child: _playPauseIcon(
+                  vc,
+                  cs,
+                  playing: Icons.pause_circle_filled,
+                  paused: Icons.play_circle_filled,
+                  size: 40,
+                ),
                 label: l10n.semanticsTogglePlay,
                 cs: cs,
-                size: 40,
                 onTap: () {
                   if (vc == null) return;
                   vc.value.isPlaying ? vc.pause() : vc.play();
@@ -460,11 +404,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
                 },
               ),
               const SizedBox(width: AppSpacing.sm),
-              Text(
-                '${_fmt(pos)} / ${_fmt(dur)}',
-                style:
-                    tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
+              _buildExpandedTime(vc, tt, cs),
               const Spacer(),
               _controlButton(
                 icon: Icons.fullscreen,
@@ -479,8 +419,105 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
     );
   }
 
+  Widget _playPauseIcon(
+    VideoPlayerController? vc,
+    ColorScheme cs, {
+    required IconData playing,
+    required IconData paused,
+    required double size,
+  }) {
+    if (vc == null) return Icon(paused, color: cs.onSurface, size: size);
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: vc,
+      builder: (_, value, __) => Icon(
+        value.isPlaying ? playing : paused,
+        color: cs.onSurface,
+        size: size,
+      ),
+    );
+  }
+
+  Widget _buildCollapsedProgress(VideoPlayerController? vc, ColorScheme cs) {
+    if (vc == null) {
+      return LinearProgressIndicator(
+        value: 0,
+        minHeight: 2,
+        backgroundColor: cs.outlineVariant,
+        valueColor: AlwaysStoppedAnimation<Color>(cs.primary),
+      );
+    }
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: vc,
+      builder: (_, value, __) {
+        final durMs = value.duration.inMilliseconds;
+        final progress = durMs > 0
+            ? (value.position.inMilliseconds / durMs).clamp(0.0, 1.0)
+            : 0.0;
+        return LinearProgressIndicator(
+          value: progress,
+          minHeight: 2,
+          backgroundColor: cs.outlineVariant,
+          valueColor: AlwaysStoppedAnimation<Color>(cs.primary),
+        );
+      },
+    );
+  }
+
+  Widget _buildExpandedSlider(VideoPlayerController? vc, ColorScheme cs) {
+    Widget buildSlider(Duration position, Duration duration) {
+      final durMs = duration.inMilliseconds;
+      return SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 2,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+          activeTrackColor: cs.primary,
+          inactiveTrackColor: cs.outlineVariant,
+          thumbColor: cs.primary,
+        ),
+        child: Slider(
+          value: durMs > 0
+              ? position.inMilliseconds
+                  .toDouble()
+                  .clamp(0.0, durMs.toDouble())
+              : 0.0,
+          max: durMs > 0 ? durMs.toDouble() : 1.0,
+          onChanged: vc == null
+              ? null
+              : (val) => vc.seekTo(Duration(milliseconds: val.toInt())),
+        ),
+      );
+    }
+
+    if (vc == null) return buildSlider(Duration.zero, Duration.zero);
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: vc,
+      builder: (_, value, __) => buildSlider(value.position, value.duration),
+    );
+  }
+
+  Widget _buildExpandedTime(
+    VideoPlayerController? vc,
+    TextTheme tt,
+    ColorScheme cs,
+  ) {
+    final style = tt.labelSmall?.copyWith(color: cs.onSurfaceVariant);
+    if (vc == null) {
+      return Text('${_fmt(Duration.zero)} / ${_fmt(Duration.zero)}',
+          style: style);
+    }
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: vc,
+      builder: (_, value, __) => Text(
+        '${_fmt(value.position)} / ${_fmt(value.duration)}',
+        style: style,
+      ),
+    );
+  }
+
   Widget _controlButton({
-    required IconData icon,
+    IconData? icon,
+    Widget? child,
     required String label,
     required ColorScheme cs,
     required VoidCallback onTap,
@@ -493,7 +530,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.sm),
-          child: Icon(icon, color: cs.onSurface, size: size),
+          child: child ?? Icon(icon, color: cs.onSurface, size: size),
         ),
       ),
     );
@@ -504,4 +541,83 @@ class _MiniPlayerOverlayState extends State<MiniPlayerWidget> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _attach());
     return const SizedBox.shrink();
   }
+}
+
+/// Rebuilds only when a video's showable state or aspect ratio changes, not on
+/// position ticks. Keeps the overlay from rebuilding the surface every tick.
+class _MiniVideoSurface extends StatefulWidget {
+  const _MiniVideoSurface({required this.controller, required this.builder});
+
+  final VideoPlayerController? controller;
+  final Widget Function(
+    BuildContext context,
+    bool canShow,
+    double aspectRatio,
+  ) builder;
+
+  @override
+  State<_MiniVideoSurface> createState() => _MiniVideoSurfaceState();
+}
+
+class _MiniVideoSurfaceState extends State<_MiniVideoSurface> {
+  bool _canShow = false;
+  double _aspectRatio = 16 / 9;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?.addListener(_onControllerChanged);
+    final value = _read();
+    _canShow = value.canShow;
+    _aspectRatio = value.aspectRatio;
+  }
+
+  @override
+  void didUpdateWidget(covariant _MiniVideoSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.controller, widget.controller)) return;
+    oldWidget.controller?.removeListener(_onControllerChanged);
+    widget.controller?.addListener(_onControllerChanged);
+    final value = _read();
+    _canShow = value.canShow;
+    _aspectRatio = value.aspectRatio;
+  }
+
+  @override
+  void dispose() {
+    widget.controller?.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  ({bool canShow, double aspectRatio}) _read() {
+    try {
+      final vc = widget.controller;
+      if (vc == null) return (canShow: false, aspectRatio: 16 / 9);
+      final value = vc.value;
+      final canShow = value.isInitialized && !value.hasError;
+      final raw = value.aspectRatio;
+      return (
+        canShow: canShow,
+        aspectRatio: canShow && raw > 0 && raw.isFinite ? raw : 16 / 9,
+      );
+    } catch (_) {
+      return (canShow: false, aspectRatio: 16 / 9);
+    }
+  }
+
+  void _onControllerChanged() {
+    final value = _read();
+    if (!mounted ||
+        (value.canShow == _canShow && value.aspectRatio == _aspectRatio)) {
+      return;
+    }
+    setState(() {
+      _canShow = value.canShow;
+      _aspectRatio = value.aspectRatio;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _canShow, _aspectRatio);
 }
