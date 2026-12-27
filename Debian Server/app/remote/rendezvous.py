@@ -44,6 +44,8 @@ def _request(method: str, path: str, body: dict | None = None) -> bool:
         headers={
             "Authorization": f"Bearer {identity_data['publish_secret']}",
             "Content-Type": "application/json",
+            # Cloudflare blocks the default Python-urllib User-Agent (error 1010).
+            "User-Agent": "LuminaHub/1.0",
         },
     )
     try:

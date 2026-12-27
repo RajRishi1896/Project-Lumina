@@ -297,6 +297,37 @@ async def test_enable_keeps_the_wan_port_closed_without_public_tls(
     assert state.load()["wan_usable"] is False
 
 
+def test_rendezvous_request_sets_a_user_agent(monkeypatch):
+    """Cloudflare rejects Python-urllib's default User-Agent with HTTP 403."""
+    from app.remote import rendezvous
+
+    captured = {}
+
+    class _Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        return _Response()
+
+    monkeypatch.setenv("LUMINA_RENDEZVOUS_URL", "https://worker.test")
+    monkeypatch.setattr(
+        rendezvous.identity,
+        "load",
+        lambda: {"school_id": "LUMINA-AAAAAAAA", "publish_secret": "secret"},
+    )
+    monkeypatch.setattr(rendezvous.urllib.request, "urlopen", fake_urlopen)
+
+    assert rendezvous._request("PUT", "/publish/LUMINA-AAAAAAAA", {}) is True
+    assert captured["request"].get_header("User-agent") == "LuminaHub/1.0"
+
+
 async def test_p2p_bridge_reaches_routes_without_a_header_token(client):
     state.save(enabled=True)
     from app.api import app
