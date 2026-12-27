@@ -63,7 +63,18 @@ else
 
     if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
         if ! wrangler whoami >/dev/null 2>&1; then
-            echo "Wrangler is not logged in. Complete the one-time browser login..."
+            echo ""
+            echo "[INFO] Cloudflare login required (one time)."
+            echo "  Wrangler prints an authorization link below. Open it in a browser"
+            echo "  and approve access for Project Lumina."
+            if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+                echo "  This host has no desktop browser. The link's callback returns to"
+                echo "  localhost:8976 on the computer that opens it, so first forward"
+                echo "  that port from your computer to this hub:"
+                echo "    ssh -N -L 8976:127.0.0.1:8976 ${SUDO_USER:-$USER}@<this-hub-ip>"
+                echo "  Then open the link on that computer."
+            fi
+            echo ""
             if ! wrangler login; then
                 echo "Error: wrangler login failed." >&2
                 exit 1
