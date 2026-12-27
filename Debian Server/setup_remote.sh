@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Purpose: Enable opt-in remote access by deploying the rendezvous Worker and configuring the hub service.
 # Usage:   sudo bash ./setup_remote.sh
-# Args:    None. Respects LUMINA_RENDEZVOUS_URL and CLOUDFLARE_API_TOKEN when set.
+# Args:    None. Respects LUMINA_RENDEZVOUS_URL, LUMINA_WORKER_DIR,
+#          CLOUDFLARE_API_TOKEN, and CLOUDFLARE_ACCOUNT_ID when set.
 # Idempotent: Yes; reuses existing Worker, KV namespace, secret, and systemd drop-in.
 set -euo pipefail
 
@@ -38,9 +39,20 @@ RENDEZVOUS_URL="$(printf '%s' "$RENDEZVOUS_URL" | sed 's/^[[:space:]]*//; s/[[:s
 if [ -n "$RENDEZVOUS_URL" ]; then
     RENDEZVOUS_URL="${RENDEZVOUS_URL%/}"
 else
-    WORKER_DIR="$HUB_DIR/../cloudflare-worker"
-    if [ ! -d "$WORKER_DIR" ]; then
-        echo "Error: cloudflare-worker directory not found at $WORKER_DIR" >&2
+    WORKER_DIR="${LUMINA_WORKER_DIR:-}"
+    if [ -z "$WORKER_DIR" ]; then
+        for candidate in "$HUB_DIR/cloudflare-worker" "$HUB_DIR/../cloudflare-worker"; do
+            if [ -f "$candidate/wrangler.toml" ]; then
+                WORKER_DIR="$candidate"
+                break
+            fi
+        done
+    fi
+    if [ -z "$WORKER_DIR" ] || [ ! -d "$WORKER_DIR" ]; then
+        echo "Error: cloudflare-worker directory was not found." >&2
+        echo "  Looked in: $HUB_DIR/cloudflare-worker and $HUB_DIR/../cloudflare-worker" >&2
+        echo "  Copy the repo's cloudflare-worker folder into the hub directory," >&2
+        echo "  set LUMINA_WORKER_DIR, or pass LUMINA_RENDEZVOUS_URL to reuse a deployed Worker." >&2
         exit 1
     fi
     WORKER_DIR="$(cd -- "$WORKER_DIR" && pwd)"
@@ -82,11 +94,33 @@ else
         fi
     fi
 
-    cd "$WORKER_DIR"
-    if grep -q 'REPLACE_WITH_KV_NAMESPACE_ID' wrangler.toml \
-        || grep -Eq "^[[:space:]]*id[[:space:]]*=[[:space:]]*(\"\"|'')[[:space:]]*$" wrangler.toml; then
+    WORKER_SRC_DIR="$WORKER_DIR"
+    DEPLOY_DIR="$HUB_DIR/data/cloudflare-worker-deploy"
+    KV_ID_FILE="$HUB_DIR/data/worker_kv_id"
+    mkdir -p "$HUB_DIR/data"
+    rm -rf "$DEPLOY_DIR"
+    mkdir -p "$DEPLOY_DIR"
+    cp -R "$WORKER_SRC_DIR/." "$DEPLOY_DIR/"
+
+    # Keep the KV namespace id in gitignored data/ instead of editing the
+    # tracked wrangler.toml template; deploy from a local copy under data/.
+    KV_ID="$(python3 - "$WORKER_SRC_DIR/wrangler.toml" <<'PY'
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    text = handle.read()
+match = re.search(r'(?m)^[ \t]*id[ \t]*=[ \t]*"([^"]*)"', text)
+kv_id = match.group(1) if match else ""
+print("" if kv_id in ("", "REPLACE_WITH_KV_NAMESPACE_ID") else kv_id)
+PY
+)"
+    if [ -z "$KV_ID" ] && [ -s "$KV_ID_FILE" ]; then
+        KV_ID="$(tr -d '[:space:]' < "$KV_ID_FILE")"
+    fi
+    if [ -z "$KV_ID" ]; then
         echo "Creating Cloudflare KV namespace LUMINA_KV..."
-        if ! KV_OUT="$(wrangler kv namespace create LUMINA_KV 2>&1)"; then
+        if ! KV_OUT="$(cd "$WORKER_SRC_DIR" && wrangler kv namespace create LUMINA_KV 2>&1)"; then
             printf '%s\n' "$KV_OUT" >&2
             echo "Error: wrangler kv namespace create failed." >&2
             exit 1
@@ -107,7 +141,10 @@ print(match.group(1) if match else "")
             echo "Error: could not parse the KV namespace id from wrangler output." >&2
             exit 1
         fi
-        python3 - "$WORKER_DIR/wrangler.toml" "$KV_ID" <<'PY'
+        ( umask 077; printf '%s\n' "$KV_ID" > "$KV_ID_FILE" )
+    fi
+
+    python3 - "$DEPLOY_DIR/wrangler.toml" "$KV_ID" <<'PY'
 import re
 import sys
 
@@ -125,8 +162,8 @@ if count == 0:
 with open(path, "w", encoding="utf-8") as handle:
     handle.write(updated)
 PY
-    fi
 
+    cd "$DEPLOY_DIR"
     echo "Uploading PUBLISH_SECRET to the Worker..."
     if ! SECRET_OUT="$(printf '%s' "$PUBLISH_SECRET" | wrangler secret put PUBLISH_SECRET 2>&1)"; then
         printf '%s\n' "$SECRET_OUT" >&2
