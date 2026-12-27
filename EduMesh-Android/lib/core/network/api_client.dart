@@ -508,17 +508,27 @@ class ApiClient {
               ResourceRecordQuery.addressIPv4(srv.target))
           .timeout(const Duration(seconds: 4))
           .toList();
-      if (ips.isEmpty) return null;
-      final best = ips.firstWhere(
-        (r) => !r.address.isLinkLocal,
-        orElse: () => ips.first,
-      );
-      return 'https://${best.address.address}:$_hubPort';
+      final host = selectHubAddress(ips.map((r) => r.address));
+      return host == null ? null : 'https://$host:$_hubPort';
     } catch (_) {
       return null;
     } finally {
       client.stop();
     }
+  }
+
+  /// Picks the IPv4 address the hub serves HTTPS on.
+  ///
+  /// The server listens on IPv4 only, and an unbracketed IPv6 address would
+  /// produce an invalid URL, so AAAA records are skipped.
+  @visibleForTesting
+  static String? selectHubAddress(Iterable<InternetAddress> addresses) {
+    for (final address in addresses) {
+      if (address.type == InternetAddressType.IPv4 && !address.isLinkLocal) {
+        return address.address;
+      }
+    }
+    return null;
   }
 
   static Future<void> _doInitialize() async {
