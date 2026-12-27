@@ -107,6 +107,15 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// Release ships ARM only (target phones); flutter_webrtc's AAR otherwise packs
+// x86/x86_64 libjingle (~15 MB) that pushes the APK past the 25 MB budget.
+// Debug keeps x86_64 for the emulator.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll("lib/x86/**", "lib/x86_64/**")
+    }
+}
+
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
