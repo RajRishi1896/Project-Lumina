@@ -1,6 +1,7 @@
 """Password management routes: change, force-change, and admin reset."""
 import asyncio
 import logging
+import os
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.async_db import db_exec, db_fetch_one
 from app.models import StatusResponse, PasswordResetRequest, TeacherChangePasswordRequest, TeacherForceChangePasswordRequest
@@ -13,7 +14,7 @@ router = APIRouter()
 
 @router.post("/teacher/change-password", response_model=StatusResponse,
              summary="Change password",
-             description="Changes the authenticated teacher's password after verifying the current password.",
+             description="Changes the authenticated teacher's or admin's password after verifying the current password.",
              tags=["Teacher"],
              responses={400: {"description": "Incorrect password, weak password, or update failed"}, 401: {"description": "Unauthorized"}, 422: {"description": "Missing or invalid request fields"}})
 async def change_password(data: TeacherChangePasswordRequest, teacher_user: str = Depends(verify_teacher)):
@@ -25,11 +26,9 @@ async def change_password(data: TeacherChangePasswordRequest, teacher_user: str 
     Returns:
         Status dict indicating success.
     Raises:
-        HTTPException 400: If current password is incorrect or new password is weak,
-            or if the user is the default admin.
+        HTTPException 400: If the current password is incorrect or the new password
+            is too weak.
     """
-    if teacher_user == "admin":
-        raise HTTPException(status_code=400, detail="Cannot change the default admin password.")  # i18n: user-facing error message
     row = await db_fetch_one("SELECT hashed_password FROM users WHERE username = ?", (teacher_user,))
     if not row or not await asyncio.to_thread(verify_password, data.old_password, row[0]):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Incorrect current password.")  # i18n: user-facing error message
@@ -38,6 +37,14 @@ async def change_password(data: TeacherChangePasswordRequest, teacher_user: str 
         raise HTTPException(status_code=400, detail=msg)  # i18n: msg is from validate_password_strength(); user-facing
     new_hash = await asyncio.to_thread(hash_password, data.new_password)
     await db_exec("UPDATE users SET hashed_password = ?, reset_required = 0 WHERE username = ?", (new_hash, teacher_user))
+    if teacher_user == "admin":
+        # The password printed at setup no longer works; delete the plaintext
+        # copy the installer left on disk.
+        from app.database import BOOTSTRAP_PASSWORD_FILE
+        try:
+            await asyncio.to_thread(os.remove, BOOTSTRAP_PASSWORD_FILE)
+        except OSError:
+            pass
     await invalidate_tokens_for_user(teacher_user)
     await audit(action=Action.CHANGE_PASSWORD, username=teacher_user, resource_type="account",
                 severity="notice")

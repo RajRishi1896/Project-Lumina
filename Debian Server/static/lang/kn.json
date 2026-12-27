@@ -783,5 +783,22 @@
   "sg.subtitle": "Project Lumina ಆ್ಯಪ್ ಬಳಕೆಯ ಸಂಪೂರ್ಣ ಕ್ರ್ಯಾಶ್ ಕೋರ್ಸ್.",
   "sg.quiz_title": "ಕ್ವಿಜ್",
   "sg.app_title": "Project Lumina ಎಂದರೇನು?",
-  "sg.tips_title": "ಅಧ್ಯಯನ ಸಲಹೆಗಳು"
+  "sg.tips_title": "ಅಧ್ಯಯನ ಸಲಹೆಗಳು",
+  "setup.title": "ನಿಮ್ಮ ಹಬ್ ಸೆಟಪ್ ಪೂರ್ಣಗೊಳಿಸಿ",
+  "setup.intro": "ನಾಲ್ಕು ಸಣ್ಣ ಹೆಜ್ಜೆಗಳು. ಮುಗಿದಾಗ ಪ್ರತಿ ಹೆಜ್ಜೆಗೆ ಟಿಕ್ ಸಿಗುತ್ತದೆ.",
+  "setup.hide": "ಮರೆಮಾಡಿ",
+  "setup.progress": "{total} ರಲ್ಲಿ {done} ಮುಗಿದಿದೆ",
+  "setup.step_done": "ಮುಗಿದಿದೆ",
+  "setup.step_password_title": "ಸೆಟಪ್ ಪಾಸ್‌ವರ್ಡ್ ಬದಲಿಸಿ",
+  "setup.step_password_body": "ಇನ್‌ಸ್ಟಾಲರ್ ತೋರಿಸಿದ ಪಾಸ್‌ವರ್ಡ್‌ನಿಂದ ಸೈನ್ ಇನ್ ಆಗಿದ್ದೀರಿ. ವಿದ್ಯಾರ್ಥಿಗಳು ಬರುವ ಮೊದಲು ನಿಮ್ಮದೇ ಪಾಸ್‌ವರ್ಡ್ ಹಾಕಿ.",
+  "setup.step_password_cta": "ಸೆಟ್ಟಿಂಗ್ಸ್ ತೆರೆಯಿರಿ",
+  "setup.step_teacher_title": "ಒಂದು ಶಿಕ್ಷಕ ಖಾತೆ ಸೇರಿಸಿ",
+  "setup.step_teacher_body": "ಶಿಕ್ಷಕರು ವಿಷಯ ಸೇರಿಸುತ್ತಾರೆ ಮತ್ತು ವಿದ್ಯಾರ್ಥಿಗಳನ್ನು ನೋಡಿಕೊಳ್ಳುತ್ತಾರೆ. ಪ್ರತಿಯೊಬ್ಬರಿಗೂ ಪ್ರತ್ಯೇಕ ಲಾಗಿನ್ ಇರುತ್ತದೆ.",
+  "setup.step_teacher_cta": "ಶಿಕ್ಷಕ ಸೇರಿಸಿ",
+  "setup.step_content_title": "ನಿಮ್ಮ ಮೊದಲ ಸಂಪನ್ಮೂಲ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ",
+  "setup.step_content_body": "ಪಠ್ಯಪುಸ್ತಕ, ವೀಡಿಯೊ, ಟಿಪ್ಪಣಿಗಳು ಅಥವಾ ಹಿಂದಿನ ಪ್ರಶ್ನೆಪತ್ರಿಕೆ. ಅಪ್‌ಲೋಡ್ ಆದ ತಕ್ಷಣ ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಕಾಣುತ್ತದೆ.",
+  "setup.step_content_cta": "ಕಂಟೆಂಟ್ ಮ್ಯಾನೇಜರ್ ತೆರೆಯಿರಿ",
+  "setup.step_students_title": "ಮೊದಲ ವಿದ್ಯಾರ್ಥಿ ಸಾಧನ ಸೇರಿಸಿ",
+  "setup.step_students_body": "EduMesh ಆ್ಯಪ್ ಸ್ಥಾಪಿಸಿ, “Lumina Hub” WiFi ಗೆ ಸೇರಿ, ನಂತರ ವಿದ್ಯಾರ್ಥಿ ಖಾತೆಯಿಂದ ಸೈನ್ ಇನ್ ಆಗಿ.",
+  "setup.step_students_cta": "ವಿದ್ಯಾರ್ಥಿ ಮಾರ್ಗದರ್ಶಿ ತೆರೆಯಿರಿ"
 }

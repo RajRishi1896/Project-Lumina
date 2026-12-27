@@ -1,4 +1,5 @@
 """Admin management: default admin toggling and admin/teacher/student CRUD."""
+import os
 import sqlite3
 import uuid
 import asyncio
@@ -67,6 +68,35 @@ async def default_admin_status(admin_user: str = Depends(verify_admin)):
     if row and row[0] == 'DISABLED':
         return {"enabled": False}
     return {"enabled": True}
+
+
+@router.get("/admin/setup-state", response_model=dict,
+            summary="Check first-run setup progress",
+            description="Returns the dashboard setup checklist: whether the setup password is still on disk, plus counts of teachers, content, and student accounts. Admin-only.",
+            tags=["Admin"],
+            responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+async def setup_state(_admin_user: str = Depends(verify_admin)):
+    """Report which first-run setup steps are still outstanding.
+
+    Returns:
+        Dict with ``password_is_setup``, ``teachers``, ``resources``, and
+        ``students``. Student count ignores the scholar rows paired with
+        teacher accounts.
+    """
+    from app.database import BOOTSTRAP_PASSWORD_FILE
+
+    password_is_setup = await asyncio.to_thread(os.path.exists, BOOTSTRAP_PASSWORD_FILE)
+    teachers = await db_fetch_one("SELECT COUNT(*) FROM users WHERE role = 'teacher'")
+    resources = await db_fetch_one("SELECT COUNT(*) FROM resources WHERE status != 'deleted'")
+    students = await db_fetch_one(
+        "SELECT COUNT(*) FROM scholars WHERE username IS NOT NULL AND username != ''"
+    )
+    return {
+        "password_is_setup": password_is_setup,
+        "teachers": teachers[0] if teachers else 0,
+        "resources": resources[0] if resources else 0,
+        "students": students[0] if students else 0,
+    }
 
 
 @router.get("/api/admin/admins", response_model=list[AdminSummary],

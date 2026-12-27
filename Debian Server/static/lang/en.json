@@ -783,5 +783,22 @@
   "sg.tips_body": "<ul><li>Study a little every day — daily 10 minutes beats weekly marathons.</li><li>Download resources while the hub is on.</li><li>Use flashcards daily; grade yourself honestly.</li><li>Finished a quiz? Review what you got wrong.</li></ul>",
   "sg.back": "Back to welcome",
   "sg.lang_aria": "Choose language",
-  "nav.studentguide": "Student Guide"
+  "nav.studentguide": "Student Guide",
+  "setup.title": "Finish setting up your hub",
+  "setup.intro": "Four short steps. Each one ticks off as you finish it.",
+  "setup.hide": "Hide",
+  "setup.progress": "{done} of {total} done",
+  "setup.step_done": "Done",
+  "setup.step_password_title": "Change the setup password",
+  "setup.step_password_body": "You signed in with a password the installer printed. Set your own before students arrive.",
+  "setup.step_password_cta": "Open Settings",
+  "setup.step_teacher_title": "Add a teacher account",
+  "setup.step_teacher_body": "Teachers add content and manage students. Each one gets their own login.",
+  "setup.step_teacher_cta": "Add a teacher",
+  "setup.step_content_title": "Upload your first resource",
+  "setup.step_content_body": "A textbook, video, notes, or past paper. Students see it as soon as it uploads.",
+  "setup.step_content_cta": "Open Content Manager",
+  "setup.step_students_title": "Connect a student device",
+  "setup.step_students_body": "Install the EduMesh app, join the “Lumina Hub” WiFi, and sign in with a student account.",
+  "setup.step_students_cta": "Open the Student Guide"
 }

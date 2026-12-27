@@ -783,5 +783,22 @@
   "sg.subtitle": "Cours accéléré complet pour utiliser l'application Project Lumina.",
   "sg.quiz_title": "Quiz",
   "sg.app_title": "Qu'est-ce que Project Lumina ?",
-  "sg.tips_title": "Conseils d'étude"
+  "sg.tips_title": "Conseils d'étude",
+  "setup.title": "Terminez la configuration de votre hub",
+  "setup.intro": "Quatre étapes courtes. Chaque étape se coche dès qu'elle est terminée.",
+  "setup.hide": "Masquer",
+  "setup.progress": "{done} sur {total} étapes terminées",
+  "setup.step_done": "Terminé",
+  "setup.step_password_title": "Changez le mot de passe d'installation",
+  "setup.step_password_body": "Vous êtes connecté avec le mot de passe affiché par l'installateur. Choisissez le vôtre avant l'arrivée des élèves.",
+  "setup.step_password_cta": "Ouvrir les paramètres",
+  "setup.step_teacher_title": "Ajoutez un compte enseignant",
+  "setup.step_teacher_body": "Les enseignants ajoutent du contenu et gèrent les élèves. Chacun a son propre identifiant.",
+  "setup.step_teacher_cta": "Ajouter un enseignant",
+  "setup.step_content_title": "Téléversez votre première ressource",
+  "setup.step_content_body": "Un manuel, une vidéo, des notes ou une ancienne épreuve. Les élèves la voient dès la fin du téléversement.",
+  "setup.step_content_cta": "Ouvrir le gestionnaire de contenu",
+  "setup.step_students_title": "Connectez un premier appareil élève",
+  "setup.step_students_body": "Installez l'application EduMesh, rejoignez le WiFi “Lumina Hub” et connectez-vous avec un compte élève.",
+  "setup.step_students_cta": "Ouvrir le guide élève"
 }

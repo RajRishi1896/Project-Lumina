@@ -783,5 +783,22 @@
   "sg.subtitle": "Project Lumina ऐप का पूरा क्रैश कोर्स।",
   "sg.quiz_title": "क्विज़",
   "sg.app_title": "Project Lumina क्या है?",
-  "sg.tips_title": "पढ़ाई के सुझाव"
+  "sg.tips_title": "पढ़ाई के सुझाव",
+  "setup.title": "अपने हब को पूरा सेट करें",
+  "setup.intro": "चार छोटे कदम। पूरा होने पर हर कदम पर टिक लगेगा।",
+  "setup.hide": "छिपाएँ",
+  "setup.progress": "{total} में से {done} पूरे",
+  "setup.step_done": "पूरा हुआ",
+  "setup.step_password_title": "सेटअप पासवर्ड बदलें",
+  "setup.step_password_body": "आपने इंस्टॉलर के छापे पासवर्ड से साइन इन किया। छात्रों के आने से पहले अपना पासवर्ड लगाएँ।",
+  "setup.step_password_cta": "सेटिंग्स खोलें",
+  "setup.step_teacher_title": "एक शिक्षक खाता जोड़ें",
+  "setup.step_teacher_body": "शिक्षक सामग्री जोड़ते हैं और छात्रों को संभालते हैं। हर शिक्षक का अपना लॉगिन होता है।",
+  "setup.step_teacher_cta": "शिक्षक जोड़ें",
+  "setup.step_content_title": "अपना पहला संसाधन अपलोड करें",
+  "setup.step_content_body": "पाठ्यपुस्तक, वीडियो, नोट्स या पिछले प्रश्नपत्र। अपलोड होते ही छात्रों को दिखेगा।",
+  "setup.step_content_cta": "कंटेंट मैनेजर खोलें",
+  "setup.step_students_title": "पहले छात्र डिवाइस को जोड़ें",
+  "setup.step_students_body": "EduMesh ऐप इंस्टॉल करें, “Lumina Hub” WiFi से जुड़ें और छात्र खाते से साइन इन करें।",
+  "setup.step_students_cta": "छात्र गाइड खोलें"
 }

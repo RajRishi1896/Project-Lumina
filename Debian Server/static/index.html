@@ -8,7 +8,22 @@
     <link rel="icon" type="image/svg+xml" href="/static/assets/Favicon.svg">
     <script>document.documentElement.setAttribute('data-theme',localStorage.getItem('lumina-theme')||(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))</script>
     <link rel="stylesheet" href="/static/css/lumina.css?v=30">
-
+    <style>
+        /* First-run checklist: admin setup card, ticks off completed steps. */
+        .setup-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+        .setup-head .btn { padding: 0.35rem 0.75rem; font-size: 0.75rem; }
+        .setup-intro { margin: 0.25rem 0 0; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.45; }
+        .setup-progress { margin-top: 0.75rem; color: var(--text-muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+        .setup-list { list-style: none; display: flex; flex-direction: column; gap: 0.6rem; margin: 0.6rem 0 0; padding: 0; }
+        .setup-step { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.75rem; border: 1px solid var(--outline); border-radius: var(--radius-sm); }
+        .setup-step-wrap { flex: 1; min-width: 0; }
+        .setup-mark { flex: 0 0 1.6rem; width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 1px solid var(--outline); display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 800; color: var(--text-secondary); }
+        .setup-step.done .setup-mark { background: var(--teal); border-color: var(--teal); color: #fff; }
+        .setup-step-title { font-size: 0.9rem; font-weight: 800; }
+        .setup-step.done .setup-step-title { color: var(--text-muted); }
+        .setup-step-body { margin-top: 0.15rem; color: var(--text-secondary); font-size: 0.825rem; line-height: 1.5; overflow-wrap: anywhere; }
+        .setup-step .btn { margin-top: 0.5rem; padding: 0.4rem 0.8rem; font-size: 0.75rem; }
+    </style>
 </head>
 <body>
     <a href="#app-content" class="skip-link" data-i18n="skip_to_content">Skip to main content</a>
@@ -22,6 +37,19 @@
         <div class="page-header">
             <h1 data-i18n="app.title">Lumina Hub</h1>
             <p data-i18n="index_welcome_back">Welcome back. Your local education server is running.</p>
+        </div>
+
+        <!-- Section: First-run checklist - admin only, hidden when complete or dismissed -->
+        <div class="card" id="setupCard" style="display: none;">
+            <div class="setup-head">
+                <div>
+                    <div class="card-title" id="setupTitle" data-i18n="setup.title">Finish setting up your hub</div>
+                    <p class="setup-intro" data-i18n="setup.intro">Four short steps. Each one ticks off as you finish it.</p>
+                </div>
+                <button type="button" id="setupHide" class="btn btn-outline" data-i18n="setup.hide">Hide</button>
+            </div>
+            <div class="setup-progress" id="setupProgress" aria-live="polite"></div>
+            <ol class="setup-list" id="setupList"></ol>
         </div>
 
         <!-- Section: Stats Grid - 6 dashboard stat cards -->
@@ -154,10 +182,89 @@
             window._uptimeInterval = setInterval(_renderUptime, 1000);
         }
 
+        /**
+         * First-run checklist steps, in the order a new hub needs them.
+         * `done` reads the /admin/setup-state response.
+         */
+        const SETUP_STEPS = [
+            {
+                done: function(state) { return !state.password_is_setup; },
+                title: 'setup.step_password_title',
+                body: 'setup.step_password_body',
+                cta: 'setup.step_password_cta',
+                href: '/static/manage-settings',
+            },
+            {
+                done: function(state) { return state.teachers > 0; },
+                title: 'setup.step_teacher_title',
+                body: 'setup.step_teacher_body',
+                cta: 'setup.step_teacher_cta',
+                href: '/static/manage-danger#manage-teachers',
+            },
+            {
+                done: function(state) { return state.resources > 0; },
+                title: 'setup.step_content_title',
+                body: 'setup.step_content_body',
+                cta: 'setup.step_content_cta',
+                href: '/static/manage-content',
+            },
+            {
+                done: function(state) { return state.students > 0; },
+                title: 'setup.step_students_title',
+                body: 'setup.step_students_body',
+                cta: 'setup.step_students_cta',
+                href: '/static/studentguide',
+            },
+        ];
+
+        /**
+         * Render the setup card for admins. Teachers receive 403 and see
+         * nothing; the card also hides once every step is done.
+         */
+        async function loadSetupCard() {
+            const card = document.getElementById('setupCard');
+            if (!card || sessionStorage.getItem('lumina-setup-hidden') === '1') return;
+            try {
+                const res = await fetch('/admin/setup-state', { credentials: 'same-origin', cache: 'no-store' });
+                if (!res.ok) return;
+                const state = await res.json();
+                const done = SETUP_STEPS.filter(function(step) { return step.done(state); }).length;
+                if (done === SETUP_STEPS.length) {
+                    card.style.display = 'none';
+                    return;
+                }
+                document.getElementById('setupProgress').textContent =
+                    __('setup.progress', { done: done, total: SETUP_STEPS.length });
+                document.getElementById('setupList').innerHTML = SETUP_STEPS.map(function(step, index) {
+                    const complete = step.done(state);
+                    return '<li class="setup-step' + (complete ? ' done' : '') + '">' +
+                        '<span class="setup-mark" aria-hidden="true">' + (complete ? '&#10003;' : (index + 1)) + '</span>' +
+                        '<div class="setup-step-wrap">' +
+                        '<div class="setup-step-title">' + esc(__(step.title)) +
+                        (complete ? '<span class="sr-only"> (' + esc(__('setup.step_done')) + ')</span>' : '') + '</div>' +
+                        '<div class="setup-step-body">' + esc(__(step.body)) + '</div>' +
+                        (complete ? '' : '<a class="btn btn-outline" href="' + step.href + '">' + esc(__(step.cta)) + '</a>') +
+                        '</div></li>';
+                }).join('');
+                card.style.display = '';
+            } catch (e) {
+                console.error('Setup checklist error', e);
+            }
+        }
+
+        document.getElementById('setupHide').addEventListener('click', function() {
+            sessionStorage.setItem('lumina-setup-hidden', '1');
+            document.getElementById('setupCard').style.display = 'none';
+        });
+
+        // The step list is built in JS, so applyLanguage() cannot refresh it.
+        document.addEventListener('languageChanged', loadSetupCard);
+
         /** Page init (registered in _pageInitRegistry): loads dashboard stats. */
         (window._pageInitRegistry = window._pageInitRegistry || {}).home = function() {
             loadStats();
             checkSelfResetRequired();
+            loadSetupCard();
         };
     </script>
 </body>
