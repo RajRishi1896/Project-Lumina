@@ -243,7 +243,7 @@ These values are fixed in `start_hotspot.sh`. If your school needs a different n
 sudo systemctl restart lumina-hotspot.service
 ```
 
-The laptop's text console login screen also shows the Wi-Fi name, password, and a QR code, written by setup to `/etc/issue`.
+The laptop's text console login screen also shows the Wi-Fi name, password, and a QR code, written by setup to `/etc/issue`. In router-WiFi mode it shows a QR code for the Wi-Fi the hub is connected to; if no connected Wi-Fi network can be found, the banner shows a `QR error:` line.
 
 From this point, the laptop's Wi-Fi is the access point. If the laptop was online over Wi-Fi, that internet connection is gone until you stop the hotspot or plug in Ethernet.
 
@@ -261,7 +261,7 @@ sudo bash ./setup_uplink.sh
 
 The script lists nearby WiFi networks so you can pick one (or pass `--wifi "School WiFi"` directly; set `LUMINA_WIFI_PASSWORD` when running without a terminal). It saves the connection as `LuminaBase`, connects with DHCP, disables the hotspot, and stores the choice in `data/uplink_mode`. The hub reconnects to that WiFi automatically on every boot. Switching back is `sudo bash ./setup_uplink.sh --hotspot`; forcing wired DHCP plus the hotspot is `sudo bash ./setup_uplink.sh --ethernet`.
 
-In both cases the login banner (`/etc/issue`) shows the current router-assigned address, and it updates automatically when NetworkManager reports a new lease (a dispatcher hook refreshes the banner, LAN DNS, and the certificate SANs; the hub restarts only when its certificate gains a new address). Run `sudo bash ./show_hub_info.sh` at any time to print the current addresses. Devices on the router network must trust the hub CA before opening the HTTPS address, exactly as on the hotspot. The hotspot-only address `10.42.0.1:8000` is not reachable from the router network.
+In both cases the login banner (`/etc/issue`) shows only the hub's server WiFi address (the certificate download URL is not printed there), and it updates automatically when NetworkManager reports a new lease (a dispatcher hook refreshes the banner, LAN DNS, and the certificate SANs; the hub restarts only when its certificate gains a new address). A `lumina-banner.timer` unit also performs a clean full-screen redraw 18 seconds after boot so the complete banner and QR code are visible once networking settles; the screen is replaced rather than appended. Run `sudo bash ./show_hub_info.sh` at any time to print the current addresses. Devices on the router network must trust the hub CA before opening the HTTPS address, exactly as on the hotspot. The hotspot-only address `10.42.0.1:8000` is not reachable from the router network.
 
 To arrange internet access through the router for remote access, see [Step 11](#step-11-optional-remote-access).
 

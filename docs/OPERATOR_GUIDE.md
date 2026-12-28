@@ -128,7 +128,7 @@ If teachers and students are on the school's WiFi/router, the hub can serve the 
 - **Ethernet to the router:** plug the hub into a router LAN port. Wired DHCP is automatic and the hotspot stays available.
 - **Join the router's WiFi:** run `sudo bash ./setup_uplink.sh` and pick the network (or `sudo bash ./setup_uplink.sh --wifi "School WiFi"`). Because the laptop has one WiFi radio, this disables the hotspot; the hub reconnects to that WiFi on every boot. Restore the hotspot with `sudo bash ./setup_uplink.sh --hotspot`, or force wired DHCP plus hotspot with `sudo bash ./setup_uplink.sh --ethernet`.
 
-The boot console (`/etc/issue`) shows the hub's current addresses, including the router-assigned IP, and updates automatically when NetworkManager gets a new address. `sudo bash ./show_hub_info.sh` prints the same information. Devices on the router network open `https://<hub-ip>:8000` (not `10.42.0.1`) and must trust the hub CA first.
+The boot console (`/etc/issue`) shows the hub's server WiFi IP with a QR code for the connected WiFi network (and only that server address: the certificate URL is hidden), and updates automatically when NetworkManager gets a new address. A clean full-screen redraw runs 18 seconds after boot; if the connected WiFi network cannot be found, the banner shows a `QR error:` line. `sudo bash ./show_hub_info.sh` prints the same information. Devices on the router network open `https://<hub-ip>:8000` (not `10.42.0.1`) and must trust the hub CA first.
 
 ---
 
@@ -201,6 +201,8 @@ Teachers upload educational resources (PDFs, videos, notes, PYQs) through the da
 
 Uploads are approved when created and become visible to students immediately.
 The admin audit log records who uploaded, edited, or deleted resources.
+
+Administrators can enable automatic video compression under **Settings → Video Compression**. Newly uploaded videos are queued for background compression to 720p H.264/AAC MP4 and replaced only when the compressed file is smaller; compression failures keep the original file. Turning the setting on asks whether existing videos should be compressed too, and the **Compress Existing Videos** button queues stored library and course videos that have not been compressed yet.
 
 Deleting a resource moves it to a 30-day recycle bin (hidden from students
 immediately, then purged by the hourly recycle-bin task after 30 days). Teachers

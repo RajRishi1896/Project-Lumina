@@ -1,19 +1,19 @@
 # i18n Translation Debt Tracker
 
-Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing or need translation review. The last full value audit was 2026-09-16. Locale-key parity was checked on 2026-10-17: 785 web keys and 431 Flutter keys matched in all five non-English locales. Re-checked 2026-11-12: 785 web keys unchanged; 435 Flutter keys (1 new) matched in all five non-English locales. Re-checked 2026-12-07: 802 web keys (17 new first-run checklist keys); 446 Flutter keys (the 435 figure in earlier notes was stale). A repair pass the same day rewrote 47 corrupted or stale web values across 19 keys in five locales (student-guide bodies, delete confirmations, empty states); those are machine-assisted drafts awaiting native-speaker review. No full translation-quality audit was performed. Non-English values for 43 web keys and 42 ARB keys are machine-drafted and await native-speaker review.
+Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing or need translation review. The last full value audit was 2026-09-16. Locale-key parity was checked on 2026-10-17: 785 web keys and 431 Flutter keys matched in all five non-English locales. Re-checked 2026-11-12: 785 web keys unchanged; 435 Flutter keys (1 new) matched in all five non-English locales. Re-checked 2026-12-07: 802 web keys (17 new first-run checklist keys); 446 Flutter keys (the 435 figure in earlier notes was stale). A repair pass the same day rewrote 47 corrupted or stale web values across 19 keys in five locales (student-guide bodies, delete confirmations, empty states); those are machine-assisted drafts awaiting native-speaker review. Re-checked 2026-12-28: 851 web keys matched in all five non-English locales; the 48 new `settings.global_*` keys for the admin Global Access card are machine-assisted drafts awaiting native-speaker review. Re-checked 2026-12-28: 859 web keys matched in all five non-English locales; the 8 new `settings.video_compression_*` keys for the admin Video Compression card are machine-assisted drafts awaiting native-speaker review. No full translation-quality audit was performed. Non-English values for 109 web keys and 42 ARB keys are machine-drafted and await native-speaker review.
 
 ## Summary
 
 | Surface | Key count | Debt |
 |----------|-----------|-------|
-| Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 803 each | 0 missing; 44 keys have drafts pending review: `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, `welcome.download_32bit` (added 2026-12-28), the two admin re-enable messages, `flashcards.deck_deleted`, the 17 `setup.*` checklist keys, plus 19 keys repaired on 2026-12-07 (47 values: `sg.*` guide bodies, delete/transfer confirmations, empty states); 12 French teacher-portal keys are identical-by-language (see below) |
+| Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 868 each | 0 missing; 109 keys have drafts pending review: `settings.global_*` (48 keys, added 2026-12-28), `settings.video_compression_*` (17 keys, added 2026-12-28), `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, `welcome.download_32bit` (added 2026-12-28), the two admin re-enable messages, `flashcards.deck_deleted`, the 17 `setup.*` checklist keys, plus 19 keys repaired on 2026-12-07 (47 values: `sg.*` guide bodies, delete/transfer confirmations, empty states); 12 French teacher-portal keys are identical-by-language (see below) |
 | Flutter (`app_xx.arb`: en, hi, kn, fr, ta, te) | 446 each | 0 missing; 42 keys per language are machine-assisted drafts pending native-speaker review |
 
 ---
 
 ## Web JSON (static/lang/*.json): PARTIAL
 
-All 803 web keys were present in all 6 files in the 2026-12-28 parity check; `welcome.download_32bit` is a machine-assisted draft in the five non-English locales awaiting native-speaker review. Values intentionally identical to English:
+All 868 web keys were present in all 6 files in the 2026-12-28 parity check; the 48 `settings.global_*` keys, the 17 `settings.video_compression_*` keys, and `welcome.download_32bit` are machine-assisted drafts in the five non-English locales awaiting native-speaker review. Values intentionally identical to English:
 
 | Category | Examples |
 |----------|----------|
@@ -40,7 +40,11 @@ All 803 web keys were present in all 6 files in the 2026-12-28 parity check; `we
 
 | 9 | `sg.browse_body`, `sg.download_body`, `sg.flash_body`, `sg.quiz_body`, `sg.profile_body`, `sg.tips_body`, `sg.profile_title`, `sg.back`, `sg.lang_aria`, `content.topics_delete_confirm`, `danger.confirm.delete_subject`, `danger.confirm.delete_grade`, `danger.confirm.force_reset_student`, `students_none_registered`, `danger.transfer.select_target`, `courses.empty`, `content.notif.pwd_updated`, `danger.error.grade_create_failed`, `error_access_denied_message` (19 keys) | Student guide bodies, delete/transfer confirmations, empty states | hi, kn, fr, ta, te (47 values repaired 2026-12-07: removed mojibake, foreign-script contamination, truncated sentences, stale wording; machine-assisted rewrite, review pending; local `development` branch, no PR) |
 
-Total outstanding: 24 keys × 5 languages = 120 draft values from earlier batches, plus 47 repaired values across 19 keys (2026-12-07) = 167 unreviewed draft values. (The 12 French teacher-portal keys previously listed here are spelled identically in French and moved to the intentional list above.)
+| 10 | `settings.global_*` (48 keys) | Settings (Global Access / remote access admin card) | hi, kn, fr, ta, te (machine-drafted 2026-12-28, review pending; French `settings.global_col_actions` is intentionally `Actions`) |
+
+| 11 | `settings.video_compression_*` (17 keys) | Settings (Video Compression admin card, incl. retroactive compress existing videos) | hi, kn, fr, ta, te (machine-drafted 2026-12-28, review pending) |
+
+Total outstanding: 24 keys × 5 languages = 120 draft values from earlier batches, plus 47 repaired values across 19 keys (2026-12-07) = 167 unreviewed draft values, plus 48 `settings.global_*` keys added 2026-12-28 (240 draft values), plus 17 `settings.video_compression_*` keys added 2026-12-28 (85 draft values) = 492 unreviewed draft values. (The 12 French teacher-portal keys previously listed here are spelled identically in French and moved to the intentional list above.)
 
 **Note:** resource upload language metadata accepts only `en`, `hi`, `kn`, `fr` — Tamil/Telugu UI exists but is not yet an upload language option. API error strings remain English-only.
 
@@ -119,3 +123,5 @@ Total outstanding: 42 keys × 5 languages = 210 draft values.
 - 2026-12-06: first-run dashboard checklist added 16 `setup.*` keys to all six web JSON files; parity now 801 web / 435 ARB across all six. Non-English values are machine drafts awaiting native-speaker review.
 - 2026-12-07: the checklist gained `setup.step_done`, a screen-reader status for completed steps, in all six web JSON files; parity now 802 web across all six. Flutter ARB key count re-measured at 446 (previously recorded as 435); all six locales match.
 - 2026-12-07: web repair pass rewrote 47 corrupted or stale values across 19 keys in hi/kn/fr/ta/te. Removed mojibake (Tamil `sg.browse_body`), foreign-script contamination (Telugu `sg.*` bodies carried Kannada/Malayalam/Sinhala characters), Devanagari danda in Kannada `sg.*` bodies, truncated confirmations and empty states (Tamil and Telugu), and stale student-guide copy that no longer matched the English source. Parity unchanged at 802 web keys; the repaired values are machine-assisted drafts pending native review.
+- 2026-12-28: admin Global Access card added 48 `settings.global_*` keys to all six web JSON files; parity now 851 web keys across all six. Non-English values are machine drafts awaiting native-speaker review (French `settings.global_col_actions` is intentionally identical: `Actions`).
+- 2026-12-28: admin Video Compression card added 17 `settings.video_compression_*` keys (8 initial + 9 retroactive existing-video action keys) to all six web JSON files; parity now 868 web keys across all six. Non-English values are machine drafts awaiting native-speaker review.
