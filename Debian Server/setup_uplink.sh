@@ -221,9 +221,11 @@ configure_wifi() {
         [ -n "$address" ] && break
         sleep 1
     done
-    # Drop any old static wired address and stop wired DHCP retries: WiFi is
-    # the chosen uplink, so a dangling cable must not churn the banner.
-    set_wired_dhcp no || true
+    # Keep Ethernet ready as a faster uplink: when the hub is plugged into a
+    # router LAN port, DHCP takes over and its lower route metric wins.
+    # ponytail: a cable attached to a non-DHCP device retries every 45s until
+    # unplugged; acceptable compared with losing wired speed whenever present.
+    set_wired_dhcp yes || true
     refresh_hub
     echo ""
     echo "[SUCCESS] Base WiFi \"$ssid\" is active."
