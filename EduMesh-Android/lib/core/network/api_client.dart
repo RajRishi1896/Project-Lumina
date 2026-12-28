@@ -6,11 +6,11 @@ import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:multicast_dns/multicast_dns.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/auth/data/auth_service.dart';
 import 'connection_manager.dart';
 import 'connection_tier.dart';
+import 'hub_discovery.dart';
 import 'p2p_adapter.dart';
 import 'remote_credentials.dart';
 
@@ -455,9 +455,7 @@ class ApiClient {
     }
   }
 
-  static const String _mdnsServiceType = '_http._tcp.local.';
-  static const String _mdnsInstanceName = 'EduMeshHub';
-  static const int _hubPort = 8000;
+  static const int _hubPort = kHubServicePort;
 
   /// Probes loopback addresses 127.0.0.1..127.0.0.255 for a hub and returns
   /// the first https base URL whose plaintext probe port serves the CA.
@@ -477,92 +475,75 @@ class ApiClient {
     return null;
   }
 
-  /// Looks up the hub via mDNS and returns its base URL.
-  ///
-  /// The hub advertises `EduMeshHub._http._tcp.local.` on port 8000. Returns
-  /// `https://{ip}:8000`, or null if no hub is advertised, the lookup times
-  /// out (4s), or multicast is unavailable.
-  static Future<String?> _mdnsDiscover() async {
-    final client = MDnsClient();
-    try {
-      // Socket stream errors bypass this catch when WiFi disconnects.
-      await client.start(onError: (Object _) => client.stop());
-      final ptr = await client
-          .lookup<PtrResourceRecord>(
-              ResourceRecordQuery.serverPointer(_mdnsServiceType))
-          .timeout(const Duration(seconds: 4))
-          .firstWhere(
-            (r) => r.domainName.startsWith('$_mdnsInstanceName.'),
-            orElse: () => throw StateError('hub not advertised'),
-          );
-      final srv = await client
-          .lookup<SrvResourceRecord>(
-              ResourceRecordQuery.service(ptr.domainName))
-          .timeout(const Duration(seconds: 4))
-          .firstWhere(
-            (r) => r.target.isNotEmpty,
-            orElse: () => throw StateError('no SRV record'),
-          );
-      final ips = await client
-          .lookup<IPAddressResourceRecord>(
-              ResourceRecordQuery.addressIPv4(srv.target))
-          .timeout(const Duration(seconds: 4))
-          .toList();
-      final host = selectHubAddress(ips.map((r) => r.address));
-      return host == null ? null : 'https://$host:$_hubPort';
-    } catch (_) {
-      return null;
-    } finally {
-      client.stop();
-    }
-  }
-
   /// Picks the IPv4 address the hub serves HTTPS on.
   ///
-  /// The server listens on IPv4 only, and an unbracketed IPv6 address would
-  /// produce an invalid URL, so AAAA records are skipped.
+  /// Kept for diagnostics; the server listens on IPv4 only, so AAAA and
+  /// link-local records are skipped.
   @visibleForTesting
   static String? selectHubAddress(Iterable<InternetAddress> addresses) {
-    for (final address in addresses) {
-      if (address.type == InternetAddressType.IPv4 && !address.isLinkLocal) {
-        return address.address;
-      }
-    }
-    return null;
+    final hosts = selectHubAddresses(addresses);
+    return hosts.isEmpty ? null : hosts.first;
+  }
+
+  /// Returns `https://host:8000` when the hub CA endpoint answers at [host].
+  static Future<String?> _probeHubHost(
+    String host, {
+    Duration timeout = const Duration(milliseconds: 900),
+  }) async {
+    final normalized = host.trim();
+    if (normalized.isEmpty) return null;
+    final pem = await _fetchHubCertificate(normalized, timeout: timeout);
+    return pem == null ? null : 'https://$normalized:$_hubPort';
+  }
+
+  /// Races mDNS against reachable known hosts (last cached, hotspot gateway).
+  ///
+  /// The gateway probe makes old hotspot hubs work even without Avahi; mDNS
+  /// finds the router-assigned address on base-WiFi setups. Every mDNS host is
+  /// certificate-probed so multi-homed hubs yield a reachable address.
+  static Future<String?> _discoverHubUrl({String? cachedHost}) {
+    final candidates = <String>{};
+    final cached = cachedHost?.trim() ?? '';
+    if (cached.isNotEmpty) candidates.add(cached);
+    candidates.add(Uri.parse(_gatewayFallback).host);
+    final probes = <Future<String?>>[
+      for (final host in candidates) _probeHubHost(host),
+      () async {
+        var hosts = await discoverHubHostsViaMdns();
+        if (hosts.isEmpty) {
+          hosts = await discoverHubHostsViaLanScan();
+        }
+        if (hosts.isEmpty) return null;
+        return firstReachableHost(
+          hosts
+              .map((host) => _probeHubHost(
+                    host,
+                    timeout: const Duration(milliseconds: 1200),
+                  ))
+              .toList(),
+        );
+      }(),
+    ];
+    return firstReachableHost(probes);
   }
 
   static Future<void> _doInitialize() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final fallbackIp = prefs.getString('server_fallback_ip');
-      if (fallbackIp != null && fallbackIp.isNotEmpty) {
-        _baseUrl = 'https://$fallbackIp:8000';
-        debugPrint('ApiClient: Using fallback IP $fallbackIp');
+      final cachedHost = prefs.getString('server_fallback_ip');
+      String? discovered = await _discoverHubUrl(cachedHost: cachedHost);
+      discovered ??= await _loopbackDiscover();
+      final resolvedHost =
+          discovered == null ? null : Uri.tryParse(discovered)?.host;
+      _baseUrl = discovered ??
+          // Gateway fallback: a hotspot hub with no Avahi answer still lives
+          // at 10.42.0.1; mDNS/probes will retry when it comes back.
+          _gatewayFallback;
+      if (resolvedHost != null && resolvedHost.isNotEmpty) {
+        await prefs.setString('server_fallback_ip', resolvedHost);
+        debugPrint('ApiClient: discovered hub at $_baseUrl');
       } else {
-        final mdnsUrl = await _mdnsDiscover();
-        if (mdnsUrl != null) {
-          _baseUrl = mdnsUrl;
-          debugPrint('ApiClient: mDNS discovered hub at $mdnsUrl');
-          final host = Uri.tryParse(mdnsUrl)?.host;
-          if (host != null && host.isNotEmpty) {
-            await prefs.setString('server_fallback_ip', host);
-          }
-        } else {
-          final loopback = await _loopbackDiscover();
-          if (loopback != null) {
-            _baseUrl = loopback;
-            debugPrint('ApiClient: loopback discovered hub at $loopback');
-            final host = Uri.tryParse(loopback)?.host;
-            if (host != null && host.isNotEmpty) {
-              await prefs.setString('server_fallback_ip', host);
-            }
-          } else {
-            // Ponytail: gateway fallback. On hotspot WiFi the hub is at
-            // 10.42.0.1; neither mDNS nor 127.0.0.x scan finds it.
-            _baseUrl = _gatewayFallback;
-            debugPrint('ApiClient: using gateway fallback $_gatewayFallback');
-          }
-        }
+        debugPrint('ApiClient: using gateway fallback $_gatewayFallback');
       }
       _dio.options.baseUrl = _baseUrl;
       await _pinHubCertificate();
@@ -783,9 +764,12 @@ class ApiClient {
   /// Drops cached pairing state so the next request re-reads storage.
   static void reloadRemoteCredentials() => _connection.reloadCredentials();
 
-  /// Clears the cached transport result so the next request probes
-  /// immediately, used when the platform reports a network change.
-  static void forceReconnect() => _connection.invalidate(force: true);
+  /// Clears the cached transport result and resolve throttle so the next
+  /// request probes immediately after a network change.
+  static void forceReconnect() {
+    _lastResolveAttempt = DateTime.fromMillisecondsSinceEpoch(0);
+    _connection.invalidate(force: true);
+  }
 
   static Future<bool>? _autoConfigureInFlight;
 
@@ -873,22 +857,7 @@ class ApiClient {
     final completer = Completer<void>();
     _resolveCompleter = completer;
     try {
-      final mdnsUrl = await _mdnsDiscover();
-      String? replacement = mdnsUrl;
-      if (mdnsUrl == null && force) {
-        if (_gatewayFallback == _baseUrl) {
-          replacement = _gatewayFallback;
-        } else {
-          // Only adopt the gateway when a hub answers there: an
-          // unconditional swap discards a working address and rewrites the
-          // cached fallback IP on networks where 10.42.0.1 is not the hub
-          // (plain LAN, emulator QA).
-          final gatewayPem = await _fetchHubCertificate(
-              Uri.parse(_gatewayFallback).host,
-              timeout: const Duration(milliseconds: 400));
-          if (gatewayPem != null) replacement = _gatewayFallback;
-        }
-      }
+      final replacement = await _discoverHubUrl(cachedHost: uri.host);
       if (replacement == _baseUrl) {
         // Retry a failed first pin after connectivity returns at the same IP.
         if (certificateError != null) await _pinHubCertificate();

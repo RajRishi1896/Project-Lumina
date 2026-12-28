@@ -37,7 +37,8 @@ class LoginPage extends ConsumerStatefulWidget {
   ConsumerState<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends ConsumerState<LoginPage> {
+class _LoginPageState extends ConsumerState<LoginPage>
+    with WidgetsBindingObserver {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _connectivity = ConnectivityService();
@@ -55,6 +56,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     super.initState();
     _isConnected = _connectivity.isOnline;
     _connectivity.addListener(_onConnectivityChange);
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_connectivity.refreshNow());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_connectivity.refreshNow());
+    }
   }
 
   /// Updates [_isConnected] when the [ConnectivityService] reports a
@@ -67,6 +79,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _connectivity.removeListener(_onConnectivityChange);
     _usernameController.dispose();
     _passwordController.dispose();

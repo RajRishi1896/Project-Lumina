@@ -127,10 +127,17 @@ class ConnectivityService extends ChangeNotifier {
       if (mySeq != _checkSeq) return;
       _online = false;
       _offlineFailures++;
-      // A cached hub address may have gone stale after the hub moved. Trigger
-      // one bounded re-resolution on failure; successful pings do not need to
-      // rediscover the same endpoint.
-      unawaited(ApiClient.maybeReResolve(force: true));
+      // A cached hub address may have gone stale after the hub moved. Retry
+      // one discovery pass and, if the address changed, ping the new hub now
+      // instead of waiting another offline backoff interval.
+      final previousBase = ApiClient.baseUrl;
+      await ApiClient.maybeReResolve(force: true);
+      if (mySeq != _checkSeq) return;
+      if (ApiClient.baseUrl != previousBase) {
+        _offlineFailures = 0;
+        unawaited(_checkNow());
+        return;
+      }
     }
     if (_online != wasOnline) {
       notifyListeners();
@@ -183,6 +190,17 @@ class ConnectivityService extends ChangeNotifier {
   /// the network itself did not change.
   Future<void> refreshProfile() async {
     if (isStarted && _online) await _flushPending();
+  }
+
+  /// Rechecks the hub immediately and resets the offline backoff.
+  ///
+  /// Called when the login page opens or the app resumes, so a hub that came
+  /// back on the same WiFi does not stay "Waiting for Hub..." for five minutes.
+  Future<void> refreshNow() async {
+    if (!_started) return;
+    _offlineFailures = 0;
+    ApiClient.forceReconnect();
+    await _checkNow();
   }
 
   /// Pings the server's `/ping` endpoint and returns whether it responded with 2xx.
