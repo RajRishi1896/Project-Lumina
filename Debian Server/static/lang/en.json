@@ -468,6 +468,7 @@
   "welcome.display_name_skip": "Skip",
   "welcome.display_name_title": "Set Your Display Name",
   "welcome.download_offline": "Downloading for Offline",
+  "welcome.download_32bit": "Using an older phone? Download the 32-bit app",
   "welcome.for_teachers": "For Teachers",
   "welcome.getting_started": "Getting Started",
   "welcome.guide.download_offline_body": "Tap the download icon on any resource to save it to your phone. Downloaded resources work <strong>even when you’re not connected</strong> to the Lumina Hub. Perfect for studying anywhere.",

@@ -1,13 +1,14 @@
 #!/bin/bash
-# Purpose: Build the EduMesh Android release APK and place it in uploads/EduMesh.apk
+# Purpose: Build the EduMesh Android release APKs and place them in
+#          uploads/EduMesh.apk (arm64) and uploads/EduMesh-32bit.apk (armv7)
 #          when this machine has the app source, Flutter/Android SDK, and release
-#          signing config. Otherwise keep any existing APK and explain how to
-#          supply one from a build machine.
+#          signing config. Otherwise keep any existing APKs and explain how to
+#          supply them from a build machine.
 # Usage:   sudo bash ./build_app.sh   (setup_hub.sh calls this automatically)
 # Env:     LUMINA_BUILD_APP=0 skips; LUMINA_APP_DIR points at EduMesh-Android;
 #          FLUTTER_BIN overrides the flutter executable.
 # Args:    None.
-# Idempotent: Yes; rebuilds in place and atomically replaces uploads/EduMesh.apk.
+# Idempotent: Yes; rebuilds in place and atomically replaces both APKs.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,16 +63,31 @@ if [ ! -f "$APP_DIR/android/key.properties" ]; then
     exit 0
 fi
 
-echo "[INFO] Building EduMesh Android release APK..."
-if (cd "$APP_DIR" && "$FLUTTER" build apk --release --target-platform android-arm,android-arm64); then
-    BUILT="$APP_DIR/build/app/outputs/flutter-apk/app-release.apk"
-    if [ -f "$BUILT" ]; then
-        cp "$BUILT" "$UPLOADS/EduMesh.apk.tmp"
-        chmod 664 "$UPLOADS/EduMesh.apk.tmp"
-        mv -f "$UPLOADS/EduMesh.apk.tmp" "$UPLOADS/EduMesh.apk"
-        echo "[INFO] Built app installed at uploads/EduMesh.apk"
-        exit 0
+echo "[INFO] Building EduMesh Android release APKs..."
+if (cd "$APP_DIR" && "$FLUTTER" build apk --release --split-per-abi --target-platform android-arm,android-arm64); then
+    APK_DIR="$APP_DIR/build/app/outputs/flutter-apk"
+    ARM64="$APK_DIR/app-arm64-v8a-release.apk"
+    ARM32="$APK_DIR/app-armeabi-v7a-release.apk"
+    MAX_BYTES=$((25 * 1024 * 1024))
+    if [ -f "$ARM64" ] && [ -f "$ARM32" ]; then
+        too_big=0
+        for built in "$ARM64" "$ARM32"; do
+            size=$(wc -c < "$built")
+            if [ "$size" -gt "$MAX_BYTES" ]; then
+                echo "[ERROR] $(basename "$built") is $((size / 1024 / 1024)) MB, over the 25 MB limit." >&2
+                too_big=1
+            fi
+        done
+        if [ "$too_big" -eq 0 ]; then
+            cp "$ARM64" "$UPLOADS/EduMesh.apk.tmp"
+            cp "$ARM32" "$UPLOADS/EduMesh-32bit.apk.tmp"
+            chmod 664 "$UPLOADS/EduMesh.apk.tmp" "$UPLOADS/EduMesh-32bit.apk.tmp"
+            mv -f "$UPLOADS/EduMesh.apk.tmp" "$UPLOADS/EduMesh.apk"
+            mv -f "$UPLOADS/EduMesh-32bit.apk.tmp" "$UPLOADS/EduMesh-32bit.apk"
+            echo "[INFO] Built app installed at uploads/EduMesh.apk and uploads/EduMesh-32bit.apk"
+            exit 0
+        fi
     fi
 fi
-echo "[WARNING] App build failed; keeping existing uploads/EduMesh.apk." >&2
+echo "[WARNING] App build failed; keeping existing app APKs." >&2
 exit 1

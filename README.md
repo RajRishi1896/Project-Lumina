@@ -285,10 +285,13 @@ Copy `android/key.properties.example` to the ignored `android/key.properties` an
 
 ```bash
 cd "EduMesh-Android"
-flutter build apk --release --target-platform android-arm,android-arm64
-scp build/app/outputs/flutter-apk/app-release.apk user@server:Project-Lumina/uploads/EduMesh.apk
+flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+scp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk user@server:Project-Lumina/uploads/EduMesh.apk
+scp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk user@server:Project-Lumina/uploads/EduMesh-32bit.apk
 sudo systemctl restart lumina-hub.service
 ```
+
+The split APKs stay under the 25 MB release budget (arm64 ~19.5 MB, armv7 ~17.5 MB). The welcome page's main button serves `EduMesh.apk` (arm64); older 32-bit phones use `EduMesh-32bit.apk`. Debug APKs are much larger (~100 MB) because they carry the JIT kernel and emulator x86_64 libraries and are not deployment artifacts.
 
 ### Quality gates
 

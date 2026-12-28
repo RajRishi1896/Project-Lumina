@@ -467,6 +467,7 @@
   "welcome.display_name_skip": "Passer",
   "welcome.display_name_title": "Définir votre nom d'affichage",
   "welcome.download_offline": "Téléchargement hors ligne",
+  "welcome.download_32bit": "Vous avez un téléphone plus ancien ? Téléchargez l'application 32 bits",
   "welcome.for_teachers": "Pour les enseignants",
   "welcome.getting_started": "Pour commencer",
   "welcome.guide.download_offline_body": "Appuyez sur l'icône de téléchargement sur n'importe quelle ressource pour l'enregistrer sur votre téléphone. Les ressources téléchargées fonctionnent <strong>même sans connexion</strong> à la Lumina Hub. Parfait pour étudier n'importe où.",

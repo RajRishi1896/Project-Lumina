@@ -327,13 +327,14 @@ The script prompts for a new password, revokes the admin sessions, and restarts 
 1. On the phone, join `Lumina Hub` with password `lumina2026`.
 2. The captive portal should open. If it does not, open `https://10.42.0.1:8000`.
 3. A browser will warn until the phone trusts the hub CA. Import `data/tls/hub-ca.crt` from a trusted channel; do not tap through the warning. On Android, the path is usually **Settings → Security → Encryption & credentials → Install a certificate → CA certificate**; the exact menu name varies by phone.
-4. Install the Android app. The welcome page links to `/files/EduMesh.apk`. Android will ask permission to install from the browser; allow it for this one file.
+4. Install the Android app. The welcome page links to `/files/EduMesh.apk` (arm64); older 32-bit phones use the `/files/EduMesh-32bit.apk` link. Android will ask permission to install from the browser; allow it for this one file.
 
-If the download does not work, put the APK in `uploads/`:
+If the download does not work, put both APKs in `uploads/`:
 
 ```bash
 sudo cp /path/to/EduMesh.apk uploads/EduMesh.apk
-sudo chmod 644 uploads/EduMesh.apk
+sudo cp /path/to/EduMesh-32bit.apk uploads/EduMesh-32bit.apk
+sudo chmod 644 uploads/EduMesh.apk uploads/EduMesh-32bit.apk
 ```
 
 Reload the welcome page. If you build the app yourself, see the APK deployment section in [README.md](../README.md#apk-deployment).
@@ -492,7 +493,7 @@ deactivate
 sudo systemctl restart lumina-hub.service
 ```
 
-- **Update the app download:** `setup_hub.sh` calls `build_app.sh`, which builds a signed release APK into `uploads/EduMesh.apk` only when the Android source, Flutter/Android SDK, and `android/key.properties` plus keystore are present on the setup machine. That toolchain takes roughly 10–14 GB persistent disk (16–20 GB peak with build intermediates) and 4+ GB RAM, so most hubs should keep a prebuilt `app-release.apk` copied from a dev machine instead. Set `LUMINA_BUILD_APP=0` to skip the check.
+- **Update the app download:** `setup_hub.sh` calls `build_app.sh`, which builds signed split ARM release APKs into `uploads/EduMesh.apk` (arm64) and `uploads/EduMesh-32bit.apk` (armv7) only when the Android source, Flutter/Android SDK, and `android/key.properties` plus keystore are present on the setup machine. Each must stay under 25 MB or the script keeps the existing APKs. That toolchain takes roughly 10–14 GB persistent disk (16–20 GB peak with build intermediates) and 4+ GB RAM, so most hubs should keep prebuilt APKs copied from a dev machine instead. Set `LUMINA_BUILD_APP=0` to skip the check.
 - **Move the install folder:** re-run setup from the new location so the systemd units point there, then `sudo systemctl daemon-reload`.
 - **Nightly reboot:** the hub reboots at 3:00 AM by design. The hotspot and hub start again on boot.
 
