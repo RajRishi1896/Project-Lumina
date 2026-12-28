@@ -49,6 +49,7 @@ def apply_schema(conn: sqlite3.Connection,
         duration_seconds INTEGER DEFAULT 0,
         file_size INTEGER DEFAULT 0,
         subject_id TEXT DEFAULT '',
+        video_compression_done INTEGER DEFAULT 0,
         deleted_at TEXT
     )''')
     for table_sql in (
@@ -92,6 +93,7 @@ def apply_schema(conn: sqlite3.Connection,
         duration_seconds INTEGER DEFAULT 0,
         position INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT DEFAULT '',
+        video_compression_done INTEGER DEFAULT 0,
         FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
     )''')
     c.execute('''CREATE TABLE IF NOT EXISTS course_progress (
@@ -234,6 +236,8 @@ def apply_schema(conn: sqlite3.Connection,
         "ALTER TABLE courses ADD COLUMN version INTEGER DEFAULT 1",
         "ALTER TABLE topics ADD COLUMN unlock_mode TEXT DEFAULT 'all'",
         "ALTER TABLE course_resources ADD COLUMN updated_at TEXT DEFAULT ''",
+        "ALTER TABLE resources ADD COLUMN video_compression_done INTEGER DEFAULT 0",
+        "ALTER TABLE course_resources ADD COLUMN video_compression_done INTEGER DEFAULT 0",
     ):
         try:
             c.execute(_ddl)
@@ -300,6 +304,7 @@ def apply_schema(conn: sqlite3.Connection,
         (gen_uid("GRD"), "General"),
     )
     c.execute('INSERT OR IGNORE INTO settings (key, value) VALUES ("log_retention", "30d")')
+    c.execute('INSERT OR IGNORE INTO settings (key, value) VALUES ("video_compression", "0")')
 
     # Rebuild FTS5 trigram index if the table is missing or empty.
     def _rebuild_fts() -> None:

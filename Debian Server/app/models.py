@@ -227,6 +227,11 @@ class AuditLogResponse(BaseModel):
 class SettingsResponse(BaseModel):
     """Admin settings response."""
     log_retention: str = Field(..., description="Log retention policy.", json_schema_extra={"example": "30d"})
+    video_compression: bool = Field(
+        default=False,
+        description="Whether uploaded videos are compressed automatically in the background.",
+        json_schema_extra={"example": False},
+    )
 class HubStatsResponse(BaseModel):
     """Hub statistics response (actual /stats shape)."""
     scholars: int = Field(..., description="Total registered scholars.", json_schema_extra={"example": 42})

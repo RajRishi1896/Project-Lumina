@@ -13,6 +13,7 @@ from app.audit import audit, Action
 from app.async_db import db_fetch, db_fetch_one
 from app.course_meta import bump_course_version
 from app.dependencies import verify_teacher
+from app import video_compression
 from app.routers.resources import ALLOWED_EXTENSIONS, ALLOWED_RESOURCE_TYPES, _TYPE_ALIASES
 from app.routers import course_zip
 # Canonical type allowlist lives in resources.py (top-level import is cycle-free:
@@ -90,6 +91,7 @@ async def upload_course_resource(  # noqa: PLR0913
     await audit(action=Action.UPLOAD_COURSE_RESOURCE, username=teacher_user, resource_type="course_resource",
                 resource_id=resource_id, resource_name=disp_title,
                 context={"course_id": course_id, "file_size": total_size})
+    await video_compression.enqueue_if_enabled("course_resources", resource_id, dest_path, saved_name)
     row = await db_fetch_one("SELECT * FROM course_resources WHERE id = ?", (resource_id,))
     return dict(row)
 

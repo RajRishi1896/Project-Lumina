@@ -215,16 +215,20 @@ async def lifespan(application: FastAPI):
                 logging.exception("Recycle bin purge failed")
     recycle_task = asyncio.create_task(purge_recycled())
 
+    from app import video_compression
+    video_task = video_compression.start_worker()
+
     yield  # application runs here
 
     # --- SHUTDOWN ---
     for task in (reindex_task, prune_task, log_prune_task, recycle_task,
-                 remote_task, heartbeat_task):
+                 remote_task, heartbeat_task, video_task):
         task.cancel()
     await asyncio.gather(
         reindex_task, prune_task, log_prune_task, recycle_task, remote_task,
-        heartbeat_task, return_exceptions=True,
+        heartbeat_task, video_task, return_exceptions=True,
     )
+    await video_compression.stop_worker()
     try:
         await remote_tunnel.tunnel.stop()
         await asyncio.to_thread(remote_upnp.remove_port)

@@ -7,11 +7,13 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, Query
 import app.audit as audit_module
 from app.audit import audit, Action
-from app.async_db import db_exec, db_fetch_one
+from app.async_db import db_exec, db_fetch, db_fetch_one
 from app.models import AuditLogResponse, SettingsResponse, StatusResponse
 from app.dependencies import verify_admin
+from app import video_compression
 
 router = APIRouter()
+ALLOWED_RETENTION_POLICIES = ("24h", "7d", "30d", "3m", "6m", "never", "none")
 
 
 @router.get("/admin/log", response_model=AuditLogResponse,
@@ -122,41 +124,84 @@ async def admin_log(  # noqa: PLR0913
 
 @router.get("/api/admin/settings", response_model=SettingsResponse,
             summary="Get admin settings",
-            description="Returns current admin settings (log retention policy). Admin-only.",
+            description="Returns current admin settings (log retention policy and automatic video compression). Admin-only.",
             tags=["Admin"],
             responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
 async def get_admin_settings(admin_user: str = Depends(verify_admin)):
     """Get current admin settings.
 
     Returns:
-        Dict with log_retention policy value (defaults to "30d").
+        Dict with log_retention policy value and video_compression flag.
     """
-    row = await db_fetch_one("SELECT value FROM settings WHERE key = 'log_retention'")
-    return {"log_retention": row[0] if row else "30d"}
+    rows = await db_fetch(
+        "SELECT key, value FROM settings WHERE key IN ('log_retention', 'video_compression')"
+    )
+    values = {row[0]: row[1] for row in rows}
+    return {
+        "log_retention": values.get("log_retention") or "30d",
+        "video_compression": str(values.get("video_compression", "0")).strip().lower()
+        in ("1", "true", "on", "yes"),
+    }
 
 
 @router.post("/api/admin/settings", response_model=StatusResponse,
              summary="Update admin settings",
-             description="Updates the log retention policy. Admin-only. Valid policies: 24h, 7d, 30d, 3m, 6m, never, none.",
+             description="Updates the log retention policy and/or automatic video compression. Admin-only. Valid policies: 24h, 7d, 30d, 3m, 6m, never, none. Both fields are optional, but at least one must be supplied.",
              tags=["Admin"],
-             responses={400: {"description": "Invalid retention policy"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+             responses={400: {"description": "Invalid setting value or no settings supplied"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
 async def set_admin_settings(data: dict, admin_user: str = Depends(verify_admin)):
-    """Update the log retention policy.
+    """Update the log retention policy and/or video compression setting.
 
     Args:
-        data: LogRetentionUpdate with a policy field.
+        data: Dict containing a retention ``policy`` and/or boolean
+            ``video_compression`` field.
 
     Returns:
         Status dict indicating success.
     Raises:
-        HTTPException 400: If the policy value is not recognized.
+        HTTPException 400: If a value is not recognized or nothing is supplied.
     """
-    if data.get('policy') not in ("24h", "7d", "30d", "3m", "6m", "never", "none"):
+    has_policy = "policy" in data
+    has_video = "video_compression" in data
+    if has_policy and data.get("policy") not in ALLOWED_RETENTION_POLICIES:
         raise HTTPException(status_code=400, detail="Invalid log retention policy.")  # i18n: user-facing error message
-    await db_exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('log_retention', ?)", (data.get('policy'),))
-    await audit(action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="settings",
-                resource_name="log_retention", context={"policy": data.get('policy')})
+    if has_video and not isinstance(data.get("video_compression"), bool):
+        raise HTTPException(status_code=400, detail="video_compression must be true or false.")  # i18n: user-facing error message
+    if not has_policy and not has_video:
+        raise HTTPException(status_code=400, detail="No settings to update.")  # i18n: user-facing error message
+    if has_policy:
+        await db_exec(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('log_retention', ?)",
+            (data.get("policy"),),
+        )
+        await audit(
+            action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="settings",
+            resource_name="log_retention", context={"policy": data.get("policy")},
+        )
+    if has_video:
+        await video_compression.set_enabled(bool(data.get("video_compression")))
+        await audit(
+            action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="settings",
+            resource_name="video_compression",
+            context={"video_compression": bool(data.get("video_compression"))},
+        )
     return {"status": "success"}
+
+
+@router.post("/api/admin/videos/compress-existing",
+             summary="Queue existing videos for compression",
+             description="Queues every stored library and course video that has not been compressed yet for background 720p H.264/AAC compression. Admin-only.",
+             tags=["Admin"],
+             responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+async def compress_existing_videos(admin_user: str = Depends(verify_admin)):
+    """Queue all uncompressed stored videos for background compression."""
+    result = await video_compression.enqueue_existing()
+    await audit(
+        action=Action.CHANGE_SETTINGS, username=admin_user,
+        resource_type="video_compression", resource_name="compress_existing",
+        context=result,
+    )
+    return {"status": "success", **result}
 
 
 @router.get("/api/admin/logs/download",

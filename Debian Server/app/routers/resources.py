@@ -11,6 +11,7 @@ from app.dependencies import verify_teacher, can_manage_resource
 from app.models import UploadResponse, DeleteResourceResponse
 from app.routers.resource_catalog import invalidate_catalog_cache
 from app.routers.teacher_courses import _write_chunked
+from app import video_compression
 
 router = APIRouter()
 
@@ -146,6 +147,7 @@ async def upload_resource(title: str = Query(..., description="Display title"), 
     await audit(action=Action.UPLOAD_RESOURCE, username=teacher_user, resource_type="resource",
                 resource_id=resource_id, resource_name=title,
                 context={"subject": subject, "grade": grade, "type": type})
+    await video_compression.enqueue_if_enabled("resources", resource_id, file_path, uuid_name)
     return {"status": "success", "filename": uuid_name, "original_name": original_filename}
 
 
