@@ -76,6 +76,7 @@ sudo nmcli connection delete LuminaHub 2>/dev/null || true
 sudo nmcli connection add type wifi ifname "$WIFI_IF" con-name LuminaHub autoconnect yes ssid "Lumina Hub"
 sudo nmcli connection modify LuminaHub ipv4.addresses 10.42.0.1/24
 sudo nmcli connection modify LuminaHub wifi-sec.key-mgmt wpa-psk wifi-sec.psk "lumina2026"
+sudo nmcli connection modify LuminaHub 802-11-wireless.powersave 2
 
 # 7. Read saved band preference from this installation's data directory.
 BAND_PREF="$SCRIPT_DIR/data/band_pref.txt"

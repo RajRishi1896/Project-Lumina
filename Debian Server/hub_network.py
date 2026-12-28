@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -269,6 +270,28 @@ def lan_dns_target(ip_output: str, route_output: str) -> tuple[str, str]:
     return interface, gateway
 
 
+def disable_wifi_powersave() -> None:
+    """Keep the Wi-Fi radio awake so the hub does not drop off the network."""
+    binary = shutil.which("iw")
+    if not binary:
+        for candidate in ("/sbin/iw", "/usr/sbin/iw"):
+            if os.path.exists(candidate):
+                binary = candidate
+                break
+    if not binary:
+        return
+    try:
+        interfaces = [
+            path.name
+            for path in Path("/sys/class/net").iterdir()
+            if (path / "wireless").exists() or (path / "phy80211").exists()
+        ]
+    except OSError:
+        return
+    for interface in interfaces:
+        _run_quiet([binary, "dev", interface, "set", "power_save", "off"])
+
+
 def refresh_lan_dns(ip_output: str | None = None) -> bool:
     """Update the wired LAN DNS forwarder when the route/interface changes."""
     if ip_output is None:
@@ -342,6 +365,7 @@ def refresh(*, update_dns: bool = True, restart: bool = True) -> dict[str, objec
             mode=0o644,
         )
         dns_changed = refresh_lan_dns(ip_output) if update_dns else False
+        disable_wifi_powersave()
         # Before the uplink has an address (early boot), keep the previous
         # leaf instead of stripping its LAN SANs and renewing it twice.
         cert_changed = (
