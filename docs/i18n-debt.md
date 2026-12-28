@@ -6,14 +6,14 @@ Tracks keys present in English source (`app_en.arb`, `en.json`) that are missing
 
 | Surface | Key count | Debt |
 |----------|-----------|-------|
-| Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 802 each | 0 missing; 43 keys have drafts pending review: `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, the two admin re-enable messages, `flashcards.deck_deleted`, the 17 `setup.*` checklist keys, plus 19 keys repaired on 2026-12-07 (47 values: `sg.*` guide bodies, delete/transfer confirmations, empty states); 12 French teacher-portal keys are identical-by-language (see below) |
+| Web (`static/lang/*.json`: en, hi, kn, fr, ta, te) | 803 each | 0 missing; 44 keys have drafts pending review: `sg.app_body`, `help.troubleshooting_body`, `welcome.guide.getting_started_body`, `welcome.guide.troubleshooting_body`, `welcome.download_32bit` (added 2026-12-28), the two admin re-enable messages, `flashcards.deck_deleted`, the 17 `setup.*` checklist keys, plus 19 keys repaired on 2026-12-07 (47 values: `sg.*` guide bodies, delete/transfer confirmations, empty states); 12 French teacher-portal keys are identical-by-language (see below) |
 | Flutter (`app_xx.arb`: en, hi, kn, fr, ta, te) | 446 each | 0 missing; 42 keys per language are machine-assisted drafts pending native-speaker review |
 
 ---
 
 ## Web JSON (static/lang/*.json): PARTIAL
 
-All 802 web keys were present in all 6 files in the 2026-12-07 parity check. Values intentionally identical to English:
+All 803 web keys were present in all 6 files in the 2026-12-28 parity check; `welcome.download_32bit` is a machine-assisted draft in the five non-English locales awaiting native-speaker review. Values intentionally identical to English:
 
 | Category | Examples |
 |----------|----------|
