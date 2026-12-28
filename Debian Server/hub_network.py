@@ -25,10 +25,7 @@ LAN_DNS_PATH = Path("/etc/dnsmasq.d/lumina-lan.conf")
 HOTSPOT_IP = "10.42.0.1"
 HOTSPOT_SSID = "Lumina Hub"
 HOTSPOT_PASSWORD = "lumina2026"
-WIFI_QR = f"WIFI:T:WPA;S:{HOTSPOT_SSID};P:{HOTSPOT_PASSWORD};;"
 HUB_PORT = 8000
-PROBE_PORT = 8080
-CA_HTTP_PATH = "/tls/hub-ca.crt"
 
 
 def _run(arguments: list[str], *, timeout: int = 5) -> str:
@@ -139,14 +136,98 @@ def hub_urls(addresses: list[str], *, hotspot_active: bool = True) -> list[str]:
     return urls
 
 
-def _qr_block() -> str:
-    """Render the hotspot Wi-Fi QR code in terminal block characters."""
+class WifiQrError(RuntimeError):
+    """Raised when the connected WiFi network or its QR payload is missing."""
+
+
+def _qr_escape(value: str) -> str:
+    """Escape ZXing WiFi QR meta characters."""
+    return "".join(f"\\{character}" if character in '\\;,:,"' else character for character in value)
+
+
+def wifi_qr_payload(ssid: str, password: str = "", key_mgmt: str = "wpa-psk") -> str:
+    """Build the WiFi QR payload for a network, or raise when credentials are absent."""
+    ssid = (ssid or "").strip()
+    if not ssid:
+        raise WifiQrError("WiFi network name is empty")
+    kind = (key_mgmt or "").strip().lower()
+    if kind in ("", "none", "open"):
+        return f"WIFI:T:nopass;S:{_qr_escape(ssid)};;"
+    auth = "WEP" if "wep" in kind else ("SAE" if "sae" in kind else "WPA")
+    if not password:
+        raise WifiQrError(f"WiFi password is not available for {ssid}")
+    return f"WIFI:T:{auth};S:{_qr_escape(ssid)};P:{_qr_escape(password)};;"
+
+
+def _active_wifi_profile() -> tuple[str, str, str]:
+    """Read the active WiFi connection's SSID, password, and key management."""
+    devices = _run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"])
+    wifi_device = ""
+    for line in devices.splitlines():
+        parts = line.split(":")
+        if len(parts) >= 3 and parts[1] == "wifi" and parts[2] == "connected":
+            wifi_device = parts[0]
+            break
+    if not wifi_device:
+        raise WifiQrError("no active WiFi connection found")
+    connection_out = _run(
+        ["nmcli", "-t", "-f", "GENERAL.CONNECTION", "device", "show", wifi_device]
+    )
+    profile = ""
+    for line in connection_out.splitlines():
+        if line.startswith("GENERAL.CONNECTION:"):
+            profile = line.split(":", 1)[1].strip().replace("\\:", ":")
+            break
+    if not profile or profile == "--":
+        raise WifiQrError(f"no saved WiFi profile for {wifi_device}")
+    ssid = _run(
+        ["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", profile]
+    ).strip()
+    if not ssid:
+        raise WifiQrError(f"WiFi name not found for profile {profile}")
+    key_mgmt = _run(
+        ["nmcli", "-g", "802-11-wireless-security.key-mgmt", "connection", "show", profile]
+    ).strip()
+    password = ""
+    if key_mgmt and key_mgmt != "none":
+        password = _run(
+            ["nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show", profile]
+        ).strip()
+    return ssid, password, key_mgmt
+
+
+def parse_wifi_address(ip_output: str) -> str:
+    """Return the connected WiFi interface's IPv4 address, or empty."""
+    interfaces = {
+        name for name in parse_interface_addresses(ip_output)
+        if name.startswith(("wl", "wlan"))
+    }
+    try:
+        for path in Path("/sys/class/net").iterdir():
+            if (path / "wireless").exists() or (path / "phy80211").exists():
+                interfaces.add(path.name)
+    except OSError:
+        pass
+    addresses = parse_interface_addresses(ip_output)
+    for name in sorted(interfaces):
+        for address in addresses.get(name, []):
+            if (
+                address != HOTSPOT_IP
+                and not address.startswith("127.")
+                and not address.startswith("169.254.")
+            ):
+                return address
+    return ""
+
+
+def _qr_block(payload: str) -> str:
+    """Render a WiFi QR payload in terminal block characters."""
     try:
         import qrcode
-    except ImportError:
-        return ""
+    except ImportError as error:
+        raise WifiQrError("QR library (qrcode) is not installed") from error
     qr = qrcode.QRCode(box_size=1, border=1)
-    qr.add_data(WIFI_QR)
+    qr.add_data(payload)
     qr.make(fit=True)
     return "\n".join(
         "    " + "".join("\u2588\u2588" if cell else "  " for cell in row)
@@ -154,10 +235,55 @@ def _qr_block() -> str:
     )
 
 
+def _banner_content(ip_output: str) -> dict[str, object]:
+    """Collect addresses, WiFi credentials, and the QR block for the banner."""
+    addresses = parse_lan_addresses(ip_output)
+    hotspot_active = parse_hotspot_active(ip_output)
+    wifi_address = parse_wifi_address(ip_output)
+    key_mgmt = ""
+    if hotspot_active:
+        wifi_ssid, wifi_password, key_mgmt = HOTSPOT_SSID, HOTSPOT_PASSWORD, "wpa-psk"
+    else:
+        try:
+            wifi_ssid, wifi_password, key_mgmt = _active_wifi_profile()
+        except WifiQrError as error:
+            wifi_ssid, wifi_password, qr_error = "", "", str(error)
+            return {
+                "addresses": addresses,
+                "hotspot_active": hotspot_active,
+                "wifi_address": wifi_address,
+                "wifi_ssid": wifi_ssid,
+                "wifi_password": wifi_password,
+                "qr_block": "",
+                "qr_error": qr_error,
+            }
+    try:
+        qr_block = _qr_block(wifi_qr_payload(wifi_ssid, wifi_password, key_mgmt))
+        qr_error = ""
+    except WifiQrError as error:
+        qr_block, qr_error = "", str(error)
+    return {
+        "addresses": addresses,
+        "hotspot_active": hotspot_active,
+        "wifi_address": wifi_address,
+        "wifi_ssid": wifi_ssid,
+        "wifi_password": wifi_password,
+        "qr_block": qr_block,
+        "qr_error": qr_error,
+    }
+
+
 def render_issue(
-    addresses: list[str], qr_block: str = "", *, hotspot_active: bool = True
+    addresses: list[str],
+    qr_block: str = "",
+    *,
+    hotspot_active: bool = True,
+    wifi_ssid: str = "",
+    wifi_password: str = "",
+    qr_error: str = "",
+    wifi_address: str = "",
 ) -> str:
-    """Build the boot console banner with router-LAN and hotspot URLs."""
+    """Build the boot console banner with the server WiFi IP and WiFi QR code."""
     lines = [
         "",
         "============================================================",
@@ -165,19 +291,13 @@ def render_issue(
         "============================================================",
         "",
     ]
-    for index, address in enumerate(addresses):
-        lines.append(f"   Server (WiFi/router): https://{address}:{HUB_PORT}")
-        if index == 0:
-            lines.append(
-                f"   CA cert (HTTP):       http://{address}:{PROBE_PORT}{CA_HTTP_PATH}"
-            )
-    if not addresses and not hotspot_active:
+    server_address = wifi_address or (addresses[0] if addresses else "")
+    if server_address:
+        lines.append(f"   Server (WiFi):        https://{server_address}:{HUB_PORT}")
+    elif not hotspot_active:
         lines.append("   Server: waiting for a network address...")
     if hotspot_active:
         lines.append(f"   Server (hotspot):     https://{HOTSPOT_IP}:{HUB_PORT}")
-        lines.append(
-            f"   CA cert (hotspot):    http://{HOTSPOT_IP}:{PROBE_PORT}{CA_HTTP_PATH}"
-        )
     lines.append("")
     if hotspot_active:
         lines.extend(
@@ -185,23 +305,43 @@ def render_issue(
                 f"   Hotspot:  {HOTSPOT_SSID}",
                 f"   Password: {HOTSPOT_PASSWORD}",
                 "",
-            )
-        )
-    if addresses:
-        lines.extend(
-            (
-                "   Devices on the same WiFi/router: open the WiFi/router address above.",
+                "   Scan QR to connect to WiFi:",
                 "",
             )
         )
-    if hotspot_active:
-        lines.extend(("   Scan QR to connect to WiFi:", ""))
         if qr_block:
             lines.extend((qr_block, ""))
+        if qr_error:
+            lines.extend((f"   QR error: {qr_error}", ""))
         lines.extend(
             (
                 "   Then open in browser:",
                 f"   https://{HOTSPOT_IP}:{HUB_PORT}",
+                "",
+            )
+        )
+    else:
+        if wifi_ssid:
+            lines.append(f"   WiFi:     {wifi_ssid}")
+            if wifi_password:
+                lines.append(f"   Password: {wifi_password}")
+            lines.append("")
+        if qr_error:
+            lines.extend((f"   QR error: {qr_error}", ""))
+        elif qr_block:
+            lines.extend(("   Scan QR to connect to WiFi:", "", qr_block, ""))
+        if server_address:
+            lines.extend(
+                (
+                    "   Then open in browser:",
+                    f"   https://{server_address}:{HUB_PORT}",
+                    "",
+                )
+            )
+    if addresses:
+        lines.extend(
+            (
+                "   Devices on the same WiFi/router: open the WiFi/router address above.",
                 "",
             )
         )
@@ -352,16 +492,31 @@ def _reload_console() -> None:
     _run_quiet(["/sbin/agetty", "--reload"])
 
 
-def refresh(*, update_dns: bool = True, restart: bool = True) -> dict[str, object]:
+def _redraw_console() -> None:
+    """Restart tty1 getty so the full banner replaces the screen cleanly."""
+    _run_quiet(["systemctl", "try-restart", "--no-block", "getty@tty1.service"])
+
+
+def refresh(
+    *, update_dns: bool = True, restart: bool = True, redraw: bool = False
+) -> dict[str, object]:
     """Refresh all hub network-facing artifacts; return what changed."""
     with _refresh_lock():
         ip_output = _run(["ip", "-4", "-o", "addr", "show"])
-        addresses = parse_lan_addresses(ip_output)
-        hotspot_active = parse_hotspot_active(ip_output)
-        qr_block = _qr_block() if hotspot_active else ""
+        banner = _banner_content(ip_output)
+        addresses = list(banner["addresses"])
+        hotspot_active = bool(banner["hotspot_active"])
         issue_changed = _write_if_changed(
             ISSUE_PATH,
-            render_issue(addresses, qr_block, hotspot_active=hotspot_active),
+            render_issue(
+                addresses,
+                str(banner["qr_block"]),
+                hotspot_active=hotspot_active,
+                wifi_ssid=str(banner["wifi_ssid"]),
+                wifi_password=str(banner["wifi_password"]),
+                qr_error=str(banner["qr_error"]),
+                wifi_address=str(banner["wifi_address"]),
+            ),
             mode=0o644,
         )
         dns_changed = refresh_lan_dns(ip_output) if update_dns else False
@@ -371,7 +526,9 @@ def refresh(*, update_dns: bool = True, restart: bool = True) -> dict[str, objec
         cert_changed = (
             refresh_certificate() if addresses or hotspot_active else False
         )
-    if issue_changed:
+    if redraw:
+        _redraw_console()
+    elif issue_changed:
         _reload_console()
     if cert_changed and restart:
         # Outside the lock: ExecStartPre also takes it, so a blocking restart
@@ -380,6 +537,7 @@ def refresh(*, update_dns: bool = True, restart: bool = True) -> dict[str, objec
     return {
         "addresses": addresses,
         "hotspot_active": hotspot_active,
+        "qr_error": str(banner["qr_error"]),
         "issue_changed": issue_changed,
         "dns_changed": dns_changed,
         "cert_changed": cert_changed,
@@ -392,6 +550,7 @@ def main() -> int:
     parser.add_argument("--urls", action="store_true", help="print hub URLs, one per line")
     parser.add_argument("--no-restart", action="store_true", help="do not restart lumina-hub")
     parser.add_argument("--quiet", action="store_true", help="print only errors")
+    parser.add_argument("--redraw", action="store_true", help="force the console banner to redraw")
     args = parser.parse_args()
 
     if args.print or args.urls:
@@ -399,15 +558,27 @@ def main() -> int:
         addresses = parse_lan_addresses(ip_output)
         hotspot_active = parse_hotspot_active(ip_output)
         if args.print:
-            qr_block = _qr_block() if hotspot_active else ""
+            banner = _banner_content(ip_output)
+            if banner["qr_error"]:
+                print(f"[ERROR] Could not build WiFi QR code: {banner['qr_error']}", file=sys.stderr)
             sys.stdout.write(
-                render_issue(addresses, qr_block, hotspot_active=hotspot_active)
+                render_issue(
+                    addresses,
+                    str(banner["qr_block"]),
+                    hotspot_active=hotspot_active,
+                    wifi_ssid=str(banner["wifi_ssid"]),
+                    wifi_password=str(banner["wifi_password"]),
+                    qr_error=str(banner["qr_error"]),
+                    wifi_address=str(banner["wifi_address"]),
+                )
             )
         else:
             print("\n".join(hub_urls(addresses, hotspot_active=hotspot_active)))
         return 0
 
-    result = refresh(restart=not args.no_restart)
+    result = refresh(restart=not args.no_restart, redraw=args.redraw)
+    if result["qr_error"]:
+        print(f"[ERROR] Could not build WiFi QR code: {result['qr_error']}", file=sys.stderr)
     if not args.quiet:
         urls = hub_urls(
             result["addresses"], hotspot_active=bool(result["hotspot_active"])

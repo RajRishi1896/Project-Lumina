@@ -95,10 +95,40 @@ def render_units(install_root: Path) -> dict[str, str]:
             "",
         )
     )
+    banner_service = "\n".join(
+        (
+            "[Unit]",
+            "Description=Lumina Hub boot banner refresh",
+            "After=lumina-hub.service",
+            "",
+            "[Service]",
+            "Type=oneshot",
+            f"ExecStart=/usr/bin/env {_systemd_quote(python, command_argument=True)} "
+            f"{_systemd_quote(network_helper, command_argument=True)} --redraw --no-restart",
+            "",
+        )
+    )
+    banner_timer = "\n".join(
+        (
+            "[Unit]",
+            "Description=Refresh Lumina Hub boot banner after startup",
+            "",
+            "[Timer]",
+            "OnBootSec=18s",
+            "AccuracySec=1s",
+            "Unit=lumina-banner.service",
+            "",
+            "[Install]",
+            "WantedBy=timers.target",
+            "",
+        )
+    )
     return {
         "lumina-hub.service": hub_service,
         "lumina-hotspot.service": hotspot_service,
         "lumina-disk-tune.service": disk_tune_service,
+        "lumina-banner.service": banner_service,
+        "lumina-banner.timer": banner_timer,
     }
 
 

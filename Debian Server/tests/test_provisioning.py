@@ -8,13 +8,28 @@ the hub, and stay non-fatal; the existing units must keep their names.
 import provisioning_config
 
 
-def test_render_units_keeps_the_three_units(tmp_path) -> None:
+def test_render_units_keeps_the_expected_units(tmp_path) -> None:
     units = provisioning_config.render_units(tmp_path)
     assert set(units) == {
         "lumina-hub.service",
         "lumina-hotspot.service",
         "lumina-disk-tune.service",
+        "lumina-banner.service",
+        "lumina-banner.timer",
     }
+
+
+def test_banner_timer_redraws_the_console_after_network_startup(tmp_path) -> None:
+    install_root = tmp_path / "hub dir with spaces"
+    units = provisioning_config.render_units(install_root)
+    timer = units["lumina-banner.timer"]
+    service = units["lumina-banner.service"]
+    assert "OnBootSec=18s" in timer
+    assert "Unit=lumina-banner.service" in timer
+    assert "WantedBy=timers.target" in timer
+    assert "After=lumina-hub.service" in service
+    assert (install_root.resolve() / "hub_network.py").as_posix() in service
+    assert "--redraw --no-restart" in service
 
 
 def test_disk_tune_runs_before_hub_and_fails_soft(tmp_path) -> None:

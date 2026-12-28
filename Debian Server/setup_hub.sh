@@ -180,6 +180,7 @@ else
 fi
 
 systemctl daemon-reload
+systemctl enable lumina-banner.timer 2>/dev/null || true
 systemctl stop lumina-hub 2>/dev/null || true
 systemctl enable lumina-hub 2>/dev/null || true
 systemctl start lumina-hub
