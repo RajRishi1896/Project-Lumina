@@ -249,6 +249,100 @@
             </div>
         </div>
 
+        <!-- Section: Global Access / Remote Access (Admin Only) -->
+        <div class="card" id="globalAccessCard" style="display: none;">
+            <div class="card-title" style="font-weight: 800;" data-i18n="settings.global_title">Global Access</div>
+            <div id="globalAccessNotif" style="display: none; padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 6px; font-weight: 700; font-size: 0.85rem; text-align: center; border: 1px solid transparent;"></div>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 1rem;" data-i18n="settings.global_desc">Let students reach this hub from outside the school network.</p>
+
+            <!-- Global Access status summary -->
+            <div style="font-size: 0.85rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 1rem;">
+                <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem;">
+                    <strong data-i18n="settings.status_label">Status:</strong>
+                    <span id="globalAccessBadge" style="display: inline-block; padding: 0.1rem 0.5rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; border: 1px solid var(--text-muted); color: var(--text-muted);"></span>
+                </div>
+                <div style="margin-bottom: 0.25rem;">
+                    <strong data-i18n="settings.global_school_id">School ID</strong>:
+                    <span id="globalSchoolId" style="font-weight: 700; color: var(--text-primary);"></span>
+                </div>
+                <div id="globalRemoteUrlRow" style="display: none; margin-bottom: 0.25rem;">
+                    <strong data-i18n="settings.global_remote_url">Remote URL</strong>:
+                    <span id="globalRemoteUrl" style="font-weight: 700; color: var(--teal); word-break: break-all;"></span>
+                </div>
+                <div style="margin-bottom: 0.25rem;">
+                    <strong data-i18n="settings.global_rendezvous">Rendezvous</strong>:
+                    <span id="globalRendezvousStatus" style="font-weight: 700;"></span>
+                </div>
+                <div id="globalRendezvousHint" style="display: none; padding: 0.6rem 0.85rem; margin: 0.5rem 0; border-radius: var(--radius-sm); border: 1px solid var(--outline); background: var(--surface-container); font-size: 0.8rem; color: var(--text-secondary);" data-i18n="settings.global_rendezvous_hint">Run remote setup on the hub before pairing devices.</div>
+                <div>
+                    <strong data-i18n="settings.global_p2p">Peer-to-peer</strong>:
+                    <span id="globalP2pStatus" style="font-weight: 700;"></span>
+                </div>
+            </div>
+
+            <!-- Global Access actions -->
+            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1.25rem;">
+                <button id="btn-globalEnable" class="btn btn-outline" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem; border-color: var(--teal); color: var(--teal); font-weight: 700;" data-i18n="settings.global_enable_btn">Enable Remote Access</button>
+                <button id="btn-globalDisable" class="btn btn-outline" style="display: none; min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem; border-color: var(--danger); color: var(--danger); font-weight: 700;" data-i18n="settings.global_disable_btn">Disable Remote Access</button>
+                <button id="btn-globalRepublish" class="btn btn-outline" style="display: none; min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem; border-color: var(--teal); color: var(--teal); font-weight: 700;" data-i18n="settings.global_republish_btn">Re-publish Endpoints</button>
+                <button id="btn-globalRefresh" class="btn btn-outline" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem; font-weight: 700;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                    <span data-i18n="settings.refresh">Refresh</span>
+                </button>
+            </div>
+
+            <!-- Global Access pairing -->
+            <div style="margin-bottom: 1.25rem;">
+                <div style="font-size: 0.9rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.5rem;" data-i18n="settings.global_pairing_title">Pair a Device</div>
+                <button id="btn-globalGenerateCode" class="btn btn-outline" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem; border-color: var(--teal); color: var(--teal); font-weight: 700;" data-i18n="settings.global_pairing_btn">Generate Pairing Code</button>
+                <div id="globalPairingResult" style="display: none; margin-top: 0.75rem; padding: 0.85rem 1rem; border: 1px solid var(--outline); border-radius: var(--radius-sm); background: var(--surface-container);">
+                    <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted);" data-i18n="settings.global_pairing_code_label">Pairing code</div>
+                    <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.75rem; margin-top: 0.25rem;">
+                        <span id="globalPairingCode" style="font-size: 1.75rem; font-weight: 800; letter-spacing: 0.2em; color: var(--text-primary);"></span>
+                        <span id="globalPairingCountdown" style="font-size: 0.85rem; font-weight: 700; color: var(--text-secondary);"></span>
+                    </div>
+                    <div style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4; margin-top: 0.5rem;" data-i18n="settings.global_pairing_hint">Enter this code in the app's Remote access screen.</div>
+                </div>
+            </div>
+
+            <!-- Global Access paired devices -->
+            <div>
+                <div style="font-size: 0.9rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.5rem;" data-i18n="settings.global_devices_title">Paired Devices</div>
+                <div style="border: 1px solid var(--outline); border-radius: var(--radius-sm); overflow-x: auto;">
+                    <table class="table" style="width: 100%; table-layout: auto;">
+                        <thead>
+                            <tr>
+                                <th style="padding: 0.5rem 0.6rem; font-size: 0.78rem;" data-i18n="settings.global_col_device">Device</th>
+                                <th style="padding: 0.5rem 0.6rem; font-size: 0.78rem;" data-i18n="settings.global_col_id">Device ID</th>
+                                <th style="padding: 0.5rem 0.6rem; font-size: 0.78rem;" data-i18n="settings.global_col_created">Created</th>
+                                <th style="padding: 0.5rem 0.6rem; font-size: 0.78rem;" data-i18n="settings.global_col_status">Status</th>
+                                <th style="padding: 0.5rem 0.6rem; font-size: 0.78rem;" data-i18n="settings.global_col_actions">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="globalDevicesTable">
+                            <tr><td colspan="5" class="empty-state" data-i18n="settings.global_devices_loading">Loading devices...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Section: Video Compression (Admin Only) -->
+        <div class="card" id="videoCompressionCard" style="display: none;">
+            <div class="card-title" style="font-weight: 800;" data-i18n="settings.video_compression_title">Video Compression</div>
+            <div id="videoCompressionNotif" style="display: none; padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 6px; font-weight: 700; font-size: 0.85rem; text-align: center; border: 1px solid transparent;"></div>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 1rem;" data-i18n="settings.video_compression_desc">When enabled, newly uploaded videos are automatically compressed with ffmpeg (H.264, max 720p, AAC) in the background and replaced only if smaller. Compression failure keeps the original.</p>
+            <div class="form-group" style="margin-bottom: 1rem;">
+                <label for="videoCompressionSelect" data-i18n="settings.video_compression_label">Compress uploaded videos</label>
+                <select id="videoCompressionSelect" class="form-select" style="max-width: min(260px, 100%); min-height: 48px;">
+                    <option value="false" data-i18n="settings.video_compression_off">Off</option>
+                    <option value="true" data-i18n="settings.video_compression_on">On</option>
+                </select>
+            </div>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 0.75rem;" data-i18n="settings.video_compression_existing_desc">Compress videos that are already stored on the hub. Videos are processed one at a time in the background and replaced only when the result is smaller.</p>
+            <button id="btn-compressExisting" type="button" class="btn btn-outline" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem; border-color: var(--teal); color: var(--teal); font-weight: 700;" data-i18n="settings.video_compression_existing_btn">Compress Existing Videos</button>
+        </div>
+
         <!-- Section: WiFi Band Settings (Admin Only) -->
         <div class="card" id="wifiBandCard" style="display: none;">
             <div class="card-title" style="font-weight: 800;" data-i18n="settings.wifi_band_title">WiFi Band</div>
@@ -291,6 +385,12 @@
         let _adminLogsPage = 1;
         let _adminLogInterval = null;
         let _adminLogsPerPage = 25;
+        let _globalStatus = null;
+        let _globalDevices = [];
+        let _globalDevicesLoaded = false;
+        let _globalBusy = false;
+        let _globalPairingTimer = null;
+        let _videoCompressionValue = 'false';
 
         const SEVERITY_COLORS = {
             info: 'var(--teal)',
@@ -532,6 +632,8 @@
             const adminLogCard = document.getElementById('adminLogCard');
             const downloadLogsCard = document.getElementById('downloadLogsCard');
             const defaultAdminCard = document.getElementById('defaultAdminCard');
+            const globalAccessCard = document.getElementById('globalAccessCard');
+            const videoCompressionCard = document.getElementById('videoCompressionCard');
             const wifiBandCard = document.getElementById('wifiBandCard');
             const rebootCard = document.getElementById('rebootCard');
             const usernameEl = document.getElementById('settingsUsername');
@@ -543,11 +645,14 @@
                 if (adminLogCard) adminLogCard.style.display = 'block';
                 if (downloadLogsCard) downloadLogsCard.style.display = 'block';
                 if (defaultAdminCard) defaultAdminCard.style.display = 'block';
+                if (globalAccessCard) globalAccessCard.style.display = 'block';
+                if (videoCompressionCard) videoCompressionCard.style.display = 'block';
                 if (wifiBandCard) wifiBandCard.style.display = 'block';
                 if (rebootCard) rebootCard.style.display = 'block';
                 loadRetentionSetting();
                 loadAdminLogs();
                 loadDefaultAdminStatus();
+                loadGlobalAccess();
                 loadWifiBand();
                 if (_adminLogInterval) clearInterval(_adminLogInterval);
                 _adminLogInterval = setInterval(loadAdminLogs, 15000);
@@ -556,12 +661,15 @@
                 if (adminLogCard) adminLogCard.style.display = 'none';
                 if (downloadLogsCard) downloadLogsCard.style.display = 'none';
                 if (defaultAdminCard) defaultAdminCard.style.display = 'none';
+                if (globalAccessCard) globalAccessCard.style.display = 'none';
+                if (videoCompressionCard) videoCompressionCard.style.display = 'none';
                 if (wifiBandCard) wifiBandCard.style.display = 'none';
                 if (rebootCard) rebootCard.style.display = 'none';
+                if (_globalPairingTimer) { clearInterval(_globalPairingTimer); _globalPairingTimer = null; }
             }
         }
 
-        /** Loads the current log retention setting. */
+        /** Loads the current log retention and video compression settings. */
         async function loadRetentionSetting() {
             try {
                 const res = await fetch('/api/admin/settings');
@@ -569,8 +677,90 @@
                     const data = await res.json();
                     const sel = document.getElementById('logRetentionSelect');
                     if (sel) sel.value = data.log_retention;
+                    const vc = document.getElementById('videoCompressionSelect');
+                    if (vc && typeof data.video_compression === 'boolean') {
+                        _videoCompressionValue = data.video_compression ? 'true' : 'false';
+                        vc.value = _videoCompressionValue;
+                    }
                 }
-            } catch (e) { console.error("Error loading log retention policy", e); }
+            } catch (e) { console.error("Error loading admin settings", e); }
+        }
+
+        /**
+         * Queue every stored video that has not been compressed yet.
+         */
+        async function compressExistingVideos() {
+            const btn = document.getElementById('btn-compressExisting');
+            if (btn) btn.disabled = true;
+            showNotification('videoCompressionNotif', __('settings.video_compression_existing_queuing'), false);
+            try {
+                const res = await fetch('/api/admin/videos/compress-existing', {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+                if (!res.ok) {
+                    let detail = '';
+                    try { const err = await res.json(); detail = (err && err.detail) || ''; } catch (_) {}
+                    showNotification('videoCompressionNotif', detail || __('settings.video_compression_existing_failed'), true);
+                    return;
+                }
+                const data = await res.json();
+                const count = Number(data.queued || 0);
+                if (count > 0) {
+                    showNotification('videoCompressionNotif', __('settings.video_compression_existing_queued', {count: count}), false);
+                } else {
+                    showNotification('videoCompressionNotif', __('settings.video_compression_existing_none'), false);
+                }
+            } catch (e) {
+                showNotification('videoCompressionNotif', __('settings.connection_error'), true);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        /**
+         * Saves the video compression toggle. Reverts the select if the request fails.
+         * Turning it on asks whether existing videos should be compressed too.
+         * @param {string} value - Selected option value ('true' or 'false')
+         */
+        async function saveVideoCompression(value) {
+            const sel = document.getElementById('videoCompressionSelect');
+            const previous = _videoCompressionValue;
+            let saved = false;
+            if (sel) sel.disabled = true;
+            showNotification('videoCompressionNotif', __('settings.video_compression_saving'), false);
+            try {
+                const res = await fetch('/api/admin/settings', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ video_compression: value === 'true' })
+                });
+                if (res.ok) {
+                    _videoCompressionValue = value;
+                    saved = true;
+                    showNotification('videoCompressionNotif', __('settings.video_compression_saved'), false);
+                } else {
+                    let detail = '';
+                    try { const err = await res.json(); detail = (err && err.detail) || ''; } catch (_) {}
+                    if (sel) sel.value = previous;
+                    showNotification('videoCompressionNotif', detail || __('settings.video_compression_save_failed'), true);
+                }
+            } catch (e) {
+                if (sel) sel.value = previous;
+                showNotification('videoCompressionNotif', __('settings.connection_error'), true);
+            } finally {
+                if (sel) sel.disabled = false;
+            }
+            if (saved && value === 'true') {
+                const compressExisting = await showConfirm(
+                    __('settings.video_compression_retro_title'),
+                    __('settings.video_compression_retro_body'),
+                    false,
+                    __('settings.video_compression_retro_confirm_btn')
+                );
+                if (compressExisting) await compressExistingVideos();
+            }
         }
 
         /**
@@ -672,6 +862,303 @@
                     showNotification('defaultAdminNotif', err.detail || __('settings.notif.enable_failed'), true);
                 }
             } catch (e) { showNotification('defaultAdminNotif', __('settings.connection_error'), true); }
+        }
+
+        /**
+         * Show an inline error notification for a failed remote API request.
+         * Uses the server's detail message when present.
+         * @param {Response} res - Failed fetch response
+         * @param {string} fallbackKey - i18n key used when no detail is returned
+         */
+        async function _notifyGlobalFailure(res, fallbackKey) {
+            let msg = '';
+            try {
+                const err = await res.json();
+                if (err && err.detail) msg = err.detail;
+            } catch (e) {}
+            showNotification('globalAccessNotif', msg || __(fallbackKey), true);
+        }
+
+        /**
+         * Format a server timestamp for display in the active language.
+         * @param {string} ts - SQLite timestamp or ISO string
+         * @returns {string} Localized date/time, or the raw input on parse failure
+         */
+        function _formatGlobalTimestamp(ts) {
+            if (!ts) return '-';
+            let value = String(ts);
+            if (value.indexOf('T') === -1) value = value.replace(' ', 'T') + 'Z';
+            try {
+                const d = new Date(value);
+                if (isNaN(d.getTime())) return String(ts);
+                return new Intl.DateTimeFormat(currentLang || undefined, {dateStyle: 'medium', timeStyle: 'short'}).format(d);
+            } catch (e) { return String(ts); }
+        }
+
+        /** Apply the in-flight and configuration state to Global Access buttons. */
+        function _applyGlobalBusy() {
+            ['btn-globalEnable', 'btn-globalDisable', 'btn-globalRepublish', 'btn-globalRefresh', 'btn-globalGenerateCode'].forEach(function(id) {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const blockedByConfig = id === 'btn-globalGenerateCode' && _globalStatus && !_globalStatus.rendezvous_configured;
+                el.disabled = _globalBusy || blockedByConfig;
+            });
+            document.querySelectorAll('[data-revoke-device]').forEach(function(el) {
+                el.disabled = _globalBusy;
+            });
+        }
+
+        /** Toggle the busy state while a Global Access request runs. */
+        function _setGlobalBusy(busy) {
+            _globalBusy = busy;
+            _applyGlobalBusy();
+        }
+
+        /**
+         * Render the remote-access status payload into the Global Access card.
+         * @param {Object} status - /remote/status payload
+         */
+        function _renderGlobalStatus(status) {
+            _globalStatus = status;
+            const badge = document.getElementById('globalAccessBadge');
+            if (badge) {
+                badge.textContent = status.enabled ? __('settings.status_enabled') : __('settings.status_disabled');
+                badge.style.borderColor = status.enabled ? 'var(--success)' : 'var(--danger)';
+                badge.style.color = status.enabled ? 'var(--success)' : 'var(--danger)';
+            }
+            const schoolEl = document.getElementById('globalSchoolId');
+            if (schoolEl) schoolEl.textContent = status.school_id || '-';
+            const urlRow = document.getElementById('globalRemoteUrlRow');
+            const urlEl = document.getElementById('globalRemoteUrl');
+            if (urlEl) urlEl.textContent = status.tunnel_url || '';
+            if (urlRow) urlRow.style.display = status.tunnel_url ? 'block' : 'none';
+            const rendezvousEl = document.getElementById('globalRendezvousStatus');
+            if (rendezvousEl) {
+                rendezvousEl.textContent = status.rendezvous_configured ? __('settings.global_rendezvous_configured') : __('settings.global_rendezvous_not_configured');
+                rendezvousEl.style.color = status.rendezvous_configured ? 'var(--success)' : 'var(--danger)';
+            }
+            const hint = document.getElementById('globalRendezvousHint');
+            if (hint) hint.style.display = status.rendezvous_configured ? 'none' : 'block';
+            const p2pEl = document.getElementById('globalP2pStatus');
+            if (p2pEl) {
+                p2pEl.textContent = status.p2p_available ? __('settings.global_p2p_available') : __('settings.global_p2p_unavailable');
+                p2pEl.style.color = status.p2p_available ? 'var(--success)' : 'var(--text-muted)';
+            }
+            const enableBtn = document.getElementById('btn-globalEnable');
+            const disableBtn = document.getElementById('btn-globalDisable');
+            const republishBtn = document.getElementById('btn-globalRepublish');
+            if (enableBtn) enableBtn.style.display = status.enabled ? 'none' : 'inline-flex';
+            if (disableBtn) disableBtn.style.display = status.enabled ? 'inline-flex' : 'none';
+            if (republishBtn) republishBtn.style.display = status.enabled ? 'inline-flex' : 'none';
+            _applyGlobalBusy();
+        }
+
+        /** Render the cached paired-device list into the Global Access table. */
+        function _renderGlobalDevices() {
+            const tbody = document.getElementById('globalDevicesTable');
+            if (!tbody) return;
+            if (!_globalDevices.length) {
+                tbody.innerHTML = '<tr><td colspan="5" class="empty-state">' + esc(__('settings.global_devices_empty')) + '</td></tr>';
+                return;
+            }
+            tbody.innerHTML = _globalDevices.map(function(device) {
+                const active = !device.revoked;
+                const statusColor = active ? 'var(--success)' : 'var(--text-muted)';
+                const statusLabel = active ? __('settings.global_device_active') : __('settings.global_device_revoked');
+                const revokeHtml = active
+                    ? '<button type="button" class="btn btn-outline" data-revoke-device="' + esc(device.id) + '" data-revoke-name="' + esc(device.name || device.id) + '" style="min-height: 48px; padding: 0.4rem 0.9rem; font-size: 0.8rem; border-color: var(--danger); color: var(--danger); font-weight: 700;">' + esc(__('settings.global_revoke_btn')) + '</button>'
+                    : '';
+                return '<tr>' +
+                    '<td data-label="' + esc(__('settings.global_col_device')) + '" style="padding: 0.45rem 0.6rem; font-size: 0.82rem; white-space: normal;">' + esc(device.name || '-') + '</td>' +
+                    '<td data-label="' + esc(__('settings.global_col_id')) + '" style="padding: 0.45rem 0.6rem; font-size: 0.78rem; white-space: normal; word-break: break-all;"><code style="font-size: 0.75rem; background: var(--surface-container); padding: 0.15rem 0.35rem; border-radius: 3px;">' + esc(device.id) + '</code></td>' +
+                    '<td data-label="' + esc(__('settings.global_col_created')) + '" style="padding: 0.45rem 0.6rem; font-size: 0.78rem; color: var(--text-muted); white-space: normal;">' + esc(_formatGlobalTimestamp(device.created_at)) + '</td>' +
+                    '<td data-label="' + esc(__('settings.global_col_status')) + '" style="padding: 0.45rem 0.6rem;"><span style="display: inline-block; padding: 0.1rem 0.45rem; border: 1px solid ' + statusColor + '; border-radius: 9999px; font-size: 0.7rem; font-weight: 700; color: ' + statusColor + '; white-space: nowrap;">' + esc(statusLabel) + '</span></td>' +
+                    '<td data-label="' + esc(__('settings.global_col_actions')) + '" style="padding: 0.45rem 0.6rem;">' + revokeHtml + '</td>' +
+                    '</tr>';
+            }).join('');
+            _applyGlobalBusy();
+        }
+
+        /** Load the current remote-access status. */
+        async function loadGlobalStatus() {
+            try {
+                const res = await fetch('/remote/status', {credentials: 'include'});
+                if (!res.ok) { await _notifyGlobalFailure(res, 'settings.global.error.status_load'); return; }
+                _renderGlobalStatus(await res.json());
+            } catch (e) {
+                console.error('Failed to load remote access status', e);
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            }
+        }
+
+        /** Load the paired remote devices list. */
+        async function loadGlobalDevices() {
+            const tbody = document.getElementById('globalDevicesTable');
+            try {
+                const res = await fetch('/remote/devices', {credentials: 'include'});
+                if (!res.ok) {
+                    if (tbody) tbody.innerHTML = '<tr><td colspan="5" class="empty-state">' + esc(__('settings.global.error.devices_load')) + '</td></tr>';
+                    await _notifyGlobalFailure(res, 'settings.global.error.devices_load');
+                    return;
+                }
+                const data = await res.json();
+                _globalDevices = Array.isArray(data) ? data : [];
+                _globalDevicesLoaded = true;
+                _renderGlobalDevices();
+            } catch (e) {
+                console.error('Failed to load remote devices', e);
+                if (tbody) tbody.innerHTML = '<tr><td colspan="5" class="empty-state">' + esc(__('settings.global.error.devices_load')) + '</td></tr>';
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            }
+        }
+
+        /** Load both remote-access status and paired devices. */
+        async function loadGlobalAccess() {
+            await Promise.all([loadGlobalStatus(), loadGlobalDevices()]);
+        }
+
+        /** Enable remote access on the hub. */
+        async function enableGlobalAccess() {
+            if (_globalBusy) return;
+            _setGlobalBusy(true);
+            try {
+                const res = await fetch('/remote/enable', {method: 'POST', credentials: 'include'});
+                if (!res.ok) { await _notifyGlobalFailure(res, 'settings.global.error.enable'); return; }
+                const data = await res.json();
+                if (data.status) _renderGlobalStatus(data.status);
+                showNotification('globalAccessNotif', data.published ? __('settings.global.notif.enabled') : __('settings.global.notif.enabled_unpublished'), !data.published);
+                loadGlobalDevices();
+            } catch (e) {
+                console.error('Enable remote access failed', e);
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            } finally {
+                _setGlobalBusy(false);
+            }
+        }
+
+        /** Disable remote access on the hub. */
+        async function disableGlobalAccess() {
+            if (_globalBusy) return;
+            _setGlobalBusy(true);
+            try {
+                const res = await fetch('/remote/disable', {method: 'POST', credentials: 'include'});
+                if (!res.ok) { await _notifyGlobalFailure(res, 'settings.global.error.disable'); return; }
+                const data = await res.json();
+                if (data.status) _renderGlobalStatus(data.status);
+                showNotification('globalAccessNotif', __('settings.global.notif.disabled'), false);
+            } catch (e) {
+                console.error('Disable remote access failed', e);
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            } finally {
+                _setGlobalBusy(false);
+            }
+        }
+
+        /** Re-publish the current remote endpoints to the rendezvous Worker. */
+        async function republishGlobalAccess() {
+            if (_globalBusy) return;
+            _setGlobalBusy(true);
+            try {
+                const res = await fetch('/remote/publish', {method: 'POST', credentials: 'include'});
+                if (!res.ok) { await _notifyGlobalFailure(res, 'settings.global.error.republish'); return; }
+                const data = await res.json();
+                if (data.status) _renderGlobalStatus(data.status);
+                showNotification('globalAccessNotif', data.published ? __('settings.global.notif.republished') : __('settings.global.notif.republish_failed'), !data.published);
+            } catch (e) {
+                console.error('Re-publish endpoints failed', e);
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            } finally {
+                _setGlobalBusy(false);
+            }
+        }
+
+        /** Refresh both remote access status and paired devices. */
+        async function refreshGlobalAccess() {
+            if (_globalBusy) return;
+            _setGlobalBusy(true);
+            try {
+                await loadGlobalAccess();
+            } finally {
+                _setGlobalBusy(false);
+            }
+        }
+
+        /**
+         * Show a freshly issued pairing code and count it down to expiry.
+         * @param {string} code - Six-character pairing code
+         * @param {number} expiresIn - Lifetime in seconds
+         */
+        function _showGlobalPairingCode(code, expiresIn) {
+            if (_globalPairingTimer) { clearInterval(_globalPairingTimer); _globalPairingTimer = null; }
+            const result = document.getElementById('globalPairingResult');
+            const codeEl = document.getElementById('globalPairingCode');
+            const countdown = document.getElementById('globalPairingCountdown');
+            if (!result || !codeEl || !countdown) return;
+            let remaining = Math.max(0, parseInt(expiresIn, 10) || 0);
+            const active = !!code && remaining > 0;
+            result.style.display = 'block';
+            codeEl.textContent = code || '';
+            const tick = function() {
+                if (remaining <= 0) {
+                    if (_globalPairingTimer) { clearInterval(_globalPairingTimer); _globalPairingTimer = null; }
+                    codeEl.textContent = '';
+                    countdown.textContent = __('settings.global_pairing_expired');
+                    return;
+                }
+                countdown.textContent = __('settings.global_pairing_expires', {seconds: remaining});
+                remaining--;
+            };
+            tick();
+            if (active) _globalPairingTimer = setInterval(tick, 1000);
+        }
+
+        /** Request a new pairing code and display it. */
+        async function generateGlobalPairingCode() {
+            if (_globalBusy) return;
+            _setGlobalBusy(true);
+            try {
+                const res = await fetch('/remote/pairing-code', {method: 'POST', credentials: 'include'});
+                if (res.status === 409) {
+                    showNotification('globalAccessNotif', __('settings.global.error.pairing_not_configured'), true);
+                    return;
+                }
+                if (!res.ok) { await _notifyGlobalFailure(res, 'settings.global.error.pairing'); return; }
+                const data = await res.json();
+                _showGlobalPairingCode(data.code, data.expires_in);
+            } catch (e) {
+                console.error('Pairing code generation failed', e);
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            } finally {
+                _setGlobalBusy(false);
+            }
+        }
+
+        /**
+         * Confirm and revoke a paired device, then reload the device list.
+         * @param {string} deviceId - Device identifier
+         * @param {string} deviceName - Device display name for the confirmation
+         */
+        async function revokeGlobalDevice(deviceId, deviceName) {
+            const confirmed = await showConfirm(
+                __('settings.global.confirm.revoke_title'),
+                __('settings.global.confirm.revoke_body', {name: deviceName || deviceId}),
+                true,
+                __('settings.global.confirm.revoke_btn')
+            );
+            if (!confirmed) return;
+            if (_globalBusy) return;
+            _setGlobalBusy(true);
+            try {
+                const res = await fetch('/remote/devices/' + encodeURIComponent(deviceId), {method: 'DELETE', credentials: 'include'});
+                if (!res.ok) { await _notifyGlobalFailure(res, 'settings.global.error.revoke'); return; }
+                showNotification('globalAccessNotif', __('settings.global.notif.revoked'), false);
+                await loadGlobalDevices();
+            } catch (e) {
+                console.error('Revoke device failed', e);
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            } finally {
+                _setGlobalBusy(false);
+            }
         }
 
         /** Loads the current WiFi band and capabilities. */
@@ -893,6 +1380,8 @@
                 window.open('/api/admin/logs/download?duration=' + encodeURIComponent(dur));
             });
             document.getElementById('logRetentionSelect')?.addEventListener('change', function() { saveRetentionPolicy(this.value); });
+            document.getElementById('videoCompressionSelect')?.addEventListener('change', function() { saveVideoCompression(this.value); });
+            document.getElementById('btn-compressExisting')?.addEventListener('click', compressExistingVideos);
             document.getElementById('adminLogPerPageSelect')?.addEventListener('change', function() { adminLogsChangePerPage(this.value); });
             const adminLogSearch = document.getElementById('adminLogSearch');
             if (adminLogSearch) adminLogSearch.addEventListener('input', debouncedFilterAdminLogs);
@@ -906,8 +1395,17 @@
             document.getElementById('btn-wifi5ghz')?.addEventListener('click', function() { switchWifiBand('a'); });
             document.getElementById('btn-wifi2ghz')?.addEventListener('click', function() { switchWifiBand('bg'); });
             document.getElementById('btn-reboot')?.addEventListener('click', rebootServer);
-            document.addEventListener('languageChanged', function() { _renderAdminLogsPage(); });
-            // Event delegation for dynamically generated admin log elements
+            document.getElementById('btn-globalEnable')?.addEventListener('click', enableGlobalAccess);
+            document.getElementById('btn-globalDisable')?.addEventListener('click', disableGlobalAccess);
+            document.getElementById('btn-globalRepublish')?.addEventListener('click', republishGlobalAccess);
+            document.getElementById('btn-globalGenerateCode')?.addEventListener('click', generateGlobalPairingCode);
+            document.getElementById('btn-globalRefresh')?.addEventListener('click', refreshGlobalAccess);
+            document.addEventListener('languageChanged', function() {
+                _renderAdminLogsPage();
+                if (_globalStatus) _renderGlobalStatus(_globalStatus);
+                if (_globalDevicesLoaded) _renderGlobalDevices();
+            });
+            // Event delegation for dynamically generated admin log and device elements
             document.addEventListener('click', function(e) {
                 const copyEl = e.target.closest('[data-copy-rid]');
                 if (copyEl) { navigator.clipboard.writeText(copyEl.dataset.copyRid); return; }
@@ -923,7 +1421,11 @@
                     return;
                 }
                 const chipEl = e.target.closest('[data-clear-chip]');
-                if (chipEl) { _clearLogChip(parseInt(chipEl.dataset.clearChip, 10)); }
+                if (chipEl) { _clearLogChip(parseInt(chipEl.dataset.clearChip, 10)); return; }
+                const revokeEl = e.target.closest('[data-revoke-device]');
+                if (revokeEl) {
+                    revokeGlobalDevice(revokeEl.dataset.revokeDevice, revokeEl.dataset.revokeName);
+                }
             });
         };
         (window._pageInitRegistry = window._pageInitRegistry || {}).settings = _initSettings;
