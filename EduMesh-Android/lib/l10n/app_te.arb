@@ -6,7 +6,7 @@
   "bottomNavBrowse": "బ్రౌజ్",
   "bottomNavSaved": "సేవ్ చేసినది",
   "bottomNavProfile": "ప్రొఫైల్",
-  "doubleBackToExitMessage": "యాప్‌ను మూసివేయడానికి బయటకు నొక్కండి",
+  "doubleBackToExitMessage": "యాప్‌ను మూసివేయడానికి “బయటకు” నొక్కండి",
   "exitButtonLabel": "బయటకు",
   "welcomeTitle": "లర్నింగ్ హబ్‌తో కనెక్ట్ అయింది",
   "welcomeSubtitle": "ఇంటర్నెట్ అవసరం లేదు. వేలాది పుస్తకాలు మరియు కోర్సులను స్థానికంగా యాక్సెస్ చేయండి.",
@@ -53,7 +53,7 @@
   "serverStatusConnected": "కనెక్ట్ అయింది",
   "serverStatusDisconnected": "డిస్‌కనెక్ట్ అయింది",
   "searchBarHint": "అన్ని వనరులను శోధించండి...",
-  "titleRegisterMode": "విద్యార్థి\nగుర్తింపు సృష్టించండి",
+  "titleRegisterMode": "విద్యార్థి\nఖాతా సృష్టించండి",
   "titleLoginMode": "విద్యార్థి\nలాగిన్",
   "subtitleRegisterMode": "Lumina Mesh లో మీ ప్రయాణాన్ని ప్రారంభించండి",
   "subtitleLoginMode": "ఏదైనా పరికరం నుండి మీ పాఠాలను యాక్సెస్ చేయండి",
@@ -77,7 +77,7 @@
   "errorFillAllFields": "అన్ని ఫీల్డ్‌లను పూరించండి",
   "errorPasswordStrength": "పాస్‌వర్డ్ 8+ అక్షరాలు, పెద్ద అక్షరం, చిన్న అక్షరం మరియు సంఖ్య ఉండాలి",
   "errorRegistrationFailed": "నమోదు విఫలమైంది. హబ్ కనెక్షన్ చెక్ చేయండి.",
-  "errorUsernameTaken": "ఈ పేరు ఇప్పటికే తీసుకోబడింది. వేరే పేరు ఎంచుకోండి.",
+  "errorUsernameTaken": "ఈ వినియోగదారు పేరు ఇప్పటికే ఉంది. వేరే పేరు ఎంచుకోండి.",
   "@errorUsernameTaken": {
     "description": "Error shown when registering with a username that already exists on the hub"
   },
@@ -94,14 +94,14 @@
   "snackbarPasswordChanged": "పాస్‌వర్డ్ విజయవంతంగా మార్చబడింది",
   "loginConnectToHub": "నమోదు లేదా లాగిన్ చేయడానికి Lumina Hub తో కనెక్ట్ అవ్వండి.",
   "remotePairOpen": "రిమోట్ యాక్సెస్",
-  "remotePairTitle": "రిమోట్ యాక్సెస్ కోసం జోడించండి",
+  "remotePairTitle": "రిమోట్ యాక్సెస్ కోసం ఫోన్‌ను జత చేయండి",
   "remotePairHelp": "మీ ఉపాధ్యాయుడి నుండి ఆరు అక్షరాల కోడ్ అడగండి. దీనితో ఈ ఫోన్ ఇంటి నుండి హబ్‌కు కనెక్ట్ అవుతుంది.",
-  "remotePairCodeLabel": "జోడింపు కోడ్",
+  "remotePairCodeLabel": "జత చేసే కోడ్",
   "remotePairCodeHint": "6 అక్షరాలు లేదా అంకెలు",
   "remotePairDeviceLabel": "ఫోన్ పేరు",
   "remotePairDeviceHint": "ఉదా., ఆశ ఫోన్",
-  "remotePairAction": "ఫోన్ జోడించండి",
-  "remotePairSuccess": "ఈ ఫోన్ ఇప్పుడు రిమోట్ నుండి హబ్‌కు కనెక్ట్ అవ్వగలదు.",
+  "remotePairAction": "ఫోన్‌ను జత చేయండి",
+  "remotePairSuccess": "ఈ ఫోన్ ఇప్పుడు దూరం నుంచీ హబ్‌కు కనెక్ట్ అవుతుంది.",
   "remotePairNotConfigured": "హబ్‌లో రిమోట్ చిరునామా సెట్ చేయలేదు. ఉపాధ్యాయుడిని అడగండి.",
   "remotePairFailed": "జోడించలేకపోయాం. కోడ్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
   "profileSetupTitle": "స్వాగతం!",
@@ -207,7 +207,7 @@
   "fileSizeUnavailable": "పరిమాణం అందుబాటులో లేదు",
   "fileSizeUnknownFallback": "తెలియదు",
   "pageTitleDetail": "{title} - {subject}",
-  "emptyNoResourcesForType": "ఏ {title} అందుబాటులో లేదు",
+  "emptyNoResourcesForType": "అందుబాటులో ఉన్న {title} ఏవీ లేవు",
   "emptyNoResourcesDetail": "{grade} లో {subject} కోసం వనరులు కనుగొనబడలేదు.",
   "emptyRefreshButton": "రిఫ్రెష్",
   "resourceSubtitle": "{subject} • {grade}",
@@ -242,7 +242,7 @@
   "suffixMinutes": "నిమి",
   "suffixSeconds": "సె",
   "suffixHours": "గం",
-  "suffixDays": " రో",
+  "suffixDays": " రోజులు",
   "suffixPercent": "%",
   "activityVerbViewed": "చూశారు",
   "activityVerbSearched": "శోధించారు",
@@ -393,13 +393,13 @@
   "quizCorrectAnswer": "సరైన సమాధానం: {answer}",
   "quizBackToCourse": "కోర్సుకు తిరిగి",
   "quizQuitTitle": "క్విజ్ వదిలివేయాలా?",
-  "quizQuitConfirm": "మీ పురోగతి ఉన్నది విధంగానే సమర్పించబడుతుంది. మీరు తర్వాత మళ్ళీ ప్రయత్నించవచ్చు.",
+  "quizQuitConfirm": "మీ ప్రస్తుత సమాధానాలు అలాగే సమర్పించబడతాయి. తర్వాత ఈ క్విజ్‌ను మళ్లీ రాయవచ్చు.",
   "quizSessionExpired": "సెషన్ గడువు ముగిసింది. ఈ క్విజ్‌ను తెరవడానికి మళ్లీ లాగిన్ చేయండి.",
   "quizLoginAgain": "మళ్లీ లాగిన్ చేయండి",
   "profileCoursesCompleted": "కోర్సులు పూర్తయ్యాయి",
   "profileMyCourses": "నా కోర్సులు",
   "profileTapToResume": "కొనసాగించడానికి ట్యాప్ చేయండి",
-  "profileNoCourses": "ఇంకా కోర్సులు లేవు. ప్రారంభించడానికి కేటలాగ్ చూడండి.",
+  "profileNoCourses": "ఇంకా కోర్సులు లేవు. ప్రారంభించడానికి కోర్సుల జాబితా చూడండి.",
   "browseTabCourses": "కోర్సులు",
   "browseTabResources": "వనరులు",
   "browseTabWiki": "వికి",
@@ -461,7 +461,7 @@
   "@shareSettingsDescription": {
     "description": "Settings sheet toggle subtitle explaining the share setting to the student."
   },
-  "flashcardMyDecks": "నా డెక్కులు",
+  "flashcardMyDecks": "నా డెక్‌లు",
   "@flashcardMyDecks": {
     "description": "Flashcard page title: the student's list of study decks."
   },
@@ -517,7 +517,7 @@
       }
     }
   },
-  "flashcardDueToday": "{count, plural, =0{ఈరోజు కార్డులు లేవు} =1{ఈరోజు 1 కార్డు ఉంది} other{ఈరోజు {count} కార్డులు ఉన్నాయి}}",
+  "flashcardDueToday": "{count, plural, =0{ఈరోజు సమీక్షించాల్సిన కార్డులు లేవు} =1{ఈరోజు 1 కార్డును సమీక్షించాలి} other{ఈరోజు {count} కార్డులను సమీక్షించాలి}}",
   "@flashcardDueToday": {
     "description": "Deck library my-deck card meta line: how many cards are due for review now.",
     "placeholders": {
@@ -567,7 +567,7 @@
   "@flashcardDownloaded": {
     "description": "Deck details button state after a successful sync. Max 15 characters in English; allow up to 25 in translation."
   },
-  "flashcardCardPreview": "కార్డు మునుజూపు",
+  "flashcardCardPreview": "కార్డు ప్రివ్యూ",
   "@flashcardCardPreview": {
     "description": "Deck details section header above the front/back preview cards. Max 20 characters in English; allow up to 30 in translation."
   },
@@ -628,7 +628,7 @@
   "@flashcardEasy": {
     "description": "Self-grading button: card was very easy."
   },
-  "flashcardCardProgress": "కార్డ్ {current}/{total}",
+  "flashcardCardProgress": "కార్డు {current}/{total}",
   "@flashcardCardProgress": {
     "description": "Study screen counter. {current} is the card index, {total} the deck size.",
     "placeholders": {
@@ -714,7 +714,7 @@
   "@flashcardSaveDeck": {
     "description": "Button label: save the deck being edited."
   },
-  "flashcardNoDecks": "ఇంకా డెక్కులు లేవు",
+  "flashcardNoDecks": "ఇంకా డెక్‌లు లేవు",
   "@flashcardNoDecks": {
     "description": "Empty state: the student has no decks yet."
   },
@@ -754,7 +754,7 @@
   "@studyReportFiles": {
     "description": "Unit word for files in the study report (e.g. '12 files')."
   },
-  "badgeBestStreak": "ఉత్తమ నిరంతరం: {days} రోజులు",
+  "badgeBestStreak": "అత్యధిక వరుస రోజులు: {days}",
   "@badgeBestStreak": {
     "description": "Achievement: longest daily streak. {days} is the count.",
     "placeholders": {
@@ -901,7 +901,7 @@
     "description": "Small explanation under the Easy rating tile during flashcard review; grade-4 reading level",
     "x_machine_translated": true
   },
-  "flashcardNextInDays": "{days, plural, one{తర్వాత 1 రోజులో} other{తర్వాత {days} రోజుల్లో}}",
+  "flashcardNextInDays": "{days, plural, one{1 రోజు తర్వాత} other{{days} రోజుల తర్వాత}}",
   "@flashcardNextInDays": {
     "description": "Scheduling preview under each rating tile showing when the card returns; ICU plural on days",
     "placeholders": {
@@ -917,7 +917,7 @@
     "description": "Popup menu item in deck details to reset SM-2 scheduling progress for all cards in this deck",
     "x_machine_translated": true
   },
-  "flashcardResetProgressConfirm": "ఈ డెక్ యొక్క మొత్తం పురోగతిని రీసెట్ చేయాలా? అన్ని కార్డులు మళ్ళీ డ్యూ అవుతాయి.",
+  "flashcardResetProgressConfirm": "ఈ డెక్ పురోగతిని పూర్తిగా రీసెట్ చేయాలా? అన్ని కార్డులను మళ్లీ సమీక్షించాలి.",
   "@flashcardResetProgressConfirm": {
     "description": "Confirmation dialog body when resetting a single deck's progress",
     "x_machine_translated": true
@@ -927,7 +927,7 @@
     "description": "Button label in the My Decks section header to reset progress across all decks",
     "x_machine_translated": true
   },
-  "flashcardRestartAllConfirm": "ప్రతి డెక్ యొక్క మొత్తం పురోగతిని రీసెట్ చేయాలా? అన్ని కార్డులు మళ్ళీ డ్యూ అవుతాయి.",
+  "flashcardRestartAllConfirm": "ప్రతి డెక్ పురోగతిని పూర్తిగా రీసెట్ చేయాలా? అన్ని కార్డులను మళ్లీ సమీక్షించాలి.",
   "@flashcardRestartAllConfirm": {
     "description": "Confirmation dialog body when resetting all decks' progress",
     "x_machine_translated": true
@@ -967,7 +967,7 @@
     "description": "Title of the first-login tour offline-download slide",
     "x_machine_translated": true
   },
-  "tourBodyOffline": "హబ్ WiFi ద్వారా పాఠాలను డౌన్‌లోడ్ చేయండి. తర్వాత ఆఫ్‌లైన్‌లో చూడండి.",
+  "tourBodyOffline": "హబ్ WiFi ద్వారా పాఠాలను డౌన్‌లోడ్ చేయండి. తర్వాత ఆఫ్‌లైన్‌లో చదవండి.",
   "@tourBodyOffline": {
     "description": "Body of the first-login tour offline-download slide; WiFi stays as-is, allow 40-50% expansion",
     "x_machine_translated": true
@@ -1049,7 +1049,7 @@
     "description": "Bookmark toggle when the course is already saved, and the Unsave button on deleted-saved tombstone cards. Verb-first, 1 word.",
     "x_machine_translated": true
   },
-  "savedCoursesSection": "సేవ్ చేసిన పాఠ్యక్రమాలు",
+  "savedCoursesSection": "సేవ్ చేసిన కోర్సులు",
   "@savedCoursesSection": {
     "description": "Section header in the Saved page Courses tab listing bookmarked courses resolved through the cached catalog.",
     "x_machine_translated": true

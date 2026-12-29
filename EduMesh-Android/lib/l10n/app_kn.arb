@@ -9,7 +9,7 @@
   "bottomNavProfile": "ಪ್ರೊಫೈಲ್",
   "doubleBackToExitMessage": "ಆ್ಯಪ್ ಮುಚ್ಚಲು ನಿರ್ಗಮಿಸು ಟ್ಯಾಪ್ ಮಾಡಿ",
   "exitButtonLabel": "ನಿರ್ಗಮಿಸು",
-  "welcomeTitle": "ಲರ್ನಿಂಗ್ ಹಬ್‌ಗೆ ಸಂಪರ್ಕಿಸಲಾಗಿದೆ",
+  "welcomeTitle": "Learning Hub‌ಗೆ ಸಂಪರ್ಕವಾಗಿದೆ",
   "welcomeSubtitle": "ಇಂಟರ್ನೆಟ್ ಅಗತ್ಯವಿಲ್ಲ. ಸಾವಿರಾರು ಪುಸ್ತಕಗಳು ಮತ್ತು ಕೋರ್ಸ್‌ಗಳನ್ನು ಸ್ಥಳೀಯವಾಗಿ ಪ್ರವೇಶಿಸಿ.",
   "illustrationBadgeNoInternet": "ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕದ ಅಗತ್ಯವಿಲ್ಲ!",
   "languageSectionHeader": "ಭಾಷೆ ಆಯ್ಕೆಮಾಡಿ",
@@ -90,7 +90,7 @@
   "loginConnectToHub": "ನೋಂದಣಿ ಅಥವಾ ಲಾಗಿನ್‌ಗಾಗಿ Lumina Hub‌ಗೆ ಸಂಪರ್ಕಿಸಿ.",
   "remotePairOpen": "ರಿಮೋಟ್ ಪ್ರವೇಶ",
   "remotePairTitle": "ರಿಮೋಟ್ ಪ್ರವೇಶಕ್ಕಾಗಿ ಜೋಡಿಸಿ",
-  "remotePairHelp": "ನಿಮ್ಮ ಶಿಕ್ಷಕರಿಂದ ಆರು ಅಕ್ಷರಗಳ ಕೋಡ್ ಪಡೆಯಿರಿ. ಇದರಿಂದ ಈ ಫೋನ್ ಮನೆಯಿಂದ ಹಬ್‌ಗೆ ಸಂಪರ್ಕಿಸಬಹುದು.",
+  "remotePairHelp": "ನಿಮ್ಮ ಶಿಕ್ಷಕರಿಂದ ಆರು ಅಕ್ಷರಗಳು ಅಥವಾ ಅಂಕಿಗಳ ಕೋಡ್ ಪಡೆಯಿರಿ. ಇದರಿಂದ ಈ ಫೋನ್‌ನಿಂದ ಮನೆಯಿಂದ ಹಬ್‌ಗೆ ಸಂಪರ್ಕಿಸಬಹುದು.",
   "remotePairCodeLabel": "ಜೋಡಣೆ ಕೋಡ್",
   "remotePairCodeHint": "6 ಅಕ್ಷರಗಳು ಅಥವಾ ಅಂಕಿಗಳು",
   "remotePairDeviceLabel": "ಫೋನ್ ಹೆಸರು",
@@ -187,7 +187,7 @@
   "tabPyqs": "ಪ್ರಶ್ನೆಗಳು",
   "tabZim": "ZIM",
   "tabCourses": "ಪಾಠ್ಯಕ್ರಮ",
-  "tabQuizzes": "ಪ್ರಶ್ನೋತ್ತರಿ",
+  "tabQuizzes": "ಕ್ವಿಜ್‌ಗಳು",
   "tabNotes": "ಟಿಪ್ಪಣಿಗಳು",
   "emptyStateAll": "ಇನ್ನೂ ಯಾವುದೇ ಸಂಪನ್ಮೂಲಗಳನ್ನು ಉಳಿಸಲಾಗಿಲ್ಲ.",
   "emptyStateByType": "ಯಾವುದೇ {type} ಉಳಿಸಲಾಗಿಲ್ಲ.",
@@ -237,7 +237,7 @@
   "appIconLightLabel": "ಲೈಟ್ ಅಪ್ಲಿಕೇಶನ್ ಐಕಾನ್",
   "appIconDarkSubtitle": "ಡಾರ್ಕ್ ಲಾಂಚರ್ ಐಕಾನ್ ಬಳಸಿ",
   "appIconLightSubtitle": "ಲೈಟ್ ಲಾಂಚರ್ ಐಕಾನ್ ಬಳಸಿ",
-  "storageOfflineLibraryTitle": "Downloads",
+  "storageOfflineLibraryTitle": "ಡೌನ್‌ಲೋಡ್‌ಗಳು",
   "storageOfflineLibrarySubtitle": "ಸರತಿ ಮತ್ತು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿದ ಫೈಲ್‌ಗಳು",
   "networkSettingsTitle": "ನೆಟ್‌ವರ್ಕ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
   "networkSettingsSubtitle": "ಹಬ್ ಸಂಪರ್ಕವನ್ನು ಕಾನ್ಫಿಗರ್ ಮಾಡಿ",
@@ -245,7 +245,7 @@
   "settingsAccountTitle": "ಖಾತೆ ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
   "settingsAccountSubtitleOnline": "ನಿಮ್ಮ ಪಾಸ್‌ವರ್ಡ್ ಬದಲಾಯಿಸಿ",
   "settingsAccountSubtitleOffline": "ಖಾತೆ ನಿರ್ವಹಣೆಗಾಗಿ ಹಬ್‌ಗೆ ಸಂಪರ್ಕಿಸಿ",
-  "offlineLibraryAppBarTitle": "Downloads",
+  "offlineLibraryAppBarTitle": "ಡೌನ್‌ಲೋಡ್‌ಗಳು",
   "emptyOfflineLibraryMessage": "ಯಾವುದೇ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿದ ಸಂಪನ್ಮೂಲಗಳಿಲ್ಲ",
   "deleteDownloadDialogTitle": "ಡೌನ್‌ಲೋಡ್ ಅಳಿಸಿ",
   "deleteDownloadConfirmation": "ಆಫ್‌ಲೈನ್ ಸಂಗ್ರಹದಿಂದ \"{title}\" ಅಳಿಸಬೇಕೆ?",
@@ -321,7 +321,7 @@
   "coursePlayerDownloadFailed": "ಡೌನ್‌ಲೋಡ್ ವಿಫಲವಾಗಿದೆ. ಸಂಗ್ರಹಣೆ ಸ್ಥಳವನ್ನು ಪರಿಶೀಲಿಸಿ.",
   "coursePlayerVideo": "ವಿಡಿಯೋ",
   "coursePlayerQuiz": "ಕ್ವಿಜ್",
-  "coursePlayerPastPaper": "ಹಿಂದಿನ ಪೇಪರ",
+  "coursePlayerPastPaper": "ಹಿಂದಿನ ಪ್ರಶ್ನೆಪತ್ರಿಕೆ",
   "coursePlayerTextbook": "ಪಠ್ಯಪುಸ್ತಕ",
   "coursePlayerPyq": "PYQ",
   "coursePlayerNotes": "ಟಿಪ್ಪಣಿಗಳು",
@@ -329,7 +329,7 @@
   "coursePlayerDownloadPrompt": "ಎಲ್ಲಾ ಸಂಪನ್ಮೂಲಗಳನ್ನು ಆಫ್‌ಲೈನ್ ಅಧ್ಯಯನಕ್ಕಾಗಿ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
   "coursePlayerDownloadButton": "ಕೋರ್ಸ್ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
   "coursePlayerCompleted": "ಪೂರ್ಣಗೊಳಿಸಲಾಗಿದೆ",
-  "coursePlayerStart": "ಪ್ರಾರಭಿಸಿ",
+  "coursePlayerStart": "ಪ್ರಾರಂಭಿಸಿ",
   "quizLoadingError": "ಕ್ವಿಜ್ ಲೋಡ್ ಮಾಡಲು ವಿಫಲವಾಗಿದೆ",
   "quizNotAvailable": "ಕ್ವಿಜ್ ಲಭ್ಯವಿಲ್ಲ",
   "quizQuestionOf": "ಪ್ರಶ್ನೆ {index} / {total}",
@@ -347,7 +347,7 @@
   "quizCorrectAnswer": "ಸರಿಯಾದ ಉತ್ತರ: {answer}",
   "quizBackToCourse": "ಕೋರ್ಸ್‌ಗೆ ಹಿಂತಿರುಗಿ",
   "quizQuitTitle": "ಕ್ವಿಜ್ ಬಿಟ್ಟುಬಿಡುವುದೇ?",
-  "quizQuitConfirm": "ನಿಮ್ಮ ಪ್ರಗತಿಯನ್ನು ಹಾಗೆಯೇ ಸಲ್ಲಿಸಲಾಗುತ್ತದೆ. ನೀವು ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಬಹುದು.",
+  "quizQuitConfirm": "ನೀವು ಈಗಾಗಲೇ ಬರೆದ ಉತ್ತರಗಳು ಸಲ್ಲಿಕೆಯಾಗುತ್ತವೆ. ನೀವು ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಬಹುದು.",
   "quizSessionExpired": "ಅಧಿವೇಶನ ಅವಧಿ ಮುಗಿದಿದೆ. ಈ ಕ್ವಿಜ್ ತೆರೆಯಲು ಮತ್ತೆ ಲಾಗಿನ್ ಮಾಡಿ.",
   "quizLoginAgain": "ಮತ್ತೆ ಲಾಗಿನ್ ಮಾಡಿ",
   "profileCoursesCompleted": "ಕೋರ್ಸ್‌ಗಳು ಪೂರ್ಣಗೊಂಡಿವೆ",
@@ -1607,7 +1607,7 @@
   "@settingsAnimationsTitle": {
     "description": "Settings toggle title: enables subtle transitions (page navigation, tab switching, dialogs). One word if natural in the language. Max 15 characters in English; allow up to 25 in translation."
   },
-  "settingsAnimationsSubtitle": "ಪರದೆಗಳ ನಡುವೆ ಸೂಕ್ಷ್ಮ ಪರಿವರ್ತನೆಗಳು. ಆಫ್ ಮಾಡಿದರೆ ಎಲ್ಲವೂ ತಕ್ಷಣ ತೆರೆಯುತ್ತದೆ.",
+  "settingsAnimationsSubtitle": "ಪರದೆಗಳ ನಡುವೆ ಸಣ್ಣ ಬದಲಾವಣೆಗಳು ಕಾಣುತ್ತವೆ. ಆಫ್ ಮಾಡಿದರೆ ಅವು ತಕ್ಷಣವೇ ನಡೆಯುತ್ತವೆ.",
   "@settingsAnimationsSubtitle": {
     "description": "Settings toggle subtitle: explains what the animations setting does and that Off is instant. Plain language, max 20 words."
   },
@@ -1641,7 +1641,7 @@
       }
     }
   },
-  "flashcardNoCards": "ಇನ್ನೂ ಕಾರ್ಡ್ಗಳಿಲ್ಲ",
+  "flashcardNoCards": "ಇನ್ನೂ ಕಾರ್ಡ್‌ಗಳಿಲ್ಲ",
   "@flashcardNoCards": {
     "description": "Empty state: the deck has no cards yet."
   },
@@ -1669,7 +1669,7 @@
   "@flashcardDeckSent": {
     "description": "Snackbar: the deck was submitted to the teacher."
   },
-  "flashcardStatusPending": "ಶಿಕ್ಷಕರಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ",
+  "flashcardStatusPending": "ಶಿಕ್ಷಕರ ಪರಿಶೀಲನೆಗಾಗಿ ಕಾಯುತ್ತಿದೆ",
   "@flashcardStatusPending": {
     "description": "Submission status badge: waiting for teacher review."
   },
@@ -1713,7 +1713,7 @@
   "@flashcardSaveDeck": {
     "description": "Button label: save the deck being edited."
   },
-  "flashcardNoDecks": "ಇನ್ನೂ ಡೆಕ್ಗಳಿಲ್ಲ",
+  "flashcardNoDecks": "ಇನ್ನೂ ಡೆಕ್‌ಗಳಿಲ್ಲ",
   "@flashcardNoDecks": {
     "description": "Empty state: the student has no decks yet."
   },
@@ -1729,7 +1729,7 @@
   "@studyReportBySubject": {
     "description": "Study report section: study time grouped by subject."
   },
-  "studyReportDownloads": "ಉಳಿಸಿದ ಫೈಲ್ಗಳು",
+  "studyReportDownloads": "ಉಳಿಸಿದ ಫೈಲ್‌ಗಳು",
   "@studyReportDownloads": {
     "description": "Study report section: files saved on the device."
   },
@@ -1749,7 +1749,7 @@
   "@studyReportMin": {
     "description": "Unit suffix for minutes in the study report (e.g. '45 min')."
   },
-  "studyReportFiles": "ಫೈಲ್ಗಳು",
+  "studyReportFiles": "ಫೈಲ್‌ಗಳು",
   "@studyReportFiles": {
     "description": "Unit word for files in the study report (e.g. '12 files')."
   },
@@ -1767,7 +1767,7 @@
   "@badgeDaysThisWeek": {
     "description": "Achievement stat: how many days the student studied this week."
   },
-  "badgeQuizzesDone": "ಪೂರ್ಣಗೊಳಿಸಿದ ಕ್ವಿಜ್ಗಳು",
+  "badgeQuizzesDone": "ಪೂರ್ಣಗೊಳಿಸಿದ ಕ್ವಿಜ್‌ಗಳು",
   "@badgeQuizzesDone": {
     "description": "Achievement stat: number of quizzes completed."
   },
@@ -1900,7 +1900,7 @@
     "description": "Small explanation under the Easy rating tile during flashcard review; grade-4 reading level",
     "x_machine_translated": true
   },
-  "flashcardNextInDays": "{days, plural, one{ಮುಂದೆ 1 ದಿನದಲ್ಲಿ} other{ಮುಂದೆ {days} ದಿನಗಳಲ್ಲಿ}}",
+  "flashcardNextInDays": "{days, plural, one{1 ದಿನದ ನಂತರ} other{{days} ದಿನಗಳ ನಂತರ}}",
   "@flashcardNextInDays": {
     "description": "Scheduling preview under each rating tile showing when the card returns; ICU plural on days",
     "placeholders": {
@@ -1966,7 +1966,7 @@
     "description": "Title of the first-login tour offline-download slide",
     "x_machine_translated": true
   },
-  "tourBodyOffline": "ಹಬ್ WiFi ಮೂಲಕ ಪಾಠಗಳನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ. ನಂತರ ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ನೋಡಿ.",
+  "tourBodyOffline": "ಹಬ್ WiFi ಮೂಲಕ ಪಾಠಗಳನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ. ನಂತರ ಅವುಗಳನ್ನು ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಬಳಸಿ.",
   "@tourBodyOffline": {
     "description": "Body of the first-login tour offline-download slide; WiFi stays as-is, allow 40-50% expansion",
     "x_machine_translated": true

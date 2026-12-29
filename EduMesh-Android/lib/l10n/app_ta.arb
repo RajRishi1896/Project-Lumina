@@ -64,8 +64,8 @@
   "labelNewPassword": "புதிய கடவுச்சொல்",
   "labelConfirmPassword": "கடவுச்சொல்லை உறுதிப்படுத்தவும்",
   "hintPasswordRequirements": "8+ எழுத்துகள், பெரிய எழுத்து, சிறிய எழுத்து மற்றும் ஒரு எண் தேவை",
-  "buttonRegister": "பதிவு மற்றும் சிங்க்",
-  "buttonLogin": "உள்நுழைவு மற்றும் சிங்க்",
+  "buttonRegister": "பதிவு செய்து சிங்க் செய்யவும்",
+  "buttonLogin": "உள்நுழைந்து சிங்க் செய்யவும்",
   "toggleToLogin": "ஏற்கனவே கணக்கு உள்ளதா? உள்நுழையவும்",
   "toggleToRegister": "கணக்கு இல்லையா? பதிவு செய்யுங்கள்",
   "badgeHubConnected": "ஹப் இணைக்கப்பட்டது",
@@ -114,7 +114,7 @@
   "filtersActiveLabel": "வடிகட்டிகள் செயலில் உள்ளன",
   "filtersActiveSorted": "வடிகட்டிகள் செயலில் உள்ளன · வரிசைப்படுத்தப்பட்டது: {sortBy}",
   "clearFiltersButton": "வடிகட்டிகளை நீக்கு",
-  "sectionAllResources": "அனைத்து வளங்கள்",
+  "sectionAllResources": "அனைத்து வளங்களும்",
   "emptyNoResources": "ஹப்பில் வளங்கள் எதுவும் இல்லை.",
   "emptyNoSearchResults": "முடிவுகள் எதுவும் கிடைக்கவில்லை.",
   "errorNoServerNoCache": "சர்வரை அணுக முடியவில்லை. கேஷ் செய்யப்பட்ட வளங்கள் இல்லை.",
@@ -194,7 +194,7 @@
       }
     }
   },
-  "snackbarNotDownloaded": "\"{title}\" டவுன்லோட் செய்யப்படவில்லை. ஆஃப்லைன் அணுகலுக்கு டவுன்லோட் பொத்தானைக் கிளிக் செய்யவும்.",
+  "snackbarNotDownloaded": "\"{title}\" டவுன்லோட் செய்யப்படவில்லை. ஆஃப்லைனில் பயன்படுத்த, டவுன்லோட் பொத்தானைத் தட்டவும்.",
   "fileNotAvailable": "கோப்பு கிடைக்கவில்லை",
   "@fileNotAvailable": {
     "description": "SnackBar when a resource has no file URL or the URL is empty"
@@ -207,7 +207,7 @@
   "fileSizeUnavailable": "அளவு கிடைக்கவில்லை",
   "fileSizeUnknownFallback": "அறியப்படாதது",
   "pageTitleDetail": "{title} - {subject}",
-  "emptyNoResourcesForType": "எந்த {title} கிடைக்கவில்லை",
+  "emptyNoResourcesForType": "{title} எதுவும் கிடைக்கவில்லை",
   "emptyNoResourcesDetail": "{grade} வகுப்பில் {subject} பாடத்திற்கு வளங்கள் இல்லை.",
   "emptyRefreshButton": "புதுப்பி",
   "resourceSubtitle": "{subject} • {grade}",
@@ -309,7 +309,7 @@
   "pdfPageOfLabel": "பக் {currentPage} / {totalPages}",
   "pdfEnterPageNumberHint": "பக்க எண்ணை உள்ளிடவும்",
   "pdfGoButton": "செல்",
-  "pdfTapToJumpLabel": "பக்கத்திற்குச் செல்ல டைப் செய்யவும்",
+  "pdfTapToJumpLabel": "பக்கத்தைத் தேர்ந்தெடுக்கத் தட்டவும்",
   "pdfZoomPercent": "{zoomLevel}%",
   "videoLocalFileNotFound": "உள்ளூர் கோப்பு கிடைக்கவில்லை",
   "videoFailedToLoad": "வீடியோவை ஏற்ற முடியவில்லை: {error}",
@@ -337,7 +337,7 @@
   "connectionOfflineBanner": "ஆஃப்லைன்: சில அம்சங்கள் கிடைக்காமல் போகலாம்",
   "browseMyCourses": "என் பாடநெறிகள்",
   "browseSimilarCourses": "ஒத்த பாடநெறிகள்",
-  "browseAllCourses": "அனைத்து பாடநெறிகள்",
+  "browseAllCourses": "அனைத்து பாடநெறிகளும்",
   "browseSearchHint": "பாடநெறிகளைத் தேடுங்கள்...",
   "browseEnroll": "பதிவு செய்",
   "browseClassLabel": "வகுப்பு {grade}",
@@ -379,7 +379,7 @@
   "quizLoadingError": "வினாடி வினாவை ஏற்ற முடியவில்லை",
   "quizNotAvailable": "வினாடி வினா கிடைக்கவில்லை",
   "quizQuestionOf": "கேள்வி {index} / {total}",
-  "quizTrue": "சரி",
+  "quizTrue": "உண்மை",
   "quizFalse": "தவறு",
   "quizFillBlanksHint": "உங்கள் பதிலை இங்கே டைப் செய்யுங்கள்...",
   "quizPrevious": "முந்தைய",
@@ -398,11 +398,11 @@
   "quizLoginAgain": "மீண்டும் உள்நுழையவும்",
   "profileCoursesCompleted": "பாடநெறிகள் முடிக்கப்பட்டன",
   "profileMyCourses": "என் பாடநெறிகள்",
-  "profileTapToResume": "தொடர டைப் செய்யுங்கள்",
+  "profileTapToResume": "தொடரத் தட்டவும்",
   "profileNoCourses": "இன்னும் பாடநெறிகள் இல்லை. தொடங்க பட்டியலைப் பாருங்கள்.",
   "browseTabCourses": "பாடநெறிகள்",
   "browseTabResources": "வளங்கள்",
-  "browseTabWiki": "விகி",
+  "browseTabWiki": "விக்கி",
   "@buttonRetry": {
     "description": "Button label to retry a failed download or operation"
   },
@@ -461,15 +461,15 @@
   "@shareSettingsDescription": {
     "description": "Settings sheet toggle subtitle explaining the share setting to the student."
   },
-  "flashcardMyDecks": "என் டெக்குகள்",
+  "flashcardMyDecks": "என் அட்டைத் தொகுப்புகள்",
   "@flashcardMyDecks": {
     "description": "Flashcard page title: the student's list of study decks."
   },
-  "flashcardNewDeck": "புதிய டெக்",
+  "flashcardNewDeck": "புதிய அட்டைத் தொகுப்பு",
   "@flashcardNewDeck": {
     "description": "Button label: create a new flashcard deck."
   },
-  "flashcardDeckTitle": "டெக் தலைப்பு",
+  "flashcardDeckTitle": "அட்டைத் தொகுப்பின் பெயர்",
   "@flashcardDeckTitle": {
     "description": "Form field label: name of a flashcard deck."
   },
@@ -493,11 +493,11 @@
   "@flashcardFlipSide": {
     "description": "Editor button: swap the card editor between the question side and the answer side. Max 20 characters in English; allow up to 30 in translation."
   },
-  "flashcardSearchHint": "டெக்கைத் தேடு...",
+  "flashcardSearchHint": "அட்டைத் தொகுப்புகளைத் தேடு...",
   "@flashcardSearchHint": {
     "description": "Deck library search field placeholder. Max 20 characters in English; allow up to 30 in translation."
   },
-  "flashcardRecommended": "பரிந்துரைக்கப்பட்ட டெக்குகள்",
+  "flashcardRecommended": "பரிந்துரைக்கப்பட்ட அட்டைத் தொகுப்புகள்",
   "@flashcardRecommended": {
     "description": "Deck library section header above teacher-published decks. Max 30 characters in English; allow up to 45 in translation."
   },
@@ -517,7 +517,7 @@
       }
     }
   },
-  "flashcardDueToday": "{count, plural, =0{இன்று அட்டைகள் இல்லை} =1{இன்று 1 அட்டை உள்ளது} other{இன்று {count} அட்டைகள் உள்ளன}}",
+  "flashcardDueToday": "{count, plural, =0{இன்று படிக்க வேண்டிய அட்டைகள் இல்லை} =1{இன்று 1 அட்டை படிக்க வேண்டும்} other{இன்று {count} அட்டைகள் படிக்க வேண்டும்}}",
   "@flashcardDueToday": {
     "description": "Deck library my-deck card meta line: how many cards are due for review now.",
     "placeholders": {
@@ -542,7 +542,7 @@
   "@flashcardMasteryProgress": {
     "description": "Deck details progress card label. Shown in caps as a chip label. Max 25 characters in English; allow up to 40 in translation."
   },
-  "flashcardLastStudied": "{days, plural, =0{இன்று படித்தேன்} =1{நேற்று படித்தேன்} other{{days} நாட்களுக்கு முன் படித்தேன்}}",
+  "flashcardLastStudied": "{days, plural, =0{கடைசியாகப் படித்தது இன்று} =1{கடைசியாகப் படித்தது நேற்று} other{கடைசியாகப் படித்தது {days} நாட்களுக்கு முன்}}",
   "@flashcardLastStudied": {
     "description": "Deck details line under the mastery bar: when the deck was last reviewed. Hidden when never studied.",
     "placeholders": {
@@ -555,7 +555,7 @@
   "@flashcardStudyNow": {
     "description": "Deck details primary button: start a study session. Max 15 characters in English; allow up to 25 in translation."
   },
-  "flashcardDownload": "பதிவிறக்கம்",
+  "flashcardDownload": "டவுன்லோட் செய்",
   "@flashcardDownload": {
     "description": "Deck details secondary button: refresh this hub deck from the teacher. Max 15 characters in English; allow up to 25 in translation."
   },
@@ -646,7 +646,7 @@
   "@flashcardNoCards": {
     "description": "Empty state: the deck has no cards yet."
   },
-  "flashcardDeleteDeck": "டெக்கை நீக்கு",
+  "flashcardDeleteDeck": "அட்டைத் தொகுப்பை நீக்கு",
   "@flashcardDeleteDeck": {
     "description": "Button label: permanently remove a deck."
   },
@@ -658,15 +658,15 @@
   "@flashcardSendToTeacher": {
     "description": "Button label: submit the deck to the teacher for approval."
   },
-  "flashcardExportDeck": "டெக்கை ஏற்றுமதி செய்",
+  "flashcardExportDeck": "அட்டைத் தொகுப்பை ஏற்றுமதி செய்",
   "@flashcardExportDeck": {
     "description": "Button label: save the deck to a file for sharing."
   },
-  "flashcardDeckExported": "டெக் ஏற்றுமதி ஆனது",
+  "flashcardDeckExported": "அட்டைத் தொகுப்பு ஏற்றுமதி செய்யப்பட்டது",
   "@flashcardDeckExported": {
     "description": "Snackbar: the deck file was saved."
   },
-  "flashcardDeckSent": "டெக் ஆசிரியருக்கு அனுப்பப்பட்டது",
+  "flashcardDeckSent": "அட்டைத் தொகுப்பு ஆசிரியருக்கு அனுப்பப்பட்டது",
   "@flashcardDeckSent": {
     "description": "Snackbar: the deck was submitted to the teacher."
   },
@@ -706,15 +706,15 @@
   "@flashcardSessionComplete": {
     "description": "Message shown when all due cards in a session were reviewed."
   },
-  "flashcardEditDeck": "டெக்கை திருத்து",
+  "flashcardEditDeck": "அட்டைத் தொகுப்பைத் திருத்து",
   "@flashcardEditDeck": {
     "description": "Button label: modify an existing deck."
   },
-  "flashcardSaveDeck": "டெக்கை சேமி",
+  "flashcardSaveDeck": "அட்டைத் தொகுப்பைச் சேமி",
   "@flashcardSaveDeck": {
     "description": "Button label: save the deck being edited."
   },
-  "flashcardNoDecks": "இன்னும் டெக்குகள் இல்லை",
+  "flashcardNoDecks": "இன்னும் அட்டைத் தொகுப்புகள் இல்லை",
   "@flashcardNoDecks": {
     "description": "Empty state: the student has no decks yet."
   },
@@ -772,7 +772,7 @@
   "@badgeQuizzesDone": {
     "description": "Achievement stat: number of quizzes completed."
   },
-  "badgeResourcesAccessed": "அணுகிய ஆதாரங்கள்",
+  "badgeResourcesAccessed": "பார்த்த வளங்கள்",
   "@badgeResourcesAccessed": {
     "description": "Achievement stat: number of resources opened."
   },
@@ -866,7 +866,7 @@
   "@semanticsProfileSwitcher": {
     "description": "Accessibility label for the dashboard profile avatar chip that opens the profile picker"
   },
-  "flashcardTitleRequired": "தயவுசெய்து டெக் தலைப்பை உள்ளிடவும்",
+  "flashcardTitleRequired": "அட்டைத் தொகுப்பின் பெயரை உள்ளிடவும்",
   "@flashcardTitleRequired": {
     "description": "Inline validation error shown under the deck title field on the deck editor when the title is empty",
     "x_machine_translated": true
@@ -876,7 +876,7 @@
     "description": "Persistent label for the optional subject input on the deck editor; keep the '(optional)' marker in translations",
     "x_machine_translated": true
   },
-  "flashcardCreateDeck": "டெக்கை உருவாக்கவும்",
+  "flashcardCreateDeck": "அட்டைத் தொகுப்பை உருவாக்கவும்",
   "@flashcardCreateDeck": {
     "description": "Primary bottom action button on the new-deck screen; verb-first label",
     "x_machine_translated": true
@@ -917,7 +917,7 @@
     "description": "Popup menu item in deck details to reset SM-2 scheduling progress for all cards in this deck",
     "x_machine_translated": true
   },
-  "flashcardResetProgressConfirm": "இந்த டெக்கின் அனைத்து முன்னேற்றத்தையும் மீட்டமைக்க வேண்டுமா? அனைத்து கார்டுகளும் மீண்டும் நிலுவையில் வரும்.",
+  "flashcardResetProgressConfirm": "இந்த அட்டைத் தொகுப்பின் முன்னேற்றத்தை மீட்டமைக்கவா? எல்லா அட்டைகளும் மீண்டும் படிக்க வேண்டியவையாகும்.",
   "@flashcardResetProgressConfirm": {
     "description": "Confirmation dialog body when resetting a single deck's progress",
     "x_machine_translated": true
@@ -927,7 +927,7 @@
     "description": "Button label in the My Decks section header to reset progress across all decks",
     "x_machine_translated": true
   },
-  "flashcardRestartAllConfirm": "ஒவ்வொரு டெக்கின் அனைத்து முன்னேற்றத்தையும் மீட்டமைக்க வேண்டுமா? அனைத்து கார்டுகளும் மீண்டும் நிலுவையில் வரும்.",
+  "flashcardRestartAllConfirm": "எல்லா அட்டைத் தொகுப்புகளின் முன்னேற்றத்தையும் மீட்டமைக்கவா? எல்லா அட்டைகளும் மீண்டும் படிக்க வேண்டியவையாகும்.",
   "@flashcardRestartAllConfirm": {
     "description": "Confirmation dialog body when resetting all decks' progress",
     "x_machine_translated": true
@@ -957,7 +957,7 @@
     "description": "Title of the first-login tour welcome slide; brand name EduMesh stays untranslated",
     "x_machine_translated": true
   },
-  "tourBodyWelcome": "இணையம் இல்லாமலும் எப்போதும் கற்றுக்கொள்ளலாம்.",
+  "tourBodyWelcome": "இணையம் இல்லாமலும் எப்போது வேண்டுமானாலும் கற்றுக்கொள்ளலாம்.",
   "@tourBodyWelcome": {
     "description": "Body of the first-login tour welcome slide; short plain sentence, allow 40-50% expansion",
     "x_machine_translated": true
@@ -967,7 +967,7 @@
     "description": "Title of the first-login tour offline-download slide",
     "x_machine_translated": true
   },
-  "tourBodyOffline": "ஹப் WiFi வழியாக பாடங்களை டவுன்லோட் செய்யவும். பின்னர் ஆஃப்லைனில் பாருங்கள்.",
+  "tourBodyOffline": "ஹப் WiFi வழியாக பாடங்களை டவுன்லோட் செய்யவும். பின்னர் இணையமின்றிப் படிக்கலாம்.",
   "@tourBodyOffline": {
     "description": "Body of the first-login tour offline-download slide; WiFi stays as-is, allow 40-50% expansion",
     "x_machine_translated": true
@@ -1044,7 +1044,7 @@
     "description": "Bookmark toggle on a browse course card and in the course player app bar when the course is not saved. Verb-first, 1 word.",
     "x_machine_translated": true
   },
-  "courseUnsave": "நீக்கு",
+  "courseUnsave": "சேமித்தவற்றிலிருந்து நீக்கு",
   "@courseUnsave": {
     "description": "Bookmark toggle when the course is already saved, and the Unsave button on deleted-saved tombstone cards. Verb-first, 1 word.",
     "x_machine_translated": true

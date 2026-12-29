@@ -21,7 +21,7 @@
   "hubStrengthExcellent": "उत्कृष्ट",
   "hubStrengthGood": "अच्छा",
   "hubStrengthFair": "ठीक",
-  "statusHubStrength": "हब की क्षमता",
+  "statusHubStrength": "हब सिग्नल",
   "statusHubResources": "हब के संसाधन",
   "@statusHubResources": {
     "description": "Label for the hub resources status row on the pre-login welcome page. Shown next to a count of learning materials available on the hub.",
@@ -38,8 +38,8 @@
     "x_machine_translated": true
   },
   "storageUnknown": "N/A",
-  "storageTotalCapacity": "{size} GB कुल",
-  "storageUsedLabel": "{size} GB उपयोग",
+  "storageTotalCapacity": "कुल {size} GB",
+  "storageUsedLabel": "{size} GB इस्तेमाल में",
   "unitMegabytes": " MB",
   "unitGigabytes": " GB",
   "unitBytes": " B",
@@ -51,7 +51,7 @@
   "serverStatusConnected": "जुड़ा",
   "serverStatusDisconnected": "डिस्कनेक्टेड",
   "searchBarHint": "सभी संसाधन खोजें...",
-  "titleRegisterMode": "स्कॉलर\nपहचान बनाएं",
+  "titleRegisterMode": "खाता\nबनाएँ",
   "titleLoginMode": "स्कॉलर\nलॉगिन",
   "subtitleRegisterMode": "Lumina Mesh पर अपनी यात्रा शुरू करें",
   "subtitleLoginMode": "किसी भी डिवाइस से अपने पाठों तक पहुंचें",
@@ -62,8 +62,8 @@
   "labelNewPassword": "नया पासवर्ड",
   "labelConfirmPassword": "पासवर्ड की पुष्टि करें",
   "hintPasswordRequirements": "8+ अक्षर, अपरकेस, लोअरकेस और एक अंक आवश्यक",
-  "buttonRegister": "पंजीकरण और सिंक",
-  "buttonLogin": "लॉगिन और सिंक",
+  "buttonRegister": "रजिस्टर करें और सिंक करें",
+  "buttonLogin": "लॉगिन करें और सिंक करें",
   "toggleToLogin": "पहले से खाता है? लॉगिन करें",
   "toggleToRegister": "खाता नहीं है? पंजीकरण करें",
   "badgeHubConnected": "हब से जुड़ा",
@@ -75,9 +75,9 @@
   "errorFillAllFields": "कृपया सभी फ़ील्ड भरें",
   "errorPasswordStrength": "पासवर्ड 8+ अक्षर, अपरकेस, लोअरकेस और अंक के साथ होना चाहिए",
   "errorRegistrationFailed": "पंजीकरण विफल। हब कनेक्शन जांचें।",
-  "errorUsernameTaken": "यह नाम पहले से लिया गया है। दूसरा नाम चुनें।",
-  "snackbarOfflineLogin": "ऑफ़लाइन लॉगिन: सर्वर सिंक उपलब्ध नहीं",
-  "errorLoginFailed": "लॉगिन विफल। नाम या पासवर्ड गलत।",
+  "errorUsernameTaken": "यह उपयोगकर्ता नाम पहले से इस्तेमाल हो रहा है। दूसरा चुनें।",
+  "snackbarOfflineLogin": "ऑफ़लाइन लॉगिन हुआ। बदलाव हब पर सहेजने के लिए हब से जुड़ें।",
+  "errorLoginFailed": "लॉगिन नहीं हुआ। उपयोगकर्ता नाम या पासवर्ड गलत है।",
   "errorCurrentPasswordRequired": "वर्तमान पासवर्ड आवश्यक है।",
   "errorPasswordMinLength": "पासवर्ड कम से कम 8 अक्षर का होना चाहिए।",
   "errorPasswordsDoNotMatch": "पासवर्ड मेल नहीं खाते।",
@@ -190,7 +190,7 @@
   "tabQuizzes": "प्रश्नोत्तरी",
   "tabNotes": "नोट्स",
   "emptyStateAll": "अभी तक कोई संसाधन सहेजा नहीं गया।",
-  "emptyStateByType": "कोई {type} सहेजा नहीं मिला।",
+  "emptyStateByType": "{type} का कोई संसाधन सहेजा हुआ नहीं है।",
   "headerMyProfile": "मेरी प्रोफ़ाइल",
   "headerAnalytics": "विश्लेषण",
   "roleBadgeStudent": "छात्र",
@@ -220,7 +220,7 @@
   "activityVerbSaved": "सहेजा",
   "activityVerbOpened": "खोला",
   "activityVerbCompleted": "पूरा किया",
-  "activityTitleFallback": "{verb} एक संसाधन",
+  "activityTitleFallback": "एक संसाधन {verb}",
   "relativeTimeJustNow": "अभी",
   "relativeTimeMinutesAgo": "{minutes} मिनट पहले",
   "relativeTimeHoursAgo": "{hours, plural, one{{hours} घंटा पहले} other{{hours} घंटे पहले}}",
@@ -246,7 +246,7 @@
   "settingsAccountSubtitleOnline": "अपना पासवर्ड बदलें",
   "settingsAccountSubtitleOffline": "खाता प्रबंधन के लिए हब से जुड़ें",
   "offlineLibraryAppBarTitle": "Downloads",
-  "emptyOfflineLibraryMessage": "कोई डाउनलोड किया गया संसाधन नहीं",
+  "emptyOfflineLibraryMessage": "अभी कोई संसाधन डाउनलोड नहीं किया गया है।",
   "deleteDownloadDialogTitle": "डाउनलोड हटाएं",
   "deleteDownloadConfirmation": "ऑफ़लाइन स्टोरेज से \"{title}\" हटाएं?",
   "deleteConfirmButtonLabel": "हटाएं",
@@ -326,7 +326,7 @@
   "coursePlayerPyq": "PYQ",
   "coursePlayerNotes": "नोट्स",
   "coursePlayerKiwix": "Kiwix",
-  "coursePlayerDownloadPrompt": "सभी संसाधन डाउनलोड करें ऑफ़लाइन पढ़ने के लिए",
+  "coursePlayerDownloadPrompt": "ऑफ़लाइन पढ़ने के लिए सभी संसाधन डाउनलोड करें",
   "coursePlayerDownloadButton": "कोर्स डाउनलोड करें",
   "coursePlayerCompleted": "पूर्ण",
   "coursePlayerStart": "शुरू करें",
@@ -347,7 +347,7 @@
   "quizCorrectAnswer": "सही उत्तर: {answer}",
   "quizBackToCourse": "कोर्स पर वापस",
   "quizQuitTitle": "क्विज़ छोड़ें?",
-  "quizQuitConfirm": "आपकी प्रगति जैसी है वैसी जमा हो जाएगी। आप बाद में फिर से कोशिश कर सकते हैं।",
+  "quizQuitConfirm": "आपके अब तक के जवाब जमा हो जाएँगे। आप बाद में क्विज़ फिर से दे सकते हैं।",
   "quizSessionExpired": "सत्र समाप्त हो गया। यह क्विज़ खोलने के लिए फिर से लॉग इन करें।",
   "quizLoginAgain": "फिर से लॉग इन करें",
   "profileCoursesCompleted": "कोर्स पूर्ण",
@@ -1484,7 +1484,7 @@
   "@flashcardBack": {
     "description": "Form field label: the answer side of a flashcard."
   },
-  "flashcardFlipHint": "कार्ड पलटने के लिए दबाएँ",
+  "flashcardFlipHint": "कार्ड पलटने के लिए टैप करें",
   "@flashcardFlipHint": {
     "description": "Study screen hint: tap the card to see the answer."
   },
@@ -1516,7 +1516,7 @@
       }
     }
   },
-  "flashcardDueToday": "{count, plural, =0{आज कोई कार्ड नहीं} =1{आज 1 कार्ड बाकी} other{आज {count} कार्ड बाकी}}",
+  "flashcardDueToday": "{count, plural, =0{आज दोहराने के लिए कोई कार्ड नहीं} =1{आज 1 कार्ड दोहराना है} other{आज {count} कार्ड दोहराने हैं}}",
   "@flashcardDueToday": {
     "description": "Deck library my-deck card meta line: how many cards are due for review now.",
     "placeholders": {
@@ -1574,7 +1574,7 @@
   "@flashcardAnswer": {
     "description": "Study mode back-face header above the revealed answer text. Max 10 characters in English; allow up to 20 in translation."
   },
-  "flashcardTapReveal": "जवाब देखने के लिए कार्ड दबाएँ",
+  "flashcardTapReveal": "जवाब देखने के लिए कार्ड पर टैप करें",
   "@flashcardTapReveal": {
     "description": "Study mode hint below the card before the first flip. Max 30 characters in English; allow up to 45 in translation."
   },
@@ -1607,7 +1607,7 @@
   "@settingsAnimationsTitle": {
     "description": "Settings toggle title: enables subtle transitions (page navigation, tab switching, dialogs). One word if natural in the language. Max 15 characters in English; allow up to 25 in translation."
   },
-  "settingsAnimationsSubtitle": "स्क्रीन के बीच हल्के ट्रांज़िशन। बंद करने पर सब तुरंत खुलता है।",
+  "settingsAnimationsSubtitle": "स्क्रीन बदलने के हल्के प्रभाव। इन्हें बंद करें तो स्क्रीन बिना देरी बदलती हैं।",
   "@settingsAnimationsSubtitle": {
     "description": "Settings toggle subtitle: explains what the animations setting does and that Off is instant. Plain language, max 20 words."
   },
@@ -1741,7 +1741,7 @@
   "@studyReportRecent": {
     "description": "Study report section: recent learning activity."
   },
-  "studyReportEmpty": "अभी कोई पढ़ाई नहीं हुई है। रिपोर्ट देखने के लिए पढ़ाई शुरू करें।",
+  "studyReportEmpty": "अभी तक पढ़ाई की कोई गतिविधि दर्ज नहीं है। रिपोर्ट देखने के लिए पढ़ना शुरू करें।",
   "@studyReportEmpty": {
     "description": "Study report empty state: no activity recorded yet."
   },
@@ -1860,7 +1860,7 @@
   "@profileSwitchFailed": {
     "description": "Snackbar shown when switching to a profile fails"
   },
-  "profileIconUploadFailed": "प्रोफ़ाइल फ़ोटो अपडेट नहीं हो सकी. फिर से कोशिश करें.",
+  "profileIconUploadFailed": "प्रोफ़ाइल फ़ोटो अपडेट नहीं हो सकी। फिर से कोशिश करें।",
   "semanticsProfileSwitcher": "छात्र प्रोफ़ाइल बदलें",
   "@semanticsProfileSwitcher": {
     "description": "Accessibility label for the dashboard profile avatar chip that opens the profile picker"
@@ -1916,12 +1916,12 @@
     "description": "Popup menu item in deck details to reset SM-2 scheduling progress for all cards in this deck",
     "x_machine_translated": true
   },
-  "flashcardResetProgressConfirm": "इस डेक की सारी प्रगति रीसेट करें? सभी कार्ड फिर से देय हो जाएंगे।",
+  "flashcardResetProgressConfirm": "इस डेक की सारी प्रगति रीसेट करें? सभी कार्ड फिर से दोहराने के लिए तैयार होंगे।",
   "@flashcardResetProgressConfirm": {
     "description": "Confirmation dialog body when resetting a single deck's progress",
     "x_machine_translated": true
   },
-  "flashcardRestartAll": "सभी रीसेट करें",
+  "flashcardRestartAll": "सबकी प्रगति रीसेट करें",
   "@flashcardRestartAll": {
     "description": "Button label in the My Decks section header to reset progress across all decks",
     "x_machine_translated": true
@@ -2043,7 +2043,7 @@
     "description": "Bookmark toggle on a browse course card and in the course player app bar when the course is not saved. Verb-first, 1 word.",
     "x_machine_translated": true
   },
-  "courseUnsave": "हटाएं",
+  "courseUnsave": "सहेजे गए से हटाएँ",
   "@courseUnsave": {
     "description": "Bookmark toggle when the course is already saved, and the Unsave button on deleted-saved tombstone cards. Verb-first, 1 word.",
     "x_machine_translated": true
