@@ -375,6 +375,7 @@ from app.routers.administration import router as administration_router
 from app.routers.passwords import router as passwords_router
 from app.routers.admin_logs import router as admin_logs_router
 from app.routers.system_stats import router as system_stats_router
+from app.routers.wifi_uplink import router as wifi_uplink_router
 from app.routers.system import router as system_router
 from app.routers.teacher_courses import router as teacher_courses_router
 from app.routers.teacher_course_resources import router as teacher_course_resources_router
@@ -403,6 +404,7 @@ app.include_router(administration_router)
 app.include_router(passwords_router)
 app.include_router(admin_logs_router)
 app.include_router(system_stats_router)
+app.include_router(wifi_uplink_router)
 app.include_router(system_router)
 app.include_router(teacher_courses_router)
 app.include_router(teacher_course_resources_router)

@@ -47,6 +47,7 @@ def _copy_server(source: Path, destination: Path) -> None:
     shutil.copytree(source / "app", destination / "app", ignore=ignored)
     shutil.copytree(source / "static", destination / "static", ignore=ignored)
     shutil.copy2(source / "main.py", destination / "main.py")
+    shutil.copy2(source / "hub_network.py", destination / "hub_network.py")
     shutil.copy2(source / "zim_handler.py", destination / "zim_handler.py")
     (destination / "scripts").mkdir()
     shutil.copy2(

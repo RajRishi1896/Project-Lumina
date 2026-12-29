@@ -120,6 +120,7 @@ class Action:
     UPLOAD_REJECTED = "upload_rejected"
     SERVER_REBOOT = "server_reboot"
     WIFI_BAND_CHANGE = "wifi_band_change"
+    WIFI_UPLINK_CHANGE = "wifi_uplink_change"
 
 
 class Severity:

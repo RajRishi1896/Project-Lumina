@@ -1,5 +1,6 @@
 """WiFi band and system stats tests: parsing, support validation, no-op switching."""
 import app.routers.system_stats as ws
+import app.wifi_uplink_ops as uplink_ops
 
 
 def test_system_stats_parsers():
@@ -41,3 +42,9 @@ async def test_wifi_band_get_validation_and_noop_switch(admin_client, monkeypatc
     unsupported = await admin_client.post("/system/wifi-band", json={"band": "a"})
     assert unsupported.status_code == 400
     assert "support" in unsupported.json()["detail"].lower()
+
+    monkeypatch.setattr(ws, "_wifi_caps", ["a", "bg"])
+    monkeypatch.setattr(uplink_ops, "_read_uplink_mode", lambda: "wifi")
+    blocked = await admin_client.post("/system/wifi-band", json={"band": "a"})
+    assert blocked.status_code == 409
+    assert "hotspot" in blocked.json()["detail"].lower()

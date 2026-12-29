@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
+from app import wifi_uplink_ops as uplink_ops
 from app.async_db import db_fetch_one
 from app.dependencies import verify_admin
 from app.models import HubStatsResponse, StatusResponse
@@ -206,9 +207,9 @@ async def get_wifi_band(admin_user: str = Depends(verify_admin)):
 
 @router.post("/system/wifi-band", response_model=dict,
              summary="Switch WiFi band",
-             description="Writes the band preference and reboots: start_hotspot.sh applies it at boot (with adapter fallback and channel-width forcing). Re-requesting the live band is a no-op without reboot. Admin-only.",
+             description="Writes the band preference and reboots: start_hotspot.sh applies it at boot (with adapter fallback and channel-width forcing). Re-requesting the live band is a no-op without reboot. Only available in Lumina Hub hotspot mode. Admin-only.",
              tags=["System"],
-             responses={400: {"description": "Invalid or unsupported band"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+             responses={400: {"description": "Invalid or unsupported band"}, 401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}, 409: {"description": "Not in hotspot mode"}})
 async def set_wifi_band(request: Request, admin_user: str = Depends(verify_admin)):
     """Switch the WiFi hotspot band.
 
@@ -229,6 +230,8 @@ async def set_wifi_band(request: Request, admin_user: str = Depends(verify_admin
         band = body.get("band", "")
         if band not in ("a", "bg"):
             raise HTTPException(status_code=400, detail="Invalid band. Use 'a' for 5GHz or 'bg' for 2.4GHz.")
+        if await asyncio.to_thread(uplink_ops._read_uplink_mode) == "wifi":
+            raise HTTPException(status_code=409, detail="Band switching is only available in Lumina Hub hotspot mode.")
         label = "5 GHz" if band == "a" else "2.4 GHz"
         supported = list(_wifi_caps) if _wifi_caps else ["bg"]
         if band not in supported:

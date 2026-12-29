@@ -11,7 +11,8 @@
 #          --ethernet: keep hotspot mode and make wired connections use DHCP.
 #          --hotspot: stop using a base WiFi network; restore hotspot mode.
 # Env:     LUMINA_WIFI_PASSWORD=<password> supplies the WiFi password without
-#          a hidden prompt.
+#          a hidden prompt. LUMINA_WIFI_PASSWORD_FILE=<path> reads it from a
+#          private file and deletes the file (used by the admin dashboard).
 # Idempotent: Yes; re-running replaces the saved base WiFi profile.
 set -euo pipefail
 
@@ -103,6 +104,13 @@ choose_wifi_interactive() {
 
 wifi_password() {
     local ssid="$1"
+    if [ -n "${LUMINA_WIFI_PASSWORD_FILE:-}" ]; then
+        local from_file=""
+        from_file="$(cat "$LUMINA_WIFI_PASSWORD_FILE" 2>/dev/null || true)"
+        rm -f "$LUMINA_WIFI_PASSWORD_FILE" 2>/dev/null || true
+        printf '%s' "$from_file"
+        return 0
+    fi
     if [ -n "${LUMINA_WIFI_PASSWORD+x}" ]; then
         printf '%s' "$LUMINA_WIFI_PASSWORD"
         return 0
