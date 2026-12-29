@@ -355,10 +355,65 @@
                 <div data-i18n="settings.wifi_band_hint" style="margin-bottom: 0.75rem;">5 GHz is faster but has shorter range. 2.4 GHz is slower but reaches further. Switching restarts the hotspot: all devices will reconnect.</div>
             </div>
             <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-                <button id="btn-wifi5ghz" class="btn btn-outline" style="padding: 0.55rem 1.15rem; font-size: 0.875rem; border-color: var(--teal); color: var(--teal); font-weight: 700;">5 GHz: <span data-i18n="settings.wifi_band_5ghz_hint">faster speed, shorter range</span></button>
-                <button id="btn-wifi2ghz" class="btn btn-outline" style="padding: 0.55rem 1.15rem; font-size: 0.875rem; border-color: var(--teal); color: var(--teal); font-weight: 700;">2.4 GHz: <span data-i18n="settings.wifi_band_2ghz_hint">longer range, slower speed</span></button>
+                <button id="btn-wifi5ghz" class="btn btn-outline" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem;">5 GHz: <span data-i18n="settings.wifi_band_5ghz_hint">faster speed, shorter range</span></button>
+                <button id="btn-wifi2ghz" class="btn btn-outline" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem;">2.4 GHz: <span data-i18n="settings.wifi_band_2ghz_hint">longer range, slower speed</span></button>
             </div>
             <div id="wifiBandNote" style="display: none; margin-top: 0.75rem; padding: 0.6rem 0.85rem; border-radius: var(--radius-sm); background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.25); font-size: 0.8rem; color: var(--text-secondary);" data-i18n="settings.wifi_band_unsupported">Your WiFi adapter only supports one band. Band switching is not available.</div>
+        </div>
+
+        <!-- Section: WiFi Network Switching (Admin Only) -->
+        <div class="card" id="wifiUplinkCard" style="display: none;">
+            <div class="card-title" style="font-weight: 800;" data-i18n="settings.wifi_uplink_title">WiFi Network</div>
+            <div id="wifiUplinkNotif" style="display: none; padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 6px; font-weight: 700; font-size: 0.85rem; text-align: center; border: 1px solid transparent;"></div>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 1rem;" data-i18n="settings.wifi_uplink_desc">Change the WiFi network the hub connects to. Joining another network turns off the Lumina Hub hotspot and disconnects this browser for up to a minute. If the new network fails, the hub restores the hotspot automatically.</p>
+
+            <div style="font-size: 0.85rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 1rem;">
+                <div style="margin-bottom: 0.25rem;">
+                    <strong data-i18n="settings.wifi_uplink_mode">Mode:</strong>
+                    <span id="wifiUplinkMode" style="font-weight: 700; color: var(--text-primary);"></span>
+                </div>
+                <div id="wifiUplinkSsidRow" style="display: none; margin-bottom: 0.25rem;">
+                    <strong data-i18n="settings.wifi_uplink_ssid">Connected network:</strong>
+                    <span id="wifiUplinkSsid" style="font-weight: 700; color: var(--teal); word-break: break-word;"></span>
+                </div>
+                <div style="margin-bottom: 0.25rem;">
+                    <strong data-i18n="settings.wifi_uplink_address">Hub address:</strong>
+                    <span id="wifiUplinkAddress" style="font-weight: 700; color: var(--text-primary);"></span>
+                </div>
+                <div>
+                    <strong data-i18n="settings.wifi_uplink_hotspot">Lumina Hub hotspot:</strong>
+                    <span id="wifiUplinkHotspot" style="font-weight: 700; color: var(--text-primary);"></span>
+                </div>
+            </div>
+
+            <div style="margin-bottom: 1.25rem;">
+                <button id="btn-wifiScan" type="button" class="btn btn-outline" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem;" data-i18n="settings.wifi_uplink_scan_btn">Scan Networks</button>
+                <div id="wifiNetworkList" aria-live="polite" style="margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;"></div>
+            </div>
+
+            <div class="security-form">
+                <div class="form-group">
+                    <label for="wifiSsidInput" data-i18n="settings.wifi_uplink_ssid_label">WiFi network name (SSID)</label>
+                    <input type="text" id="wifiSsidInput" maxlength="32" autocomplete="off" placeholder="Enter WiFi name" data-i18n-placeholder="settings.wifi_uplink_ssid_placeholder">
+                </div>
+                <div class="form-group">
+                    <label for="wifiPasswordInput" data-i18n="settings.wifi_uplink_password_label">WiFi password</label>
+                    <div class="password-container">
+                        <input type="password" id="wifiPasswordInput" maxlength="64" autocomplete="off" placeholder="Leave empty for an open network" data-i18n-placeholder="settings.wifi_uplink_password_placeholder">
+                        <button type="button" class="toggle-password" id="toggleWifiPwdBtn" data-i18n-aria-label="security.aria.show_password" aria-label="Show password">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="eyeIconWifi">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                        </button>
+                    </div>
+                    <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.375rem;" data-i18n="settings.wifi_uplink_password_hint">Leave empty if the network is open.</div>
+                </div>
+                <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                    <button id="btn-wifiJoin" type="button" class="btn btn-primary" style="min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem;" data-i18n="settings.wifi_uplink_join_btn">Join WiFi Network</button>
+                    <button id="btn-wifiHotspot" type="button" class="btn btn-outline" style="display: none; min-height: 48px; padding: 0.55rem 1.15rem; font-size: 0.875rem;" data-i18n="settings.wifi_uplink_hotspot_btn">Return to Hotspot</button>
+                </div>
+            </div>
         </div>
 
         <!-- Section: Server Reboot (Admin Only) -->
@@ -391,6 +446,9 @@
         let _globalBusy = false;
         let _globalPairingTimer = null;
         let _videoCompressionValue = 'false';
+        let _wifiBandData = null;
+        let _wifiUplinkStatus = null;
+        let _wifiNetworks = [];
 
         const SEVERITY_COLORS = {
             info: 'var(--teal)',
@@ -419,6 +477,7 @@
             upload_course_resource: 'Upload Course Resource', import_zip: 'Import ZIP',
             link_similar: 'Link Similar', unlink_similar: 'Unlink Similar',
             change_settings: 'Change Settings',
+            wifi_uplink_change: 'WiFi Network Change', wifi_band_change: 'WiFi Band Change',
             permission_denied: 'Permission Denied', rate_limited: 'Rate Limited',
             validation_error: 'Validation Error',
             database_backup: 'DB Backup', database_restore: 'DB Restore',
@@ -635,6 +694,7 @@
             const globalAccessCard = document.getElementById('globalAccessCard');
             const videoCompressionCard = document.getElementById('videoCompressionCard');
             const wifiBandCard = document.getElementById('wifiBandCard');
+            const wifiUplinkCard = document.getElementById('wifiUplinkCard');
             const rebootCard = document.getElementById('rebootCard');
             const usernameEl = document.getElementById('settingsUsername');
             const roleEl = document.getElementById('settingsUserRole');
@@ -648,12 +708,14 @@
                 if (globalAccessCard) globalAccessCard.style.display = 'block';
                 if (videoCompressionCard) videoCompressionCard.style.display = 'block';
                 if (wifiBandCard) wifiBandCard.style.display = 'block';
+                if (wifiUplinkCard) wifiUplinkCard.style.display = 'block';
                 if (rebootCard) rebootCard.style.display = 'block';
                 loadRetentionSetting();
                 loadAdminLogs();
                 loadDefaultAdminStatus();
                 loadGlobalAccess();
                 loadWifiBand();
+                loadWifiUplink();
                 if (_adminLogInterval) clearInterval(_adminLogInterval);
                 _adminLogInterval = setInterval(loadAdminLogs, 15000);
             } else {
@@ -664,6 +726,7 @@
                 if (globalAccessCard) globalAccessCard.style.display = 'none';
                 if (videoCompressionCard) videoCompressionCard.style.display = 'none';
                 if (wifiBandCard) wifiBandCard.style.display = 'none';
+                if (wifiUplinkCard) wifiUplinkCard.style.display = 'none';
                 if (rebootCard) rebootCard.style.display = 'none';
                 if (_globalPairingTimer) { clearInterval(_globalPairingTimer); _globalPairingTimer = null; }
             }
@@ -1166,24 +1229,47 @@
             try {
                 const res = await fetch('/system/wifi-band', {credentials: 'include'});
                 if (res.ok) {
-                    const data = await res.json();
+                    _wifiBandData = await res.json();
                     const el = document.getElementById('wifiBandCurrent');
-                    if (el) el.textContent = data.label;
-                    const btn5 = document.getElementById('btn-wifi5ghz');
-                    const btn2 = document.getElementById('btn-wifi2ghz');
-                    const supported = data.supported || ['bg'];
-                    if (btn5) btn5.disabled = supported.indexOf('a') === -1;
-                    if (btn2) btn2.disabled = supported.indexOf('bg') === -1;
+                    if (el) el.textContent = _wifiBandData.label;
                     // Highlight the live band: filled primary on active,
                     // teal outline on idle. data.band is 'a' or 'bg'.
-                    markWifiBandButton(btn5, data.band === 'a');
-                    markWifiBandButton(btn2, data.band === 'bg');
-                    if (supported.length <= 1) {
-                        const note = document.getElementById('wifiBandNote');
-                        if (note) note.style.display = 'block';
-                    }
+                    markWifiBandButton(document.getElementById('btn-wifi5ghz'), _wifiBandData.band === 'a');
+                    markWifiBandButton(document.getElementById('btn-wifi2ghz'), _wifiBandData.band === 'bg');
+                    applyWifiBandState();
                 }
             } catch (e) { console.error("Error loading WiFi band", e); }
+        }
+
+        /** Whether the hub currently creates the Lumina Hub hotspot (band switching applies). */
+        function isHotspotUplink() {
+            return !_wifiUplinkStatus
+                || (_wifiUplinkStatus.mode !== 'wifi' && _wifiUplinkStatus.hotspot_active !== false);
+        }
+
+        /**
+         * Reconciles band buttons with adapter support and uplink mode.
+         * Band switching only applies when the hub broadcasts its own hotspot.
+         */
+        function applyWifiBandState() {
+            if (!_wifiBandData) return;
+            const btn5 = document.getElementById('btn-wifi5ghz');
+            const btn2 = document.getElementById('btn-wifi2ghz');
+            const note = document.getElementById('wifiBandNote');
+            const supported = _wifiBandData.supported || ['bg'];
+            const hotspotMode = isHotspotUplink();
+            if (btn5) btn5.disabled = !hotspotMode || supported.indexOf('a') === -1;
+            if (btn2) btn2.disabled = !hotspotMode || supported.indexOf('bg') === -1;
+            if (!note) return;
+            if (!hotspotMode) {
+                note.textContent = __('settings.wifi_band_hotspot_only');
+                note.style.display = 'block';
+            } else if (supported.length <= 1) {
+                note.textContent = __('settings.wifi_band_unsupported');
+                note.style.display = 'block';
+            } else {
+                note.style.display = 'none';
+            }
         }
 
         /**
@@ -1202,6 +1288,7 @@
          * @param {string} band - 'a' for 5 GHz or 'bg' for 2.4 GHz
          */
         async function switchWifiBand(band) {
+            if (!isHotspotUplink()) return;
             const label = band === 'a' ? '5 GHz' : '2.4 GHz';
             const confirmed = await showConfirm(__('settings.wifi_band_switch_title'), __('settings.wifi_band_switch_confirm', {band: label}), false, label);
             if (!confirmed) return;
@@ -1228,6 +1315,170 @@
             } catch (e) {
                 console.error('WiFi band switch failed', e);
                 showNotification('wifiBandNotif', __('settings.wifi_band_switch_failed'), true);
+            }
+        }
+
+        /** Loads the hub's current WiFi uplink mode, SSID, address, and hotspot state. */
+        async function loadWifiUplink() {
+            try {
+                const res = await fetch('/system/wifi-status', {credentials: 'include'});
+                if (!res.ok) return;
+                _wifiUplinkStatus = await res.json();
+                renderWifiUplinkStatus(_wifiUplinkStatus);
+            } catch (e) { console.error('Error loading WiFi network status', e); }
+        }
+
+        /**
+         * Render the WiFi uplink status summary and hotspot button visibility.
+         * @param {Object} data - /system/wifi-status response
+         */
+        function renderWifiUplinkStatus(data) {
+            const isWifi = !!data && data.mode === 'wifi';
+            const modeEl = document.getElementById('wifiUplinkMode');
+            const ssidRow = document.getElementById('wifiUplinkSsidRow');
+            const ssidEl = document.getElementById('wifiUplinkSsid');
+            const addressEl = document.getElementById('wifiUplinkAddress');
+            const hotspotEl = document.getElementById('wifiUplinkHotspot');
+            const hotspotBtn = document.getElementById('btn-wifiHotspot');
+            if (modeEl) modeEl.textContent = __('settings.wifi_uplink_mode_' + (isWifi ? 'wifi' : 'hotspot'));
+            if (ssidRow) ssidRow.style.display = (isWifi && data.ssid) ? '' : 'none';
+            if (ssidEl) ssidEl.textContent = (data && data.ssid) || '';
+            if (addressEl) addressEl.textContent = (data && data.address) || __('settings.wifi_uplink_address_unknown');
+            if (hotspotEl) hotspotEl.textContent = (data && data.hotspot_active)
+                ? __('settings.wifi_uplink_hotspot_on', {ssid: data.hotspot_ssid || 'Lumina Hub'})
+                : __('settings.wifi_uplink_hotspot_off');
+            if (hotspotBtn) hotspotBtn.style.display = (data && data.hotspot_active) ? 'none' : '';
+            applyWifiBandState();
+        }
+
+        /** Render scanned WiFi networks as clickable rows; names are set via textContent. */
+        function renderWifiNetworks() {
+            const list = document.getElementById('wifiNetworkList');
+            if (!list) return;
+            list.innerHTML = '';
+            if (!_wifiNetworks.length) {
+                const empty = document.createElement('div');
+                empty.style.cssText = 'font-size:0.85rem;color:var(--text-muted);';
+                empty.textContent = __('settings.wifi_uplink_scan_empty');
+                list.appendChild(empty);
+                return;
+            }
+            _wifiNetworks.forEach(function(net) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-outline';
+                btn.dataset.wifiSsid = net.ssid;
+                btn.style.cssText = 'justify-content:space-between;gap:0.75rem;width:100%;min-height:48px;padding:0.55rem 0.9rem;font-size:0.85rem;';
+                const name = document.createElement('span');
+                name.textContent = net.ssid;
+                name.style.cssText = 'font-weight:700;overflow-wrap:anywhere;text-align:start;';
+                const meta = document.createElement('span');
+                const parts = [];
+                if (net.connected) parts.push(__('settings.wifi_uplink_network_connected'));
+                parts.push(net.open ? __('settings.wifi_uplink_network_open') : net.security);
+                parts.push(__('settings.wifi_uplink_signal', {signal: net.signal}));
+                meta.textContent = parts.join(' · ');
+                meta.style.cssText = 'font-size:0.75rem;color:var(--text-muted);font-weight:400;white-space:nowrap;';
+                btn.appendChild(name);
+                btn.appendChild(meta);
+                list.appendChild(btn);
+            });
+        }
+
+        /** Scan nearby WiFi networks and populate the clickable list. */
+        async function scanWifiNetworks() {
+            const btn = document.getElementById('btn-wifiScan');
+            if (btn) btn.disabled = true;
+            showNotification('wifiUplinkNotif', __('settings.wifi_uplink_scanning'), false);
+            try {
+                const res = await fetch('/system/wifi-networks', {credentials: 'include'});
+                if (!res.ok) {
+                    showNotification('wifiUplinkNotif', __('settings.wifi_uplink_scan_failed'), true);
+                    return;
+                }
+                const data = await res.json();
+                _wifiNetworks = Array.isArray(data.networks) ? data.networks : [];
+                renderWifiNetworks();
+                const notif = document.getElementById('wifiUplinkNotif');
+                if (notif) notif.style.display = 'none';
+            } catch (e) {
+                console.error('WiFi scan failed', e);
+                showNotification('wifiUplinkNotif', __('settings.wifi_uplink_scan_failed'), true);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        /** Confirm and request joining the WiFi network in the form. */
+        async function joinWifiNetwork() {
+            const ssidInput = document.getElementById('wifiSsidInput');
+            const pwdInput = document.getElementById('wifiPasswordInput');
+            const ssid = ((ssidInput && ssidInput.value) || '').trim();
+            if (!ssid) {
+                showNotification('wifiUplinkNotif', __('settings.wifi_uplink_ssid_required'), true);
+                if (ssidInput) ssidInput.focus();
+                return;
+            }
+            const password = pwdInput ? pwdInput.value : '';
+            const confirmed = await showConfirm(
+                __('settings.wifi_uplink_join_title'),
+                __('settings.wifi_uplink_join_confirm', {ssid: ssid}),
+                false,
+                __('settings.wifi_uplink_join_btn')
+            );
+            if (!confirmed) return;
+            try {
+                const res = await fetch('/system/wifi-switch', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({mode: 'wifi', ssid: ssid, password: password})
+                });
+                if (res.ok) {
+                    if (pwdInput) pwdInput.value = '';
+                    showNotification('wifiUplinkNotif', __('settings.wifi_uplink_switch_started', {ssid: ssid}), false);
+                    setTimeout(function() { loadWifiUplink(); }, 4000);
+                } else if (res.status === 409) {
+                    showNotification('wifiUplinkNotif', __('settings.wifi_uplink_busy'), true);
+                } else {
+                    let msg = __('settings.wifi_uplink_switch_failed');
+                    try { const err = await res.json(); if (err && err.detail) msg = err.detail; } catch (_) {}
+                    showNotification('wifiUplinkNotif', msg, true);
+                }
+            } catch (e) {
+                console.error('WiFi switch failed', e);
+                showNotification('wifiUplinkNotif', __('settings.wifi_uplink_switch_failed'), true);
+            }
+        }
+
+        /** Confirm and request returning the hub to hotspot mode. */
+        async function returnToHotspot() {
+            const confirmed = await showConfirm(
+                __('settings.wifi_uplink_hotspot_title'),
+                __('settings.wifi_uplink_hotspot_confirm'),
+                false,
+                __('settings.wifi_uplink_hotspot_btn')
+            );
+            if (!confirmed) return;
+            try {
+                const res = await fetch('/system/wifi-switch', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({mode: 'hotspot'})
+                });
+                if (res.ok) {
+                    showNotification('wifiUplinkNotif', __('settings.wifi_uplink_hotspot_started'), false);
+                } else if (res.status === 409) {
+                    showNotification('wifiUplinkNotif', __('settings.wifi_uplink_busy'), true);
+                } else {
+                    let msg = __('settings.wifi_uplink_hotspot_failed');
+                    try { const err = await res.json(); if (err && err.detail) msg = err.detail; } catch (_) {}
+                    showNotification('wifiUplinkNotif', msg, true);
+                }
+            } catch (e) {
+                console.error('Return to hotspot failed', e);
+                showNotification('wifiUplinkNotif', __('settings.wifi_uplink_hotspot_failed'), true);
             }
         }
 
@@ -1372,6 +1623,7 @@
 
             document.getElementById('toggleOldPwdBtn')?.addEventListener('click', function() { togglePasswordVisibility('oldPwd', 'eyeIconOld', 'toggleOldPwdBtn'); });
             document.getElementById('toggleNewPwdBtn')?.addEventListener('click', function() { togglePasswordVisibility('newPwd', 'eyeIconNew', 'toggleNewPwdBtn'); });
+            document.getElementById('toggleWifiPwdBtn')?.addEventListener('click', function() { togglePasswordVisibility('wifiPasswordInput', 'eyeIconWifi', 'toggleWifiPwdBtn'); });
             document.getElementById('btn-changePassword')?.addEventListener('click', changePassword);
             document.getElementById('btn-saveMyProfile')?.addEventListener('click', saveMyProfile);
             document.getElementById('btn-loadAdminLogs')?.addEventListener('click', loadAdminLogs);
@@ -1394,6 +1646,9 @@
             document.getElementById('btn-enableDefaultAdmin')?.addEventListener('click', enableDefaultAdmin);
             document.getElementById('btn-wifi5ghz')?.addEventListener('click', function() { switchWifiBand('a'); });
             document.getElementById('btn-wifi2ghz')?.addEventListener('click', function() { switchWifiBand('bg'); });
+            document.getElementById('btn-wifiScan')?.addEventListener('click', scanWifiNetworks);
+            document.getElementById('btn-wifiJoin')?.addEventListener('click', joinWifiNetwork);
+            document.getElementById('btn-wifiHotspot')?.addEventListener('click', returnToHotspot);
             document.getElementById('btn-reboot')?.addEventListener('click', rebootServer);
             document.getElementById('btn-globalEnable')?.addEventListener('click', enableGlobalAccess);
             document.getElementById('btn-globalDisable')?.addEventListener('click', disableGlobalAccess);
@@ -1404,6 +1659,9 @@
                 _renderAdminLogsPage();
                 if (_globalStatus) _renderGlobalStatus(_globalStatus);
                 if (_globalDevicesLoaded) _renderGlobalDevices();
+                if (_wifiUplinkStatus) renderWifiUplinkStatus(_wifiUplinkStatus);
+                if (_wifiBandData) applyWifiBandState();
+                if (_wifiNetworks.length) renderWifiNetworks();
             });
             // Event delegation for dynamically generated admin log and device elements
             document.addEventListener('click', function(e) {
@@ -1425,6 +1683,15 @@
                 const revokeEl = e.target.closest('[data-revoke-device]');
                 if (revokeEl) {
                     revokeGlobalDevice(revokeEl.dataset.revokeDevice, revokeEl.dataset.revokeName);
+                    return;
+                }
+                const netEl = e.target.closest('[data-wifi-ssid]');
+                if (netEl) {
+                    const ssidInput = document.getElementById('wifiSsidInput');
+                    if (ssidInput) {
+                        ssidInput.value = netEl.dataset.wifiSsid || '';
+                        ssidInput.focus();
+                    }
                 }
             });
         };
