@@ -57,11 +57,11 @@ void main() {
     ]);
     expect(router, 'https://192.168.0.47:8000');
     expect(await firstReachableHost([
-      Future.value(null),
+      Future<String?>.value(),
       Future.value('https://10.42.0.1:8000'),
     ]), 'https://10.42.0.1:8000');
     expect(await firstReachableHost([
-      Future.value(null),
+      Future<String?>.value(),
       Future<String?>.error(StateError('offline')),
     ]), isNull);
     if (!gate.isCompleted) gate.complete(null);
