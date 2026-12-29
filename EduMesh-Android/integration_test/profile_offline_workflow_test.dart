@@ -27,6 +27,7 @@ import 'package:edumesh_android/features/dashboard/presentation/flashcard_flip_c
 import 'package:edumesh_android/features/dashboard/presentation/flashcard_study_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/quiz_player_page.dart';
 import 'package:edumesh_android/features/dashboard/presentation/resource_detail_page.dart';
+import 'package:edumesh_android/features/dashboard/presentation/student_profile_page.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 import 'package:edumesh_android/main.dart' show LuminaApp;
 import 'package:edumesh_android/main.dart' as application;
@@ -141,7 +142,7 @@ void main() {
       await _tapMaterialBack(tester);
       await _waitForWidget<DashboardPage>(
           tester, 'dashboard before profile switch');
-      await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+      await _openProfileSwitcher(tester, l10n);
       await _waitForWidget<ProfilePickerPage>(tester, 'profile picker');
       final addProfile = find.text(l10n.profilePickerAddProfile);
       await _waitFor(
@@ -183,7 +184,7 @@ void main() {
       await _waitForWidget<DashboardPage>(
           tester, 'dashboard after second-profile Downloads');
 
-      await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+      await _openProfileSwitcher(tester, l10n);
       await _waitForWidget<ProfilePickerPage>(
           tester, 'profile picker for return');
       final primaryProfile = find.text('@$_primaryUsername');
@@ -262,7 +263,7 @@ void main() {
       await _tapMaterialBack(tester);
       await _waitForWidget<DashboardPage>(
           tester, 'dashboard before verifying other profile queue');
-      await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+      await _openProfileSwitcher(tester, l10n);
       await _waitForWidget<ProfilePickerPage>(
           tester, 'profile picker to verify second profile queue');
       final secondProfile = find.text('@$_secondUsername');
@@ -556,7 +557,7 @@ void main() {
             of: find.byType(OfflineLibraryPage),
             matching: find.byIcon(Icons.arrow_back)));
         await _waitForWidget<DashboardPage>(tester, 'dashboard before switching');
-        await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+        await _openProfileSwitcher(tester, l10n);
         await _waitForWidget<ProfilePickerPage>(tester, 'profile picker');
         await _waitFor(tester,
             () => find.text(l10n.profilePickerAddProfile).evaluate().isNotEmpty,
@@ -569,7 +570,7 @@ void main() {
         final secondDb = await DBHelper().database;
         expect(await secondDb.query('quiz_attempts'), isEmpty,
             reason: 'The previous profile must own its delayed quiz attempt.');
-        await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
+        await _openProfileSwitcher(tester, l10n);
         final primaryProfile = find.text('@$_primaryUsername');
         await _waitFor(tester, () => primaryProfile.evaluate().isNotEmpty,
             'original profile in picker');
@@ -1286,6 +1287,22 @@ Future<void> _signIn(
   await tester.tap(find.text(l10n.buttonLogin));
   await _waitForWidget<AppShell>(tester, 'signed-in application shell',
       timeout: const Duration(seconds: 45));
+}
+
+Future<void> _openProfileSwitcher(
+  WidgetTester tester,
+  AppLocalizations l10n,
+) async {
+  final profileTab = find.text(l10n.bottomNavProfile);
+  await _waitFor(tester, () => profileTab.evaluate().isNotEmpty, 'Profile tab');
+  await tester.tap(profileTab.last);
+  await _waitForWidget<StudentProfilePage>(tester, 'profile tab');
+  await _waitFor(
+    tester,
+    () => find.text(l10n.headerMyProfile).evaluate().isNotEmpty,
+    'profile tab header',
+  );
+  await _tapSemantics(tester, l10n.semanticsProfileSwitcher);
 }
 
 Future<void> _openDownloads(

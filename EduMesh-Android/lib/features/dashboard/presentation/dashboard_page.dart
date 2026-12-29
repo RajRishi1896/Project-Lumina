@@ -18,10 +18,7 @@ import '../../../shared/services/download_queue.dart';
 import '../../../core/storage/db_helper.dart';
 import '../../../core/services/catalog_service.dart';
 import '../../../core/services/flashcard_service.dart';
-import '../../../shared/widgets/lumina_settings_sheet.dart';
 import '../../../shared/widgets/offline_library_page.dart';
-import '../../auth/data/auth_service.dart';
-import '../../auth/presentation/profile_picker_page.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 import 'resource_detail_page.dart';
 import 'subject_topics_page.dart';
@@ -66,8 +63,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
   int _flashcardDue = 0;
 
-  String _studentName = '';
-
   @override
   void initState() {
     super.initState();
@@ -76,7 +71,6 @@ class _DashboardPageState extends State<DashboardPage> {
     _calcTotalStorage();
     _loadSubjects();
     _loadRecentResources();
-    unawaited(_loadStudentName());
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadDashboardStats());
   }
 
@@ -95,17 +89,6 @@ class _DashboardPageState extends State<DashboardPage> {
     });
     // Subjects may have been empty offline: reload once the hub is back.
     if (reconnected && _subjects.isEmpty) unawaited(_loadSubjects());
-  }
-
-  /// Loads the active student's name for the profile avatar chip.
-  Future<void> _loadStudentName() async {
-    final auth = AuthService();
-    var name = await auth.getDisplayName();
-    if (name == null || name.trim().isEmpty) {
-      name = await auth.getLoggedUsername();
-    }
-    if (!mounted) return;
-    setState(() => _studentName = name ?? '');
   }
 
   /// Loads the flashcard due count from local DB.
@@ -365,13 +348,16 @@ class _DashboardPageState extends State<DashboardPage> {
             width: 28.sp,
             height: 28.sp,
           ),
-          if (MediaQuery.sizeOf(context).width >= 360) ...[
-            SizedBox(width: AppSpacing.md.w),
-            // Fit-aware title: rendered only when the full string fits the
-            // remaining row width. Never truncated with an ellipsis.
-            Expanded(
+          Expanded(
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(start: AppSpacing.md.w),
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  if (MediaQuery.sizeOf(context).width < 360) {
+                    return const SizedBox.shrink();
+                  }
+                  // Fit-aware title: rendered only when the full string fits
+                  // the remaining row width. Never truncated with an ellipsis.
                   final style = tt.titleLarge?.copyWith(
                       fontWeight: AppSpacing.weightDisplay,
                       color: cs.primary);
@@ -383,53 +369,18 @@ class _DashboardPageState extends State<DashboardPage> {
                   final fits = !tp.didExceedMaxLines;
                   tp.dispose();
                   if (!fits) return const SizedBox.shrink();
-                  return Text(l10n.appTitle,
-                      maxLines: 1, overflow: TextOverflow.visible,
-                      style: style);
+                  return Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(l10n.appTitle,
+                        maxLines: 1, overflow: TextOverflow.visible,
+                        style: style),
+                  );
                 },
               ),
             ),
-          ],
-          SizedBox(width: AppSpacing.sm.w),
+          ),
+          SizedBox(width: AppSpacing.md.w),
           _buildServerStatusBadge(),
-          SizedBox(width: AppSpacing.sm.w),
-          Semantics(
-            button: true,
-            label: l10n.semanticsProfileSwitcher,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _openProfilePicker(context),
-              child: SizedBox(
-                width: AppSpacing.touchTarget,
-                height: AppSpacing.touchTarget,
-                child: CircleAvatar(
-                  radius: 16.r,
-                  backgroundColor: cs.primaryContainer,
-                  child: Text(
-                    _initials(l10n),
-                    style: tt.titleSmall?.copyWith(
-                      color: cs.onPrimaryContainer,
-                      fontWeight: AppSpacing.weightStrong,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SizedBox(width: AppSpacing.sm.w),
-          Semantics(
-            button: true,
-            label: l10n.semanticsSettings,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _showSettings(context),
-              child: SizedBox(
-                width: AppSpacing.touchTarget,
-                height: AppSpacing.touchTarget,
-                child: Icon(Icons.settings, color: cs.primary, size: 24.sp),
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -439,14 +390,35 @@ class _DashboardPageState extends State<DashboardPage> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final l10n = AppLocalizations.of(context)!;
-    Color bgColor = _isConnected ? cs.secondaryContainer : cs.errorContainer;
-    Color textColor = _isConnected ? cs.onSecondaryContainer : cs.onErrorContainer;
+    final statusText = _isConnected
+        ? l10n.serverStatusConnected
+        : l10n.serverStatusDisconnected;
+    final dotColor = _isConnected ? LuminaColors.successGreen : cs.error;
+    final textColor = _isConnected ? cs.onSurfaceVariant : cs.error;
 
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: AppSpacing.sm.w, vertical: AppSpacing.xs.h),
-      decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(AppSpacing.radiusFull), border: Border.all(color: textColor)),
-      child: Text(_isConnected ? l10n.serverStatusConnected : l10n.serverStatusDisconnected,
-        maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySmall?.copyWith(color: textColor)),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ExcludeSemantics(
+          child: Container(
+            width: AppSpacing.sm.w,
+            height: AppSpacing.sm.w,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+        ),
+        SizedBox(width: AppSpacing.xs.w),
+        Text(
+          statusText,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: tt.bodySmall?.copyWith(
+            color: textColor,
+            fontWeight: _isConnected
+                ? AppSpacing.weightBody
+                : AppSpacing.weightStrong,
+          ),
+        ),
+      ],
     );
   }
 
@@ -892,24 +864,6 @@ class _DashboardPageState extends State<DashboardPage> {
     if (n.contains('civ')) return Icons.account_balance_outlined;
     if (n.contains('eco')) return Icons.trending_up_outlined;
     return Icons.menu_book_outlined;
-  }
-
-  void _showSettings(BuildContext context) {
-    showLuminaSheet(context: context, isScrollControlled: true, shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppSpacing.radiusLg))), builder: (_) => const LuminaSettingsSheet());
-  }
-
-  String _initials(AppLocalizations l10n) {
-    final name = _studentName.trim();
-    if (name.isEmpty) return l10n.initialsFallback;
-    final parts = name.split(RegExp(r'\s+'));
-    if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    return parts[0][0].toUpperCase();
-  }
-
-  void _openProfilePicker(BuildContext context) {
-    Navigator.of(context).push(
-      luminaRoute(builder: (_) => const ProfilePickerPage()),
-    );
   }
 
 }

@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:edumesh_android/l10n/app_localizations.dart';
 import 'package:edumesh_android/core/models/course.dart';
 import '../../../core/services/course_service.dart';
+import '../../../shared/widgets/lumina_settings_sheet.dart';
 import 'course_player_page.dart';
 
 import '../../auth/presentation/profile_picker_page.dart';
@@ -405,17 +406,30 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
                 style: tt.titleLarge?.copyWith(
                     color: cs.primary)),
           ),
-          SizedBox(width: AppSpacing.sm.w),
-          Icon(Icons.bar_chart_rounded, color: cs.primary, size: 20.sp),
-          SizedBox(width: AppSpacing.xs.w),
-          Text(l10n.headerAnalytics,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-              style: tt.titleSmall?.copyWith(
-                  color: cs.onSurfaceVariant)),
+          IconButton(
+            onPressed: () => _showSettings(context),
+            tooltip: l10n.semanticsSettings,
+            constraints: const BoxConstraints(
+              minWidth: AppSpacing.touchTarget,
+              minHeight: AppSpacing.touchTarget,
+            ),
+            icon: Icon(Icons.settings_outlined, color: cs.primary, size: 24.sp),
+          ),
         ],
       ),
+    );
+  }
+
+  void _showSettings(BuildContext context) {
+    showLuminaSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppSpacing.radiusLg.r),
+        ),
+      ),
+      builder: (_) => const LuminaSettingsSheet(),
     );
   }
 
@@ -576,21 +590,25 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
   Widget _buildSwitchProfileTile(ColorScheme cs) {
     final tt = Theme.of(context).textTheme;
     final l10n = AppLocalizations.of(context)!;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        contentPadding: EdgeInsets.symmetric(horizontal: AppSpacing.lg.w, vertical: AppSpacing.xs.h),
-        leading: Icon(Icons.switch_account_rounded, color: cs.primary),
-        title: Text(l10n.switchProfileTitle,
-            style: tt.bodyMedium?.copyWith(color: cs.onSurface, fontWeight: AppSpacing.weightStrong)),
-        subtitle: Text(l10n.switchProfileSubtitle,
-            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-        trailing: Icon(Icons.chevron_right_rounded, color: cs.outline),
-        onTap: () {
-          Navigator.of(context).push(
-            luminaRoute(builder: (_) => const ProfilePickerPage()),
-          );
-        },
+    return Semantics(
+      button: true,
+      label: l10n.semanticsProfileSwitcher,
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: ListTile(
+          contentPadding: EdgeInsets.symmetric(horizontal: AppSpacing.lg.w, vertical: AppSpacing.xs.h),
+          leading: Icon(Icons.switch_account_rounded, color: cs.primary),
+          title: Text(l10n.switchProfileTitle,
+              style: tt.bodyMedium?.copyWith(color: cs.onSurface, fontWeight: AppSpacing.weightStrong)),
+          subtitle: Text(l10n.switchProfileSubtitle,
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+          trailing: Icon(Icons.chevron_right_rounded, color: cs.outline),
+          onTap: () {
+            Navigator.of(context).push(
+              luminaRoute(builder: (_) => const ProfilePickerPage()),
+            );
+          },
+        ),
       ),
     );
   }
