@@ -496,8 +496,9 @@ class _LoginPageState extends ConsumerState<LoginPage>
                     ),
                     Center(
                       child: TextButton.icon(
-                        onPressed:
-                            _isConnected && !_isLoading ? _openRemotePairing : null,
+                        // Pairing works through the rendezvous Worker, so the
+                        // dialog must stay reachable while the LAN is absent.
+                        onPressed: !_isLoading ? _openRemotePairing : null,
                         icon: const Icon(Icons.wifi_tethering),
                         label: Text(
                           AppLocalizations.of(context)!.remotePairOpen,
@@ -521,6 +522,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
       builder: (_) => const RemotePairDialog(),
     );
     if (paired == true && mounted) {
+      unawaited(_connectivity.refreshNow());
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.remotePairSuccess)),
       );

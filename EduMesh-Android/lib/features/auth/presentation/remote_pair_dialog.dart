@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
@@ -6,11 +9,21 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/remote_credentials.dart';
 import '../../../l10n/app_localizations.dart';
 
+/// Stable Worker origin used for pairing when the hub is not on this LAN.
+///
+/// Remote devices with no saved credentials cannot discover the hub; the
+/// rendezvous Worker proxies `/remote/pair` to the current tunnel, so pairing
+/// works away from the hub as long as the admin issued a code.
+const String _rendezvousFallbackUrl = String.fromEnvironment(
+  'LUMINA_RENDEZVOUS_URL',
+  defaultValue: 'https://lumina-rendezvous.rvit25bcs034-rvitm.workers.dev',
+);
+
 /// Dialog that exchanges a teacher-issued pairing code for remote credentials.
 ///
-/// Pairing itself runs over the local hub connection: the device has no
-/// credentials yet, and the code is short-lived. Once saved, the connection
-/// manager can reach the hub through the tunnel when the hotspot is gone.
+/// Tries the local hub connection first and falls back to the rendezvous
+/// Worker, so a phone without LAN access can still pair. Once saved, the
+/// connection manager can reach the hub through the stable Worker proxy.
 class RemotePairDialog extends StatefulWidget {
   const RemotePairDialog({super.key});
 
@@ -43,14 +56,21 @@ class _RemotePairDialogState extends State<RemotePairDialog> {
       _error = null;
     });
     try {
-      final response = await ApiClient.post<Map<String, dynamic>>(
-        '/remote/pair',
-        data: {
-          'code': code,
-          'device_name': _nameController.text.trim(),
-        },
-      );
-      final data = response.data;
+      final payload = {
+        'code': code,
+        'device_name': _nameController.text.trim(),
+      };
+      Map<String, dynamic>? data;
+      try {
+        final response = await ApiClient.post<Map<String, dynamic>>(
+          '/remote/pair',
+          data: payload,
+        );
+        data = response.data;
+      } catch (_) {
+        data = null;
+      }
+      data ??= await _pairViaRendezvous(payload);
       if (data == null) throw StateError('empty pairing response');
       final schoolId = data['school_id'];
       final deviceId = data['device_id'];
@@ -82,6 +102,35 @@ class _RemotePairDialogState extends State<RemotePairDialog> {
         _busy = false;
         _error = l10n.remotePairFailed;
       });
+    }
+  }
+
+  /// Redeems a pairing code through the stable Worker proxy when the hub is
+  /// not reachable on the local network. Uses platform TLS trust because the
+  /// Worker presents a public certificate.
+  Future<Map<String, dynamic>?> _pairViaRendezvous(
+    Map<String, dynamic> payload,
+  ) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final uri = Uri.parse('$_rendezvousFallbackUrl/remote/pair');
+      final request = await client
+          .postUrl(uri)
+          .timeout(const Duration(seconds: 10));
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(payload));
+      final response = await request
+          .close()
+          .timeout(const Duration(seconds: 15));
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode != 200) return null;
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
     }
   }
 
