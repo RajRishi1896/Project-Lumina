@@ -1,6 +1,11 @@
 // Lumina remote rendezvous: maps a school ID to its current public endpoints.
 // KV records expire after ten minutes, so a dead hub stops being advertised
 // without any cleanup request.
+//
+// The same Worker is also the stable public origin for the hub: any path that
+// is not a rendezvous API route is reverse-proxied to the current Quick Tunnel
+// URL, so the shared workers.dev link keeps working across hub restarts even
+// though Cloudflare assigns a new trycloudflare.com hostname each time.
 
 const KEY_PREFIX = "hub:";
 const RECORD_TTL_SECONDS = 600;
@@ -53,6 +58,53 @@ function validate(record, schoolId) {
     }
   }
   return null;
+}
+
+// Reverse-proxy a non-API request to the newest published tunnel URL.
+async function proxyToHub(request, env, url) {
+  const listing = await env.LUMINA_KV.list({ prefix: KEY_PREFIX, limit: 1 });
+  if (!listing.keys.length) {
+    return json({ error: "hub_offline", detail: "No hub is currently published." }, 503);
+  }
+  const record = await env.LUMINA_KV.get(listing.keys[0].name, { type: "json" });
+  const tunnelUrl = record && record.tunnel_url;
+  if (!tunnelUrl || !TUNNEL_PATTERN.test(tunnelUrl)) {
+    return json({ error: "hub_offline", detail: "The hub has no active tunnel." }, 503);
+  }
+
+  const tunnelOrigin = new URL(tunnelUrl);
+  const target = new URL(url.pathname + url.search, tunnelOrigin);
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  const init = { method: request.method, headers, redirect: "manual" };
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    init.body = request.body;
+  }
+
+  let response;
+  try {
+    response = await fetch(target.toString(), init);
+  } catch (error) {
+    return json({ error: "hub_unreachable", detail: String(error) }, 502);
+  }
+
+  const responseHeaders = new Headers(response.headers);
+  const location = responseHeaders.get("location");
+  if (location) {
+    try {
+      const resolved = new URL(location, tunnelOrigin);
+      if (resolved.origin === tunnelOrigin.origin) {
+        responseHeaders.set("location", resolved.pathname + resolved.search + resolved.hash);
+      }
+    } catch {
+      // Leave an unparseable Location untouched.
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: responseHeaders,
+  });
 }
 
 export default {
@@ -120,6 +172,7 @@ export default {
       return json({ ok: true });
     }
 
-    return json({ error: "not_found" }, 404);
+    // Every other path belongs to the hub web app (the stable public origin).
+    return proxyToHub(request, env, url);
   },
 };

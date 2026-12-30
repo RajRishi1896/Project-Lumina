@@ -53,6 +53,9 @@ devices.
   stores the record for ten minutes.
 - `DELETE /publish/<school_id>` removes it immediately.
 - `GET /health` returns `{"ok": true}`.
+- Any other path is reverse-proxied to the current published tunnel URL, so the
+  Worker root is a stable public origin for the hub across restarts and tunnel
+  hostname changes. It returns 503 JSON when no live hub record exists.
 
 Only `https://*.trycloudflare.com` tunnel URLs are accepted, so the Worker
 cannot be turned into an open redirect to arbitrary hosts.
