@@ -131,7 +131,10 @@ export default {
       if (hit) return hit;
       const record = await env.LUMINA_KV.get(KEY_PREFIX + schoolId, { type: "json" });
       if (!record) return json({ error: "not_found" }, 404);
-      const response = json(record);
+      // proxy_url is this Worker's stable origin. The hub is served there at
+      // any path, so devices do not depend on Cloudflare publishing the fresh
+      // trycloudflare.com hostname before they can connect.
+      const response = json({ ...record, proxy_url: url.origin });
       response.headers.set("Cache-Control", `public, max-age=${RESOLVE_CACHE_SECONDS}`);
       await caches.default.put(cacheKey, response.clone());
       return response;

@@ -17,8 +17,13 @@ class RemoteEndpoints {
   static RemoteEndpoints? fromJson(Object? value) {
     if (value is! Map<String, dynamic>) return null;
     final tunnel = value['tunnel_url'];
+    final proxy = value['proxy_url'];
     final wan = value['wan_url'];
-    final tunnelUrl = tunnel is String && _isQuickTunnel(tunnel) ? tunnel : null;
+    // The Worker's stable origin reaches the hub even before Cloudflare
+    // publishes the newest trycloudflare.com hostname, so prefer it.
+    final proxyUrl = proxy is String && _isStableProxy(proxy) ? proxy : null;
+    final tunnelUrl = proxyUrl ??
+        (tunnel is String && _isQuickTunnel(tunnel) ? tunnel : null);
     final wanUrl = wan is String && _isHttpUrl(wan) ? wan : null;
     if (tunnelUrl == null && wanUrl == null) return null;
     return RemoteEndpoints(
@@ -33,6 +38,14 @@ class RemoteEndpoints {
     return uri != null &&
         uri.scheme == 'https' &&
         uri.host.endsWith('.trycloudflare.com');
+  }
+
+  static bool _isStableProxy(String value) {
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+        uri.scheme == 'https' &&
+        (uri.host.endsWith('.workers.dev') ||
+            uri.host.endsWith('.trycloudflare.com'));
   }
 
   static bool _isHttpUrl(String value) {

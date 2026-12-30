@@ -46,9 +46,12 @@ devices.
 
 ## API
 
-- `GET /resolve/<school_id>` returns the current record, or 404 after ten
-  minutes without a publish. Successful answers are edge-cached for 30 seconds;
-  publish and delete purge that cache, so a new tunnel URL is visible at once.
+- `GET /resolve/<school_id>` returns the current record plus a `proxy_url`
+  pointing at this Worker's stable origin, or 404 after ten minutes without a
+  publish. Successful answers are edge-cached for 30 seconds; publish and
+  delete purge that cache, so a new tunnel URL is visible at once. Clients
+  prefer `proxy_url` because it works before Cloudflare publishes the new
+  trycloudflare.com hostname.
 - `PUT /publish/<school_id>` with `Authorization: Bearer <PUBLISH_SECRET>`
   stores the record for ten minutes.
 - `DELETE /publish/<school_id>` removes it immediately.
