@@ -9,12 +9,15 @@ instead of polling; enabling or disabling remote access wakes it immediately.
 """
 
 import asyncio
+import inspect
 import logging
 import time
 
 HEALTHY_INTERVAL_SECONDS = 240
 INITIAL_RETRY_SECONDS = 15
 MAX_RETRY_SECONDS = 240
+# How often to recheck connectivity while the hub has no network path.
+OFFLINE_POLL_SECONDS = 30
 # Cloudflare quick-tunnel hostnames take minutes to publish in DNS; do not
 # restart a fresh tunnel until it has had time to become reachable.
 HEALTH_GRACE_SECONDS = 900
@@ -26,7 +29,7 @@ wake_event = asyncio.Event()
 
 
 async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
-              max_iterations=None, lock=None, wake=None):
+              max_iterations=None, lock=None, wake=None, network_probe=None):
     """Publish periodically, restarting a dead tunnel and backing off on failure.
 
     The first check runs soon after boot so a failed startup restore recovers
@@ -40,6 +43,7 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
         lock = asyncio.Lock()
     delay = INITIAL_RETRY_SECONDS
     retrying = False
+    offline_paused = False
     iterations = 0
     while max_iterations is None or iterations < max_iterations:
         if wake is None:
@@ -62,8 +66,33 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
             if not state.load()["enabled"]:
                 delay = INITIAL_RETRY_SECONDS
                 retrying = False
+                offline_paused = False
                 continue
             try:
+                if network_probe is not None:
+                    if inspect.iscoroutinefunction(network_probe):
+                        online = await network_probe()
+                    else:
+                        result = await asyncio.to_thread(network_probe)
+                        online = (
+                            await result if asyncio.iscoroutine(result) else result
+                        )
+                    if not online:
+                        if not offline_paused:
+                            logging.getLogger("lumina.remote").info(
+                                "Network unavailable; pausing remote access retries"
+                            )
+                            offline_paused = True
+                        delay = OFFLINE_POLL_SECONDS
+                        retrying = False
+                        continue
+                    if offline_paused:
+                        logging.getLogger("lumina.remote").info(
+                            "Network is back; resuming remote access"
+                        )
+                        offline_paused = False
+                        delay = INITIAL_RETRY_SECONDS
+                        retrying = False
                 if not tunnel.alive():
                     await tunnel.start()
                 if not tunnel.url:

@@ -49,6 +49,47 @@ class _Rendezvous:
         return True
 
 
+def test_network_outage_pauses_until_connectivity_returns():
+    delays = []
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+
+    probes = [False, False, True]
+
+    def probe():
+        return probes.pop(0)
+
+    state = _State(enabled=True)
+    tunnel = _Tunnel()
+    tunnel.running = True
+    rendezvous = _Rendezvous([])
+    asyncio.run(
+        heartbeat.run(
+            state,
+            tunnel,
+            rendezvous,
+            sleep=fake_sleep,
+            max_iterations=3,
+            network_probe=probe,
+        )
+    )
+    assert delays == [15, 30, 30]
+    assert tunnel.alive_calls == 1
+    assert tunnel.start_calls == 0
+    assert rendezvous.publish_calls == 1
+
+
+def test_network_probe_reports_offline_when_dns_fails(monkeypatch):
+    from app.remote import network as remote_network
+
+    def fail_lookup(*args, **kwargs):
+        raise OSError("no network")
+
+    monkeypatch.setattr(remote_network.socket, "getaddrinfo", fail_lookup)
+    assert remote_network.network_online() is False
+
+
 def test_stale_unhealthy_tunnel_is_restarted_before_publish():
     delays = []
 

@@ -90,6 +90,7 @@ async def lifespan(application: FastAPI):
     # power cut republishes its new Quick Tunnel URL on the next boot.
     from app.remote import devices as remote_devices
     from app.remote import heartbeat as remote_heartbeat
+    from app.remote import network as remote_network
     from app.remote import rendezvous as remote_rendezvous
     from app.remote import state as remote_state
     from app.remote import tunnel as remote_tunnel
@@ -116,6 +117,11 @@ async def lifespan(application: FastAPI):
                     return
                 remote_state.save(enabled=True)
                 remote_heartbeat.wake_event.set()
+            if not await asyncio.to_thread(remote_network.network_online):
+                logging.getLogger("lumina.remote").info(
+                    "Network unavailable; remote access will start when connectivity returns"
+                )
+                return
             if wan_allowed:
                 mapping = await asyncio.to_thread(remote_upnp.map_port)
                 if mapping:
@@ -140,6 +146,7 @@ async def lifespan(application: FastAPI):
             remote_rendezvous,
             lock=remote_tunnel.lifecycle_lock,
             wake=remote_heartbeat.wake_event,
+            network_probe=remote_network.network_online,
         )
     )
 
