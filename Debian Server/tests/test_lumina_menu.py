@@ -28,6 +28,8 @@ def test_menu_exposes_operator_actions_and_hotspot_switch():
         "choose_backup_destination",
         "do_restore",
         "confirm ",
+        "Run hub self-repair check",
+        "self-repair)",
     ):
         assert expected in text
     backup = (ROOT / "backup_hub.sh").read_text(encoding="utf-8")
@@ -39,6 +41,12 @@ def test_menu_exposes_operator_actions_and_hotspot_switch():
     assert "systemctl restart lumina-hotspot" in setup
     assert "The WiFi hotspot is running now" in setup
     assert "lumina2026" in setup
+    assert "setup_progress" in setup
+    assert "step_pending" in setup
+    assert "--restart" in setup
+    assert "pause_for_network" in setup
+    assert "systemctl enable lumina-self-repair" in setup
+    assert "self_repair_hub.sh" in setup
 
 
 def test_menu_help_and_syntax_work_when_bash_is_available():

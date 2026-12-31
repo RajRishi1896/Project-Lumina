@@ -3,8 +3,10 @@
 #          system dependencies, creates directory structure, configures the
 #          firewall, captive portal DNS, systemd services, cron jobs, disk
 #          headroom tuning, and kernel-level concurrency limits.
-# Usage:   sudo bash ./setup_hub.sh
-# Args:    None
+# Usage:   sudo bash ./setup_hub.sh [--restart]
+# Args:    --restart clears saved progress and re-runs every step. With no
+#          argument an interrupted setup resumes from the first unfinished
+#          step (completed steps are skipped).
 # Env:     LUMINA_ADMIN_PASSWORD=<password> overrides the admin password;
 #          otherwise the static default is lumina2026 (stored mode 0600).
 #          LUMINA_SETUP_REMOTE=1 runs setup_remote.sh at the end without
@@ -14,143 +16,230 @@
 # Idempotent: Yes, safe to re-run as a repair install. Existing configs
 #             are overwritten with the latest defaults.
 set -e
+
+case "${1:-}" in
+    "") ;;
+    --restart|--fresh) ;;
+    -h|--help)
+        sed -n '2,17p' "${BASH_SOURCE[0]}"
+        exit 0
+        ;;
+    *)
+        echo "Error: unknown option: $1" >&2
+        echo "Usage: sudo bash ./setup_hub.sh [--restart]" >&2
+        exit 2
+        ;;
+esac
+
 HUB_SCRIPT="$(readlink -f -- "${BASH_SOURCE[0]}")"
 HUB_DIR="$(dirname -- "$HUB_SCRIPT")"
 cd "$HUB_DIR" || exit 1
 
+PROGRESS_FILE="$HUB_DIR/data/setup_progress"
+mkdir -p "$HUB_DIR/data"
+if [ "${1:-}" = "--restart" ] || [ "${1:-}" = "--fresh" ]; then
+    rm -f "$PROGRESS_FILE"
+fi
+step_done() { grep -qxF "$1" "$PROGRESS_FILE" 2>/dev/null; }
+mark_step() {
+    grep -qxF "$1" "$PROGRESS_FILE" 2>/dev/null || printf '%s\n' "$1" >> "$PROGRESS_FILE"
+}
+step_pending() {
+    if step_done "$1"; then
+        echo "[INFO] Already complete; skipping: $1"
+        return 1
+    fi
+    CURRENT_STEP="$1"
+    return 0
+}
+pause_for_network() {
+    echo "[ERROR] $1" >&2
+    echo "        Check the internet connection and re-run: sudo bash ./setup_hub.sh" >&2
+    echo "        Setup resumes from this step; use --restart for a full run." >&2
+    exit 1
+}
+CURRENT_STEP="startup"
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "[ERROR] Setup stopped during: $CURRENT_STEP" >&2; echo "        Re-run: sudo bash ./setup_hub.sh (resumes at this step; --restart reruns all)" >&2; fi' ERR
+UPLINK_MODE=""
+
 echo "[INFO] Initializing Hardened Hub Setup..."
+if [ -s "$PROGRESS_FILE" ]; then
+    echo "[INFO] Resuming setup; completed steps will be skipped (use --restart for a full run)."
+fi
 echo "-----------------------------------"
 
 # 1. Update and Install Core Dependencies
-echo "[INFO] Installing System dependencies..."
-PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode avahi-daemon)
-MISSING_PACKAGES=()
-for package in "${PACKAGES[@]}"; do
-    if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
-        MISSING_PACKAGES+=("$package")
+if step_pending apt; then
+    echo "[INFO] Installing System dependencies..."
+    PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode avahi-daemon)
+    MISSING_PACKAGES=()
+    for package in "${PACKAGES[@]}"; do
+        if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+            MISSING_PACKAGES+=("$package")
+        fi
+    done
+    if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
+        apt update || echo "[WARNING] apt update failed; trying available package lists/cache."
+        if ! apt install -y "${MISSING_PACKAGES[@]}"; then
+            pause_for_network "Package installation failed (the internet may have dropped)."
+        fi
+    else
+        echo "[INFO] System dependencies already installed; skipping apt update."
     fi
-done
-if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
-    apt update || echo "[WARNING] apt update failed; trying available package lists/cache."
-    apt install -y "${MISSING_PACKAGES[@]}"
-else
-    echo "[INFO] System dependencies already installed; skipping apt update."
+    mark_step apt
 fi
 
 # 2. Create Directory Structure
-echo "[INFO] Creating Hub structure..."
-mkdir -p uploads data static app zim_pages thumbnails profile_icons
-chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh lumina_menu.sh hub_network.py build_app.sh 2>/dev/null || true
+if step_pending structure; then
+    echo "[INFO] Creating Hub structure..."
+    mkdir -p uploads data static app zim_pages thumbnails profile_icons
+    chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh lumina_menu.sh self_repair_hub.sh hub_network.py build_app.sh 2>/dev/null || true
 
-# Single remembered operator command: `sudo lumina-hub` opens the menu.
-mkdir -p /usr/local/bin
-if printf '#!/bin/bash\nexec bash %q "$@"\n' "$HUB_DIR/lumina_menu.sh" > /usr/local/bin/lumina-hub; then
-    chmod 755 /usr/local/bin/lumina-hub
-    echo "[INFO] Operator menu installed: sudo lumina-hub"
-else
-    echo "[WARNING] Could not install /usr/local/bin/lumina-hub; run: sudo bash $HUB_DIR/lumina_menu.sh"
+    # Single remembered operator command: `sudo lumina-hub` opens the menu.
+    mkdir -p /usr/local/bin
+    if printf '#!/bin/bash\nexec bash %q "$@"\n' "$HUB_DIR/lumina_menu.sh" > /usr/local/bin/lumina-hub; then
+        chmod 755 /usr/local/bin/lumina-hub
+        echo "[INFO] Operator menu installed: sudo lumina-hub"
+    else
+        echo "[WARNING] Could not install /usr/local/bin/lumina-hub; run: sudo bash $HUB_DIR/lumina_menu.sh"
+    fi
+    mark_step structure
 fi
 
 # 3. Install Python requirements
-echo "[INFO] Installing Python requirements..."
-if [ ! -d "venv" ] || [ ! -f "venv/bin/python" ]; then
-    rm -rf venv 2>/dev/null || true
-    python3 -m venv venv
+if step_pending python; then
+    echo "[INFO] Installing Python requirements..."
+    if [ ! -d "venv" ] || [ ! -f "venv/bin/python" ]; then
+        rm -rf venv 2>/dev/null || true
+        python3 -m venv venv
+    fi
+    source venv/bin/activate
+    pip install --upgrade pip 2>/dev/null || true
+    if ! pip install -r requirements.txt; then
+        pause_for_network "Python requirements could not be installed (the internet may have dropped)."
+    fi
+    mark_step python
 fi
-source venv/bin/activate
-pip install --upgrade pip 2>/dev/null || true
-pip install -r requirements.txt
+# Keep the venv active for later steps that call python tools.
+if [ -f "venv/bin/activate" ]; then
+    source venv/bin/activate
+fi
 
 # 3a. Optional: build the Android app when source, Flutter/Android SDK, and
 # release signing exist on this machine. Low-spec hubs skip it and keep any
 # prebuilt uploads/EduMesh.apk; see build_app.sh for the toolchain requirements.
-if [ -x "$HUB_DIR/build_app.sh" ]; then
-    bash "$HUB_DIR/build_app.sh" || echo "[WARNING] App build failed; keeping existing uploads/EduMesh.apk."
+if step_pending app_build; then
+    if [ -x "$HUB_DIR/build_app.sh" ]; then
+        bash "$HUB_DIR/build_app.sh" || echo "[WARNING] App build failed; keeping existing uploads/EduMesh.apk."
+    fi
+    mark_step app_build
 fi
 
 # 4. Cloudflare Quick Tunnel binary (Tier 4 fallback). Optional: without it
 # the hub still boots and reports the tier as unavailable.
-if ! command -v cloudflared &>/dev/null; then
-    echo "[INFO] Installing cloudflared..."
-    CLOUDFLARED_ARCH="$(dpkg --print-architecture)"
-    if curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CLOUDFLARED_ARCH}.deb" -o /tmp/cloudflared.deb \
-        && dpkg -i /tmp/cloudflared.deb; then
-        rm -f /tmp/cloudflared.deb
-    else
-        echo "[WARNING] cloudflared install failed; remote access Tier 4 stays unavailable."
+if step_pending cloudflared; then
+    if ! command -v cloudflared &>/dev/null; then
+        echo "[INFO] Installing cloudflared..."
+        CLOUDFLARED_ARCH="$(dpkg --print-architecture)"
+        if ! curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CLOUDFLARED_ARCH}.deb" -o /tmp/cloudflared.deb; then
+            rm -f /tmp/cloudflared.deb
+            pause_for_network "cloudflared download failed (the internet may have dropped)."
+        fi
+        if dpkg -i /tmp/cloudflared.deb; then
+            rm -f /tmp/cloudflared.deb
+        else
+            rm -f /tmp/cloudflared.deb
+            echo "[WARNING] cloudflared install failed; remote access Tier 4 stays unavailable."
+        fi
     fi
+    mark_step cloudflared
 fi
 
 # 5. Configure Firewall (Secure Lockdown)
-echo "[INFO] Configuring Firewall (UFW)..."
-if command -v ufw &>/dev/null; then
-    ufw default deny incoming 2>/dev/null || true
-    ufw default allow outgoing 2>/dev/null || true
-    ufw allow 22/tcp 2>/dev/null || true
-    ufw allow 8000/tcp 2>/dev/null || true
-    ufw allow 8080/tcp 2>/dev/null || true
-    ufw allow 67/udp 2>/dev/null || true
-    ufw allow 53/udp 2>/dev/null || true
-    ufw allow 53/tcp 2>/dev/null || true
-    ufw allow 5353/udp 2>/dev/null || true
-    ufw allow 5354/udp 2>/dev/null || true
-    if ufw status | grep -q "22/tcp"; then
-        ufw --force enable 2>/dev/null || true
+if step_pending firewall; then
+    echo "[INFO] Configuring Firewall (UFW)..."
+    if command -v ufw &>/dev/null; then
+        ufw default deny incoming 2>/dev/null || true
+        ufw default allow outgoing 2>/dev/null || true
+        ufw allow 22/tcp 2>/dev/null || true
+        ufw allow 8000/tcp 2>/dev/null || true
+        ufw allow 8080/tcp 2>/dev/null || true
+        ufw allow 67/udp 2>/dev/null || true
+        ufw allow 53/udp 2>/dev/null || true
+        ufw allow 53/tcp 2>/dev/null || true
+        ufw allow 5353/udp 2>/dev/null || true
+        ufw allow 5354/udp 2>/dev/null || true
+        if ufw status | grep -q "22/tcp"; then
+            ufw --force enable 2>/dev/null || true
+        else
+            echo "[WARNING] SSH rule not verified. Skipping UFW enable."
+        fi
     else
-        echo "[WARNING] SSH rule not verified. Skipping UFW enable."
+        echo "[WARNING] UFW not installed. Skipping firewall."
     fi
-else
-    echo "[WARNING] UFW not installed. Skipping firewall."
+    mark_step firewall
 fi
 
 # 6. Configure Captive Portal DNS via NetworkManager
-echo "[INFO] Configuring Captive Portal DNS..."
-mkdir -p /etc/NetworkManager/dnsmasq-shared.d
-bash -c "cat > /etc/NetworkManager/dnsmasq-shared.d/lumina.conf <<EOF
+if step_pending dns; then
+    echo "[INFO] Configuring Captive Portal DNS..."
+    mkdir -p /etc/NetworkManager/dnsmasq-shared.d
+    bash -c "cat > /etc/NetworkManager/dnsmasq-shared.d/lumina.conf <<EOF
 address=/#/10.42.0.1
 local=/#/
 EOF"
 
-# 6a. The LAN DNS forwarder (/etc/dnsmasq.d/lumina-lan.conf) is rendered by
-# hub_network.py once TLS material exists below. It stays valid even when no
-# wired uplink is present, so setup never writes an empty interface/server.
-rm -f /etc/dnsmasq.d/lumina.conf 2>/dev/null || true
-sed -i '/lumina.hub/d' /etc/hosts 2>/dev/null || true
-systemctl enable dnsmasq 2>/dev/null || true
+    # 6a. The LAN DNS forwarder (/etc/dnsmasq.d/lumina-lan.conf) is rendered by
+    # hub_network.py once TLS material exists below. It stays valid even when no
+    # wired uplink is present, so setup never writes an empty interface/server.
+    rm -f /etc/dnsmasq.d/lumina.conf 2>/dev/null || true
+    sed -i '/lumina.hub/d' /etc/hosts 2>/dev/null || true
+    systemctl enable dnsmasq 2>/dev/null || true
+    mark_step dns
+fi
 
 # 7. Install & Enable the Systemd Service and scheduled jobs
-echo "[INFO] Installing systemd services and cron jobs..."
-python3 "$HUB_DIR/provisioning_config.py" --install-root "$HUB_DIR"
-if systemctl list-unit-files avahi-daemon.service >/dev/null 2>&1; then
-    systemctl enable avahi-daemon >/dev/null 2>&1 || true
-    systemctl restart avahi-daemon 2>/dev/null || true
+if step_pending provisioning; then
+    echo "[INFO] Installing systemd services and cron jobs..."
+    python3 "$HUB_DIR/provisioning_config.py" --install-root "$HUB_DIR"
+    systemctl daemon-reload
+    systemctl enable lumina-self-repair 2>/dev/null || true
+    if systemctl list-unit-files avahi-daemon.service >/dev/null 2>&1; then
+        systemctl enable avahi-daemon >/dev/null 2>&1 || true
+        systemctl restart avahi-daemon 2>/dev/null || true
+    fi
+    mark_step provisioning
 fi
 
 # 7a-disk. Disk headroom tuning (noatime, 2 MiB readahead, low swappiness).
 # The oneshot unit re-applies tuning on every boot (Before=lumina-hub), and
 # the helper runs inline now so this boot benefits without a restart. Any
 # failure downgrades performance only; the hub's boot path is untouched.
-echo "[INFO] Applying disk headroom tuning..."
-bash "$HUB_DIR/tune_disk.sh" "$HUB_DIR" || echo "[WARNING] Disk tune partially failed; hub unaffected."
-systemctl enable lumina-disk-tune 2>/dev/null || true
-# Swappiness: on 2 GB-class boxes keep anonymous pages off the swap platter
-# while the hub's small working set and the page cache share RAM.
-bash -c "cat > /etc/sysctl.d/99-lumina-hub.conf <<EOF
+if step_pending disk_tune; then
+    echo "[INFO] Applying disk headroom tuning..."
+    bash "$HUB_DIR/tune_disk.sh" "$HUB_DIR" || echo "[WARNING] Disk tune partially failed; hub unaffected."
+    systemctl enable lumina-disk-tune 2>/dev/null || true
+    # Swappiness: on 2 GB-class boxes keep anonymous pages off the swap platter
+    # while the hub's small working set and the page cache share RAM.
+    bash -c "cat > /etc/sysctl.d/99-lumina-hub.conf <<EOF
 # Lumina Hub: prefer the page cache over swap on limited-RAM hub laptops.
 vm.swappiness=10
 EOF"
-sysctl -p /etc/sysctl.d/99-lumina-hub.conf 2>/dev/null || true
+    sysctl -p /etc/sysctl.d/99-lumina-hub.conf 2>/dev/null || true
+    mark_step disk_tune
+fi
 
 # 7a-admin. A password supplied here becomes the first admin password. The
 # systemd unit does not inherit this shell's environment, so write it to the
 # bootstrap file the app already reads (mode 0600, gitignored) before first
 # start. It applies only while no admin account exists.
-if [ -n "${LUMINA_ADMIN_PASSWORD:-}" ]; then
-    if [ -f data/hub.db ]; then
-        echo "[INFO] data/hub.db already exists; LUMINA_ADMIN_PASSWORD applies only to a fresh hub."
-        echo "       Run ./reset_admin.sh to change the existing admin password."
-    else
-        "$HUB_DIR/venv/bin/python" - "$LUMINA_ADMIN_PASSWORD" <<'PY' || exit 1
+if step_pending admin_password; then
+    if [ -n "${LUMINA_ADMIN_PASSWORD:-}" ]; then
+        if [ -f data/hub.db ]; then
+            echo "[INFO] data/hub.db already exists; LUMINA_ADMIN_PASSWORD applies only to a fresh hub."
+            echo "       Run ./reset_admin.sh to change the existing admin password."
+        else
+            "$HUB_DIR/venv/bin/python" - "$LUMINA_ADMIN_PASSWORD" <<'PY' || exit 1
 import sys
 from app.dependencies import validate_password_strength
 
@@ -159,47 +248,57 @@ if not ok:
     print(f"[ERROR] LUMINA_ADMIN_PASSWORD rejected: {message}")
     raise SystemExit(1)
 PY
-        ( umask 077; printf '%s\n' "$LUMINA_ADMIN_PASSWORD" > data/admin_bootstrap_password.txt )
-        echo "[INFO] First admin password set from LUMINA_ADMIN_PASSWORD."
+            ( umask 077; printf '%s\n' "$LUMINA_ADMIN_PASSWORD" > data/admin_bootstrap_password.txt )
+            echo "[INFO] First admin password set from LUMINA_ADMIN_PASSWORD."
+        fi
+    elif [ ! -f data/hub.db ]; then
+        ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
+        echo "[INFO] First admin password will be the static default: lumina2026"
     fi
-elif [ ! -f data/hub.db ]; then
-    ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
-    echo "[INFO] First admin password will be the static default: lumina2026"
+    mark_step admin_password
 fi
 
 # 7a. Generate the HTTPS material before the service starts (idempotent).
 # Without it main.py serves plaintext, which the student app will not accept.
-echo "[INFO] Generating TLS material..."
-if "$HUB_DIR/venv/bin/python" "$HUB_DIR/scripts/make_hub_cert.py"; then
-    # Trust the hub's own CA so this machine's browser reaches the dashboard
-    # without a warning. Non-fatal: teachers on other devices import the
-    # certificate themselves.
-    cp data/tls/hub-ca.crt /usr/local/share/ca-certificates/lumina-hub-ca.crt \
-        && update-ca-certificates \
-        || echo "[WARNING] Could not install the hub CA into the OS trust store; browsers here will warn."
-else
-    echo "[ERROR] TLS material generation failed; refusing to start the hub over plaintext HTTP."
-    exit 1
+if step_pending tls; then
+    echo "[INFO] Generating TLS material..."
+    if "$HUB_DIR/venv/bin/python" "$HUB_DIR/scripts/make_hub_cert.py"; then
+        # Trust the hub's own CA so this machine's browser reaches the dashboard
+        # without a warning. Non-fatal: teachers on other devices import the
+        # certificate themselves.
+        cp data/tls/hub-ca.crt /usr/local/share/ca-certificates/lumina-hub-ca.crt \
+            && update-ca-certificates \
+            || echo "[WARNING] Could not install the hub CA into the OS trust store; browsers here will warn."
+    else
+        echo "[ERROR] TLS material generation failed; refusing to start the hub over plaintext HTTP."
+        exit 1
+    fi
+    mark_step tls
 fi
 
 # 7b. Render the boot banner (/etc/issue) and LAN DNS config with every
 # current router/DHCP address. NetworkManager's dispatcher hook and the hub
 # unit's ExecStartPre keep these current when the address changes later.
-echo "[INFO] Refreshing boot banner and LAN DNS..."
-if "$HUB_DIR/venv/bin/python" "$HUB_DIR/hub_network.py" --no-restart; then
-    echo "[INFO] /etc/issue updated with the current hub addresses"
-else
-    echo "[WARNING] Could not refresh the boot banner now; it updates when networking starts."
+if step_pending banner; then
+    echo "[INFO] Refreshing boot banner and LAN DNS..."
+    if "$HUB_DIR/venv/bin/python" "$HUB_DIR/hub_network.py" --no-restart; then
+        echo "[INFO] /etc/issue updated with the current hub addresses"
+    else
+        echo "[WARNING] Could not refresh the boot banner now; it updates when networking starts."
+    fi
+    mark_step banner
 fi
 
-systemctl daemon-reload
-systemctl enable lumina-banner.timer 2>/dev/null || true
-systemctl stop lumina-hub 2>/dev/null || true
-# Keep the admin account on the requested static password on every setup run
-# unless the operator supplied LUMINA_ADMIN_PASSWORD explicitly.
-if [ -z "${LUMINA_ADMIN_PASSWORD:-}" ] && [ -f data/hub.db ]; then
-    echo "[INFO] Setting the built-in admin password to the static default: lumina2026"
-    if "$HUB_DIR/venv/bin/python" - <<'PY'
+# Service start, static admin password enforcement, and first-boot wait.
+if step_pending service; then
+    systemctl daemon-reload
+    systemctl enable lumina-banner.timer 2>/dev/null || true
+    systemctl stop lumina-hub 2>/dev/null || true
+    # Keep the admin account on the requested static password on every setup
+    # run unless the operator supplied LUMINA_ADMIN_PASSWORD explicitly.
+    if [ -z "${LUMINA_ADMIN_PASSWORD:-}" ] && [ -f data/hub.db ]; then
+        echo "[INFO] Setting the built-in admin password to the static default: lumina2026"
+        if "$HUB_DIR/venv/bin/python" - <<'PY'
 import sqlite3
 from app.dependencies import hash_password
 
@@ -219,90 +318,111 @@ try:
 finally:
     conn.close()
 PY
-    then
-        ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
-    else
-        echo "[WARNING] Could not update the admin password; use: sudo lumina-hub reset-admin"
+        then
+            ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
+        else
+            echo "[WARNING] Could not update the admin password; use: sudo lumina-hub reset-admin"
+        fi
     fi
+    systemctl enable lumina-hub 2>/dev/null || true
+    systemctl start lumina-hub
+    echo "[INFO] Lumina Hub service started"
+
+    # Wait for the service to write the first-boot admin password so the
+    # final summary can print it. There is no known default password.
+    for _ in $(seq 1 20); do
+        [ -f data/admin_bootstrap_password.txt ] && break
+        sleep 1
+    done
+    mark_step service
 fi
-systemctl enable lumina-hub 2>/dev/null || true
-systemctl start lumina-hub
-echo "[INFO] Lumina Hub service started"
 
-# 7c. Wait for the service to write the first-boot admin password so the
-# final summary can print it. There is no known default password.
-for _ in $(seq 1 20); do
-    [ -f data/admin_bootstrap_password.txt ] && break
-    sleep 1
-done
-
-# 8. Install & Enable the Hotspot Systemd Service
-echo "[INFO] Creating hotspot systemd service..."
-systemctl daemon-reload
-UPLINK_MODE=""
+# 8. Install & Enable the Hotspot Systemd Service (and start it now)
 if [ -f data/uplink_mode ]; then
     UPLINK_MODE="$(tr -d '[:space:]' < data/uplink_mode)"
 fi
-if [ "$UPLINK_MODE" = "wifi" ]; then
-    echo "[INFO] Base WiFi uplink is selected; leaving the hotspot disabled."
-    systemctl disable lumina-hotspot 2>/dev/null || true
-else
-    systemctl enable lumina-hotspot 2>/dev/null || true
-    echo "[INFO] Starting the Lumina Hub WiFi hotspot..."
-    if systemctl restart lumina-hotspot >/dev/null 2>&1 && systemctl is-active --quiet lumina-hotspot; then
-        echo "[INFO] Hotspot started: SSID 'Lumina Hub' (password: lumina2026)"
-        "$HUB_DIR/venv/bin/python" "$HUB_DIR/hub_network.py" --no-restart >/dev/null 2>&1 || true
+if step_pending hotspot; then
+    echo "[INFO] Creating hotspot systemd service..."
+    systemctl daemon-reload
+    if [ "$UPLINK_MODE" = "wifi" ]; then
+        echo "[INFO] Base WiFi uplink is selected; leaving the hotspot disabled."
+        systemctl disable lumina-hotspot 2>/dev/null || true
     else
-        echo "[WARNING] Hotspot did not start automatically; run: sudo lumina-hub hotspot (or check: journalctl -u lumina-hotspot -n 50)"
+        systemctl enable lumina-hotspot 2>/dev/null || true
+        echo "[INFO] Starting the Lumina Hub WiFi hotspot..."
+        if systemctl restart lumina-hotspot >/dev/null 2>&1 && systemctl is-active --quiet lumina-hotspot; then
+            echo "[INFO] Hotspot started: SSID 'Lumina Hub' (password: lumina2026)"
+            "$HUB_DIR/venv/bin/python" "$HUB_DIR/hub_network.py" --no-restart >/dev/null 2>&1 || true
+        else
+            echo "[WARNING] Hotspot did not start automatically; run: sudo lumina-hub hotspot (or check: journalctl -u lumina-hotspot -n 50)"
+        fi
     fi
+    mark_step hotspot
 fi
 
 # 9. Prevent Sleep on Lid Close (Headless Laptop Mode)
-echo "[INFO] Disabling Sleep on Lid Close..."
-mkdir -p /etc/systemd/logind.conf.d
-bash -c "cat > /etc/systemd/logind.conf.d/lumina.conf <<EOF
+if step_pending sleep; then
+    echo "[INFO] Disabling Sleep on Lid Close..."
+    mkdir -p /etc/systemd/logind.conf.d
+    bash -c "cat > /etc/systemd/logind.conf.d/lumina.conf <<EOF
 [Login]
 HandleLidSwitch=ignore
 HandleLidSwitchExternalPower=ignore
 HandleLidSwitchDocked=ignore
+IdleAction=ignore
 EOF"
-systemctl restart systemd-logind
+    systemctl restart systemd-logind
+    systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+    mark_step sleep
+fi
 
 echo "[INFO] Cron jobs written to /etc/cron.d/lumina-hub (persists across reboots)"
 
 # 10c. Enable NTP for accurate timekeeping
-echo "[INFO] Enabling NTP..."
-timedatectl set-ntp true 2>/dev/null || true
+if step_pending ntp; then
+    echo "[INFO] Enabling NTP..."
+    timedatectl set-ntp true 2>/dev/null || true
+    mark_step ntp
+fi
 
 # 11. Auto-Repair File System on Power Loss
-if grep -q "fsck.repair=yes" /etc/default/grub; then
-    echo "[INFO] fsck.repair=yes already set in GRUB_CMDLINE_LINUX_DEFAULT"
-else
-    echo "[INFO] Setting fsck.repair=yes in GRUB_CMDLINE_LINUX_DEFAULT"
-    sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 fsck.repair=yes"/' /etc/default/grub
-    update-grub
+if step_pending fsck; then
+    if grep -q "fsck.repair=yes" /etc/default/grub; then
+        echo "[INFO] fsck.repair=yes already set in GRUB_CMDLINE_LINUX_DEFAULT"
+    else
+        echo "[INFO] Setting fsck.repair=yes in GRUB_CMDLINE_LINUX_DEFAULT"
+        sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 fsck.repair=yes"/' /etc/default/grub
+        update-grub
+    fi
+    mark_step fsck
 fi
 
 # 12. Unlimited File Descriptor Patch (Massive Concurrency)
-echo "[INFO] Unlocking Maximum Server Capacity..."
-if grep -q "root hard nofile 65535" /etc/security/limits.conf; then
-    echo "File descriptor limits already set"
-else
-    bash -c "cat >> /etc/security/limits.conf <<EOF
+if step_pending limits; then
+    echo "[INFO] Unlocking Maximum Server Capacity..."
+    if grep -q "root hard nofile 65535" /etc/security/limits.conf; then
+        echo "File descriptor limits already set"
+    else
+        bash -c "cat >> /etc/security/limits.conf <<EOF
 * soft nofile 65535
 * hard nofile 65535
 root soft nofile 65535
 root hard nofile 65535
 EOF"
+    fi
+    mark_step limits
 fi
 
 # 13. RTC Wake Alarm (one-shot arm at install)
 # rtcwake -m no writes the alarm to the RTC's persistent registers, so it
 # survives reboots (including the nightly 3 AM reboot cron above). Arming
 # once here is enough; no periodic re-arm service is needed.
-echo "[INFO] Arming RTC wake alarm for power-loss recovery..."
-/usr/sbin/rtcwake -m no -s 21600 2>/dev/null || true
-echo "[INFO] RTC wake alarm armed. Auto-boots on power restore."
+if step_pending rtc; then
+    echo "[INFO] Arming RTC wake alarm for power-loss recovery..."
+    /usr/sbin/rtcwake -m no -s 21600 2>/dev/null || true
+    echo "[INFO] RTC wake alarm armed. Auto-boots on power restore."
+    mark_step rtc
+fi
 
 echo "-----------------------------------"
 echo "[SUCCESS] HARDENED SETUP COMPLETE!"
@@ -421,3 +541,5 @@ if [ ! -f /etc/systemd/system/lumina-hub.service.d/remote.conf ] && command -v c
     fi
 fi
 echo "[INFO] The Hub is ready for headless deployment."
+rm -f "$PROGRESS_FILE"
+trap - ERR

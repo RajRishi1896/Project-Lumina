@@ -37,6 +37,7 @@ def render_units(install_root: Path) -> dict[str, str]:
     hotspot = (root / "start_hotspot.sh").as_posix()
     hotspot_http = (root / "hotspot_http.py").as_posix()
     tune_disk = (root / "tune_disk.sh").as_posix()
+    self_repair = (root / "self_repair_hub.sh").as_posix()
 
     hub_service = "\n".join(
         (
@@ -95,6 +96,23 @@ def render_units(install_root: Path) -> dict[str, str]:
             "",
         )
     )
+    self_repair_service = "\n".join(
+        (
+            "[Unit]",
+            "Description=Lumina Hub boot-time self-repair",
+            "After=local-fs.target",
+            "Before=lumina-hub.service",
+            "",
+            "[Service]",
+            "Type=oneshot",
+            "RemainAfterExit=yes",
+            f"ExecStart=-/bin/bash {_systemd_quote(self_repair, command_argument=True)}",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            "",
+        )
+    )
     banner_service = "\n".join(
         (
             "[Unit]",
@@ -127,6 +145,7 @@ def render_units(install_root: Path) -> dict[str, str]:
         "lumina-hub.service": hub_service,
         "lumina-hotspot.service": hotspot_service,
         "lumina-disk-tune.service": disk_tune_service,
+        "lumina-self-repair.service": self_repair_service,
         "lumina-banner.service": banner_service,
         "lumina-banner.timer": banner_timer,
     }

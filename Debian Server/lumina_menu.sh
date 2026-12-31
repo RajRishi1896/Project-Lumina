@@ -33,6 +33,7 @@ No command            Open the operator menu
   restore [BACKUP]    Choose a backup (or path), then restore from it
   restore-ssh         Confirm, then free the WiFi radio for nmtui (hotspot off)
   banner              Print the boot banner and WiFi QR code
+  self-repair         Run the hub self-repair check now (also runs every boot)
   help                Show this help
 
 Running from the repository is also supported:
@@ -93,6 +94,7 @@ show_menu() {
   9) Restore hub from backup (asks where from)
  10) Restore SSH access (free WiFi radio)
  11) Show boot banner and QR code
+ 12) Run hub self-repair check
   0) Exit
 ------------------------------------------------------------
 EOF
@@ -135,6 +137,10 @@ do_info() {
 
 do_banner() {
     run_local show_banner.sh
+}
+
+do_self_repair() {
+    run_local self_repair_hub.sh
 }
 
 choose_backup_destination() {
@@ -270,7 +276,7 @@ interactive_menu() {
     fi
     while true; do
         show_menu
-        read -rp "Select an option [0-11]: " choice || exit 0
+        read -rp "Select an option [0-12]: " choice || exit 0
         echo ""
         case "$choice" in
             1) do_info || true ;;
@@ -284,6 +290,7 @@ interactive_menu() {
             9) do_restore || true ;;
             10) do_restore_ssh || true ;;
             11) do_banner || true ;;
+            12) do_self_repair || true ;;
             0|q|Q) echo "Bye."; exit 0 ;;
             *) echo "[ERROR] Invalid option: $choice" >&2 ;;
         esac
@@ -311,6 +318,7 @@ case "$COMMAND" in
     restore) do_restore "${1:-}" ;;
     restore-ssh) do_restore_ssh ;;
     banner) do_banner ;;
+    self-repair) do_self_repair ;;
     *)
         echo "[ERROR] Unknown command: $COMMAND" >&2
         usage

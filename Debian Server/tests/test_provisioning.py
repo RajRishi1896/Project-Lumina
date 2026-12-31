@@ -14,6 +14,7 @@ def test_render_units_keeps_the_expected_units(tmp_path) -> None:
         "lumina-hub.service",
         "lumina-hotspot.service",
         "lumina-disk-tune.service",
+        "lumina-self-repair.service",
         "lumina-banner.service",
         "lumina-banner.timer",
     }
@@ -40,6 +41,17 @@ def test_disk_tune_runs_before_hub_and_fails_soft(tmp_path) -> None:
     # systemd's "-" prefix: a failed tuning never blocks the hub's boot.
     assert "ExecStart=-/bin/bash" in unit
     assert unit.count("lumina-disk-tune.service") == 0, "unit must not self-reference"
+
+
+def test_self_repair_runs_before_hub_and_fails_soft(tmp_path) -> None:
+    install_root = tmp_path / "hub dir with spaces"
+    unit = provisioning_config.render_units(install_root)["lumina-self-repair.service"]
+    assert "Before=lumina-hub.service" in unit
+    assert "After=local-fs.target" in unit
+    assert "Type=oneshot" in unit
+    assert "RemainAfterExit=yes" in unit
+    assert "ExecStart=-/bin/bash" in unit
+    assert (install_root.resolve() / "self_repair_hub.sh").as_posix() in unit
 
 
 def test_disk_tune_invocation_quotes_the_install_root(tmp_path) -> None:
