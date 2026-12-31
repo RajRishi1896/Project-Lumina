@@ -335,7 +335,6 @@ void main() {
         ),
         'saved deck and card in local SQLite',
       );
-      await _tapMaterialBack(tester);
       await _waitForWidget<FlashcardDeckListPage>(
           tester, 'flashcard library after saving deck');
       final savedDeck = _deckTitleInLibrary();
