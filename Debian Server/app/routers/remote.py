@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.audit import Action, audit
 from app.dependencies import verify_admin, verify_user
 from app.models_remote import (
+    ClearRevokedDevicesResponse,
     PairDeviceRequest,
     PairingCodeResponse,
     PairRequest,
@@ -251,10 +252,19 @@ async def list_remote_devices(admin: str = Depends(verify_admin)) -> list[dict]:
     return await devices.list_devices()
 
 
-@router.delete("/remote/devices/revoked", summary="Clear revoked devices",
+@router.delete("/remote/devices/revoked",
+               response_model=ClearRevokedDevicesResponse,
+               summary="Clear revoked devices",
                description="Permanently removes every revoked device row from the paired list. Active devices are kept.",
-               tags=["Remote"])
-async def clear_revoked_remote_devices(admin: str = Depends(verify_admin)) -> dict:
+               tags=["Remote"],
+               responses={
+                   200: {"description": "Revoked rows cleared"},
+                   401: {"description": "Unauthorized"},
+                   403: {"description": "Forbidden"},
+               })
+async def clear_revoked_remote_devices(
+    admin: str = Depends(verify_admin),
+) -> ClearRevokedDevicesResponse:
     """Delete revoked device rows and report how many were removed."""
     removed = await devices.clear_revoked_devices()
     await audit(
@@ -264,7 +274,7 @@ async def clear_revoked_remote_devices(admin: str = Depends(verify_admin)) -> di
         resource_type="remote_device",
         context={"action": "revoked_devices_cleared", "removed": removed},
     )
-    return {"status": "cleared", "removed": removed}
+    return ClearRevokedDevicesResponse(status="cleared", removed=removed)
 
 
 @router.delete("/remote/devices/{device_id}", summary="Revoke a paired device",

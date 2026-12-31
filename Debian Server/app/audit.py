@@ -19,6 +19,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Optional
 
+from app import audit_filters
+
 AUDIT_LOG_PATH = os.environ.get("LUMINA_AUDIT_LOG_PATH", "data/admin_actions.log")
 _DB_PATH = None  # lazy import to avoid circular import at module load
 _RETENTION_CACHE: Optional[str] = None  # cached retention value, avoids DB open per event
@@ -133,56 +135,12 @@ class Severity:
     CRITICAL = "critical"
 
 
-# Admin-selectable logging categories. Every action maps to one category so
-# admins can mute noisy groups without turning logging off completely.
-LOG_CATEGORIES = {
-    "auth": {
-        Action.LOGIN, Action.LOGOUT, Action.LOGIN_FAILED,
-        Action.TOKEN_REFRESH, Action.FORCE_LOGOUT,
-    },
-    "accounts": {
-        Action.CREATE_ACCOUNT, Action.DELETE_ACCOUNT,
-        Action.RESET_PASSWORD, Action.CHANGE_PASSWORD,
-        Action.FORCE_PASSWORD_CHANGE,
-    },
-    "content": {
-        Action.CREATE_COURSE, Action.UPDATE_COURSE, Action.DELETE_COURSE,
-        Action.PUBLISH_COURSE, Action.UNPUBLISH_COURSE, Action.ENROLL_COURSE,
-        Action.UNENROLL_COURSE, Action.UPLOAD_RESOURCE, Action.UPDATE_RESOURCE,
-        Action.DELETE_RESOURCE, Action.DEPRECATE_RESOURCE, Action.CREATE_QUIZ,
-        Action.UPDATE_QUIZ, Action.DELETE_QUIZ, Action.CREATE_TOPIC,
-        Action.UPDATE_TOPIC, Action.DELETE_TOPIC, Action.UPLOAD_ZIM,
-        Action.DELETE_ZIM, Action.UPLOAD_COURSE_RESOURCE, Action.IMPORT_ZIP,
-        Action.LINK_SIMILAR, Action.UNLINK_SIMILAR, Action.UPLOAD_REJECTED,
-    },
-    "academics": {
-        Action.CREATE_GRADE, Action.UPDATE_GRADE, Action.DELETE_GRADE,
-        Action.CREATE_SUBJECT, Action.UPDATE_SUBJECT, Action.DELETE_SUBJECT,
-    },
-    "security": {
-        Action.CHANGE_SETTINGS, Action.PERMISSION_DENIED,
-        Action.RATE_LIMITED, Action.VALIDATION_ERROR,
-    },
-    "system": {
-        Action.SERVER_START, Action.SERVER_REBOOT, Action.WIFI_BAND_CHANGE,
-        Action.WIFI_UPLINK_CHANGE, Action.DATABASE_BACKUP,
-        Action.DATABASE_RESTORE,
-    },
-    "events": {Action.HUB_EVENT},
-}
-LOG_CATEGORY_KEYS = tuple(LOG_CATEGORIES)
-ACTION_CATEGORY = {
-    action: category
-    for category, actions in LOG_CATEGORIES.items()
-    for action in actions
-}
-ALLOWED_LOG_SEVERITIES = ("info", "notice", "warning", "error")
-SEVERITY_RANK = {
-    Severity.INFO: 0, Severity.NOTICE: 1, Severity.WARNING: 2,
-    Severity.ERROR: 3, Severity.CRITICAL: 3,
-}
-_LOGGING_CACHE = None
-_LOGGING_CACHE_TS = 0.0
+# Re-exported for admin settings and tests; definitions live in audit_filters.
+LOG_CATEGORIES = audit_filters.LOG_CATEGORIES
+LOG_CATEGORY_KEYS = audit_filters.LOG_CATEGORY_KEYS
+ACTION_CATEGORY = audit_filters.ACTION_CATEGORY
+ALLOWED_LOG_SEVERITIES = audit_filters.ALLOWED_LOG_SEVERITIES
+SEVERITY_RANK = audit_filters.SEVERITY_RANK
 
 
 # === Core logging function ===
@@ -313,61 +271,22 @@ def _get_retention_cached() -> str:
 
 def _get_logging_prefs_cached() -> dict:
     """Return admin logging filters (min severity, disabled categories)."""
-    global _LOGGING_CACHE, _LOGGING_CACHE_TS
-    now = time.time()
-    if _LOGGING_CACHE is not None and (now - _LOGGING_CACHE_TS) < _RETENTION_CACHE_TTL:
-        return _LOGGING_CACHE
-    min_severity = "info"
-    disabled: set[str] = set()
-    try:
-        conn = sqlite3.connect(_get_db_path(), timeout=5.0)
-        try:
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT key, value FROM settings WHERE key IN "
-                "('log_min_severity', 'log_disabled_categories')"
-            )
-            values = {row[0]: row[1] for row in cur.fetchall()}
-            candidate = (values.get("log_min_severity") or "info").strip().lower()
-            if candidate in ALLOWED_LOG_SEVERITIES:
-                min_severity = candidate
-            raw_disabled = values.get("log_disabled_categories") or ""
-            disabled = {
-                item.strip() for item in raw_disabled.split(",")
-                if item.strip() in LOG_CATEGORIES
-            }
-        finally:
-            conn.close()
-    except Exception:
-        pass
-    _LOGGING_CACHE = {
-        "min_severity": min_severity,
-        "disabled": frozenset(disabled),
-    }
-    _LOGGING_CACHE_TS = now
-    return _LOGGING_CACHE
+    return audit_filters.get_logging_prefs_cached(
+        _get_db_path(), _RETENTION_CACHE_TTL
+    )
 
 
 def _should_log_event(event: dict) -> bool:
     """Whether the event passes admin category and minimum-severity filters."""
-    prefs = _get_logging_prefs_cached()
-    severity = event.get("severity", Severity.INFO)
-    min_rank = SEVERITY_RANK.get(prefs["min_severity"], 0)
-    if SEVERITY_RANK.get(severity, 0) < min_rank:
-        return False
-    category = ACTION_CATEGORY.get(event.get("action", ""))
-    if category and category in prefs["disabled"]:
-        return False
-    return True
+    return audit_filters.should_log_event(event, _get_logging_prefs_cached())
 
 
 def invalidate_audit_cache() -> None:
     """Drop cached retention and logging filters after settings change."""
-    global _RETENTION_CACHE, _RETENTION_CACHE_TS, _LOGGING_CACHE, _LOGGING_CACHE_TS
+    global _RETENTION_CACHE, _RETENTION_CACHE_TS
     _RETENTION_CACHE = None
     _RETENTION_CACHE_TS = 0.0
-    _LOGGING_CACHE = None
-    _LOGGING_CACHE_TS = 0.0
+    audit_filters.invalidate_cache()
 
 
 def _write_audit_line(event: dict):

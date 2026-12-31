@@ -71,6 +71,21 @@ class RemoteActionResponse(BaseModel):
     )
 
 
+class ClearRevokedDevicesResponse(BaseModel):
+    """Result of permanently removing revoked paired-device rows."""
+
+    status: str = Field(
+        ...,
+        description="Result status.",
+        json_schema_extra={"example": "cleared"},
+    )
+    removed: int = Field(
+        ...,
+        description="Number of revoked device rows deleted.",
+        json_schema_extra={"example": 2},
+    )
+
+
 class SignalRoomResponse(BaseModel):
     """One-use signaling room for the WebRTC offer/answer exchange."""
 

@@ -48,6 +48,8 @@ def _copy_server(source: Path, destination: Path) -> None:
     shutil.copytree(source / "static", destination / "static", ignore=ignored)
     shutil.copy2(source / "main.py", destination / "main.py")
     shutil.copy2(source / "hub_network.py", destination / "hub_network.py")
+    shutil.copy2(source / "hub_banner.py", destination / "hub_banner.py")
+    shutil.copy2(source / "hub_cli.py", destination / "hub_cli.py")
     shutil.copy2(source / "zim_handler.py", destination / "zim_handler.py")
     (destination / "scripts").mkdir()
     shutil.copy2(
@@ -97,6 +99,7 @@ from pathlib import Path
 import socket
 
 import app.api as api
+import app.lifespan as lifespan
 import app.routers.system_stats as system_stats
 import uvicorn
 
@@ -111,7 +114,7 @@ async def _skip_host_wifi_detection():
     return None
 
 
-api._restore_hotspot = _skip_host_hotspot_changes
+lifespan._restore_hotspot = _skip_host_hotspot_changes
 system_stats.detect_wifi_caps = _skip_host_wifi_detection
 
 def _listener():
