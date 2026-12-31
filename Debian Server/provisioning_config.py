@@ -38,6 +38,7 @@ def render_units(install_root: Path) -> dict[str, str]:
     hotspot_http = (root / "hotspot_http.py").as_posix()
     tune_disk = (root / "tune_disk.sh").as_posix()
     self_repair = (root / "self_repair_hub.sh").as_posix()
+    wifi_fallback = (root / "wifi_uplink_fallback.sh").as_posix()
 
     hub_service = "\n".join(
         (
@@ -113,6 +114,37 @@ def render_units(install_root: Path) -> dict[str, str]:
             "",
         )
     )
+    wifi_fallback_service = "\n".join(
+        (
+            "[Unit]",
+            "Description=Lumina Hub WiFi uplink fallback watchdog",
+            "After=network.target",
+            "",
+            "[Service]",
+            "Type=oneshot",
+            f"ExecStart=-/bin/bash {_systemd_quote(wifi_fallback, command_argument=True)} --grace 20",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            "",
+        )
+    )
+    wifi_fallback_timer = "\n".join(
+        (
+            "[Unit]",
+            "Description=Watch WiFi uplink and fall back to the local hotspot",
+            "",
+            "[Timer]",
+            "OnBootSec=45s",
+            "OnUnitActiveSec=60s",
+            "AccuracySec=5s",
+            "Unit=lumina-wifi-fallback.service",
+            "",
+            "[Install]",
+            "WantedBy=timers.target",
+            "",
+        )
+    )
     banner_service = "\n".join(
         (
             "[Unit]",
@@ -146,6 +178,8 @@ def render_units(install_root: Path) -> dict[str, str]:
         "lumina-hotspot.service": hotspot_service,
         "lumina-disk-tune.service": disk_tune_service,
         "lumina-self-repair.service": self_repair_service,
+        "lumina-wifi-fallback.service": wifi_fallback_service,
+        "lumina-wifi-fallback.timer": wifi_fallback_timer,
         "lumina-banner.service": banner_service,
         "lumina-banner.timer": banner_timer,
     }

@@ -121,6 +121,7 @@ class Action:
     SERVER_REBOOT = "server_reboot"
     WIFI_BAND_CHANGE = "wifi_band_change"
     WIFI_UPLINK_CHANGE = "wifi_uplink_change"
+    HUB_EVENT = "hub_event"
 
 
 class Severity:

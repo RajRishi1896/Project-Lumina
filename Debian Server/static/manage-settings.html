@@ -12,6 +12,7 @@
 </head>
 <body>
     <a href="#app-content" class="skip-link" data-i18n="skip_to_content">Skip to main content</a>
+    <div id="hubEventToasts" aria-live="polite" style="position:fixed;top:1rem;right:1rem;z-index:2000;display:flex;flex-direction:column;gap:0.5rem;max-width:min(380px,90vw);pointer-events:none;"></div>
 
     <!-- Section: Sidebar: empty, rendered by renderLayout() -->
     <aside></aside>
@@ -481,7 +482,7 @@
             permission_denied: 'Permission Denied', rate_limited: 'Rate Limited',
             validation_error: 'Validation Error',
             database_backup: 'DB Backup', database_restore: 'DB Restore',
-            upload_rejected: 'Upload Rejected'
+            upload_rejected: 'Upload Rejected', hub_event: 'Hub Event'
         };
 
         /**
@@ -530,6 +531,7 @@
             const detailId = 'logDetail_' + index;
             const rid = event.request_id || (event.ctx && event.ctx.request_id) || '';
             const details = [];
+            if (event.summary) details.push('<div><strong>Message:</strong> ' + esc(event.summary) + '</div>');
             if (event.user) details.push('<div><strong>' + __('settings.log.user') + ':</strong> ' + esc(event.user) + (event.role ? ' (' + esc(event.role) + ')' : '') + '</div>');
             if (event.target) details.push('<div><strong>' + __('settings.log.target') + ':</strong> ' + esc(event.target) + '</div>');
             if (event.resource_type || event.resource_id || event.resource_name) {
@@ -555,7 +557,7 @@
             return '<tr style="cursor:pointer;" data-toggle-detail="' + detailId + '">' +
                 '<td data-label="' + __('settings.timestamp') + '" style="padding:0.45rem 0.6rem;font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">' + _formatTimestamp(event.ts) + '</td>' +
                 '<td data-label="' + __('settings.severity') + '" style="padding:0.45rem 0.6rem;">' + _renderSeverityBadge(event.severity) + '</td>' +
-                '<td data-label="' + __('settings.action') + '" style="padding:0.45rem 0.6rem;font-size:0.82rem;font-weight:600;text-align:center;">' + esc(ACTION_LABELS[event.action] || event.summary || event.action || '-') + '</td>' +
+                '<td data-label="' + __('settings.action') + '" style="padding:0.45rem 0.6rem;font-size:0.82rem;font-weight:600;text-align:center;">' + esc(event.action === 'hub_event' ? (event.summary || ACTION_LABELS[event.action] || 'Hub Event') : (ACTION_LABELS[event.action] || event.summary || event.action || '-')) + '</td>' +
                 '<td data-label="' + __('settings.user') + '" style="padding:0.45rem 0.6rem;font-size:0.78rem;">' + esc(event.user || '-') + '</td>' +
                 '<td data-label="' + __('settings.result') + '" style="padding:0.45rem 0.6rem;">' + _renderResultBadge(event) + '</td>' +
                 '</tr>' +
@@ -623,7 +625,7 @@
                 if (success === 'false' && item.success !== false) return false;
                 if (user && !(item.user || '').toLowerCase().includes(user)) return false;
                 if (search) {
-                    const haystack = [item.action, item.user, item.target, item.resource_name, item.error, item.ip, item.endpoint, item.request_id || ''].join(' ').toLowerCase();
+                    const haystack = [item.action, item.summary || '', item.user, item.target, item.resource_name, item.error, item.ip, item.endpoint, item.request_id || ''].join(' ').toLowerCase();
                     if (!haystack.includes(search)) return false;
                 }
                 return true;
@@ -682,6 +684,58 @@
             }
         }
 
+        let _hubEventTimer = null;
+        let _lastHubEventId = null;
+        let _hubEventsInitialized = false;
+
+        /** Show one on-screen toast for a new hub event. */
+        function _showHubToast(event) {
+            const container = document.getElementById('hubEventToasts');
+            if (!container) return;
+            const color = SEVERITY_COLORS[event.severity] || 'var(--primary)';
+            const toast = document.createElement('div');
+            toast.setAttribute('role', 'status');
+            toast.style.cssText = 'pointer-events:auto;cursor:pointer;padding:0.7rem 0.85rem;border-radius:8px;border:1px solid ' + color + ';background:var(--surface-container);color:var(--text-primary);box-shadow:0 4px 16px rgba(0,0,0,0.18);font-size:0.82rem;line-height:1.4;';
+            const meta = document.createElement('div');
+            meta.style.cssText = 'font-size:0.7rem;color:var(--text-muted);margin-bottom:0.2rem;';
+            meta.textContent = _formatTimestamp(event.ts) + ' • ' + (event.resource_type || 'hub');
+            const text = document.createElement('div');
+            text.style.cssText = 'font-weight:700;word-break:break-word;';
+            text.textContent = event.summary || event.action || 'Hub event';
+            toast.appendChild(meta);
+            toast.appendChild(text);
+            toast.title = 'Click to dismiss';
+            toast.addEventListener('click', function() { toast.remove(); });
+            container.appendChild(toast);
+            while (container.children.length > 4) container.removeChild(container.firstChild);
+            setTimeout(function() { toast.remove(); }, 15000);
+        }
+
+        /** Poll recent hub events and toast any new ones. */
+        async function pollHubNotifications() {
+            try {
+                const res = await fetch('/admin/log?action=hub_event&limit=10&_=' + Date.now(), {credentials: 'include'});
+                if (!res.ok) return;
+                const data = await res.json();
+                const events = data.log || [];
+                if (events.length === 0) return;
+                if (!_hubEventsInitialized) {
+                    _lastHubEventId = events[0].id;
+                    _hubEventsInitialized = true;
+                    return;
+                }
+                const fresh = [];
+                for (const ev of events) {
+                    if (ev.id === _lastHubEventId) break;
+                    fresh.push(ev);
+                }
+                if (fresh.length) {
+                    _lastHubEventId = events[0].id;
+                    fresh.reverse().forEach(_showHubToast);
+                }
+            } catch (err) { /* polling is best-effort */ }
+        }
+
         /**
          * Show/hide admin-only cards based on userRole; admins also kick off
          * the log/retention loads and a 15s log auto-refresh interval.
@@ -718,6 +772,9 @@
                 loadWifiUplink();
                 if (_adminLogInterval) clearInterval(_adminLogInterval);
                 _adminLogInterval = setInterval(loadAdminLogs, 15000);
+                pollHubNotifications();
+                if (_hubEventTimer) clearInterval(_hubEventTimer);
+                _hubEventTimer = setInterval(pollHubNotifications, 10000);
             } else {
                 if (logRetentionCard) logRetentionCard.style.display = 'none';
                 if (adminLogCard) adminLogCard.style.display = 'none';
@@ -729,6 +786,7 @@
                 if (wifiUplinkCard) wifiUplinkCard.style.display = 'none';
                 if (rebootCard) rebootCard.style.display = 'none';
                 if (_globalPairingTimer) { clearInterval(_globalPairingTimer); _globalPairingTimer = null; }
+                if (_hubEventTimer) { clearInterval(_hubEventTimer); _hubEventTimer = null; }
             }
         }
 

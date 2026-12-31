@@ -257,7 +257,19 @@ def main() -> int:
     if notes:
         for note in notes:
             print(f"[self-repair] {note}")
-        _append_log(args.root.resolve(), notes)
+        root = args.root.resolve()
+        _append_log(root, notes)
+        try:
+            from app import hub_events
+
+            hub_events.record_hub_event(
+                "Hub self-repair: " + "; ".join(notes),
+                category="self_repair",
+                severity="warning",
+                resource_name="self-repair",
+            )
+        except Exception:
+            pass
     else:
         print("[self-repair] Hub health check passed; no repairs needed.")
     return 0

@@ -217,6 +217,10 @@ configure_wifi() {
         echo "Error: could not connect to \"$ssid\". Check the password and signal, then re-run:" >&2
         echo "  sudo bash ./setup_uplink.sh --wifi \"$ssid\"" >&2
         echo "[INFO] Restoring the Lumina Hub hotspot because the base WiFi connection failed..." >&2
+        if [ -x "$PYTHON" ]; then
+            "$PYTHON" -m app.hub_events --category network --severity warning \
+                --summary "Could not join WiFi \"$ssid\"; restoring local Lumina Hub hotspot" >/dev/null 2>&1 || true
+        fi
         configure_hotspot || echo "[WARNING] Hotspot did not restore automatically; run: sudo bash ./setup_uplink.sh --hotspot" >&2
         exit 1
     fi

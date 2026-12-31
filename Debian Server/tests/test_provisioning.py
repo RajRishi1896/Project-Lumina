@@ -15,6 +15,8 @@ def test_render_units_keeps_the_expected_units(tmp_path) -> None:
         "lumina-hotspot.service",
         "lumina-disk-tune.service",
         "lumina-self-repair.service",
+        "lumina-wifi-fallback.service",
+        "lumina-wifi-fallback.timer",
         "lumina-banner.service",
         "lumina-banner.timer",
     }
@@ -31,6 +33,19 @@ def test_banner_timer_redraws_the_console_after_network_startup(tmp_path) -> Non
     assert "After=lumina-hub.service" in service
     assert (install_root.resolve() / "hub_network.py").as_posix() in service
     assert "--redraw --no-restart" in service
+
+
+def test_wifi_fallback_watchdog_service_and_timer(tmp_path) -> None:
+    install_root = tmp_path / "hub dir with spaces"
+    units = provisioning_config.render_units(install_root)
+    service = units["lumina-wifi-fallback.service"]
+    timer = units["lumina-wifi-fallback.timer"]
+    assert (install_root.resolve() / "wifi_uplink_fallback.sh").as_posix() in service
+    assert "--grace 20" in service
+    assert "Type=oneshot" in service
+    assert "OnBootSec=45s" in timer
+    assert "OnUnitActiveSec=60s" in timer
+    assert "Unit=lumina-wifi-fallback.service" in timer
 
 
 def test_disk_tune_runs_before_hub_and_fails_soft(tmp_path) -> None:

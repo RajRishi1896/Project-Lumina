@@ -140,6 +140,17 @@ class QuickTunnel:
         self._started_at = time.monotonic()
         state.save(tunnel_url=url)
         logger.info("Quick Tunnel ready: %s", url)
+        try:
+            from app import hub_events
+
+            await hub_events.notify(
+                f"New Cloudflare tunnel URL: {url}",
+                category="remote",
+                severity="notice",
+                resource_name=url,
+            )
+        except Exception:
+            logger.exception("Could not record tunnel change event")
         return url
 
     @staticmethod

@@ -51,6 +51,20 @@ def test_menu_exposes_operator_actions_and_hotspot_switch():
     assert "LUMINA_SETUP_RETRY_SECONDS" in setup
     assert "systemctl enable lumina-self-repair" in setup
     assert "self_repair_hub.sh" in setup
+    assert "systemctl enable lumina-wifi-fallback.timer" in setup
+    assert "wifi_uplink_fallback.sh" in setup
+    assert "Verifying installation" in setup
+    assert "verify_fail" in setup
+    assert "Hub API and certificate endpoints verified" in setup
+    assert "app.hub_events" in setup
+    fallback = (ROOT / "wifi_uplink_fallback.sh").read_text(encoding="utf-8")
+    assert "setup_uplink.sh\" --hotspot" in fallback or "setup_uplink.sh' --hotspot" in fallback or "setup_uplink.sh" in fallback
+    assert "uplink_mode" in fallback
+    assert "hub_events" in fallback
+    settings = (ROOT / "static" / "manage-settings.html").read_text(encoding="utf-8")
+    assert "hubEventToasts" in settings
+    assert "pollHubNotifications" in settings
+    assert "hub_event" in settings
 
 
 def test_menu_help_and_syntax_work_when_bash_is_available():

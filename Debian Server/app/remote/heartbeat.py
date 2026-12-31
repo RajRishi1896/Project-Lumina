@@ -45,6 +45,14 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
     retrying = False
     offline_paused = False
     iterations = 0
+
+    async def _event(summary: str, severity: str, **kwargs) -> None:
+        try:
+            from app import hub_events
+
+            await hub_events.notify(summary, category="remote", severity=severity, **kwargs)
+        except Exception:
+            logging.getLogger("lumina.remote").exception("Could not record remote event")
     while max_iterations is None or iterations < max_iterations:
         if wake is None:
             await sleep(delay)
@@ -82,6 +90,10 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
                             logging.getLogger("lumina.remote").info(
                                 "Network unavailable; pausing remote access retries"
                             )
+                            await _event(
+                                "Network unavailable; remote access paused until connectivity returns",
+                                "warning",
+                            )
                             offline_paused = True
                         delay = OFFLINE_POLL_SECONDS
                         retrying = False
@@ -90,6 +102,7 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
                         logging.getLogger("lumina.remote").info(
                             "Network is back; resuming remote access"
                         )
+                        await _event("Network restored; remote access resumed", "notice")
                         offline_paused = False
                         delay = INITIAL_RETRY_SECONDS
                         retrying = False
@@ -107,6 +120,10 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
                 ):
                     logging.getLogger("lumina.remote").warning(
                         "Quick Tunnel health check failed; restarting cloudflared"
+                    )
+                    await _event(
+                        "Cloudflare tunnel health check failed; restarting tunnel",
+                        "warning",
                     )
                     await tunnel.stop()
                     await tunnel.start()

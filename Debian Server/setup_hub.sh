@@ -74,6 +74,7 @@ wait_until_online() {
     fi
     echo "[WAITING] Internet is offline. Waiting for connectivity; retrying every ${SETUP_RETRY_SECONDS}s..."
     echo "          Progress is saved. Press Ctrl+C to stop; re-run setup later to resume."
+    notify_event "setup" "warning" "Setup paused: internet unavailable; waiting for connectivity"
     local checks=0
     while ! network_online; do
         sleep "$SETUP_RETRY_SECONDS"
@@ -83,6 +84,7 @@ wait_until_online() {
         fi
     done
     echo "[INFO] Internet is back online; continuing."
+    notify_event "setup" "notice" "Internet restored; setup continuing"
 }
 pause_for_network() {
     local what="$1"
@@ -103,6 +105,19 @@ internet_steps_pending() {
 CURRENT_STEP="startup"
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "[ERROR] Setup stopped during: $CURRENT_STEP" >&2; echo "        Re-run: sudo bash ./setup_hub.sh (resumes at this step; --restart reruns all)" >&2; fi' ERR
 UPLINK_MODE=""
+PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode avahi-daemon)
+notify_event() {
+    local category="$1" severity="$2" summary="$3"
+    if [ -x "$HUB_DIR/venv/bin/python" ]; then
+        "$HUB_DIR/venv/bin/python" -m app.hub_events --category "$category" \
+            --severity "$severity" --summary "$summary" >/dev/null 2>&1 || true
+    fi
+}
+verify_fail() {
+    echo "[ERROR] Verification failed: $1" >&2
+    notify_event "setup" "error" "Setup verification failed: $1"
+    exit 1
+}
 
 echo "[INFO] Initializing Hardened Hub Setup..."
 if [ -s "$PROGRESS_FILE" ]; then
@@ -114,7 +129,7 @@ echo "-----------------------------------"
 if step_pending structure; then
     echo "[INFO] Creating Hub structure..."
     mkdir -p uploads data static app zim_pages thumbnails profile_icons
-    chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh lumina_menu.sh self_repair_hub.sh hub_network.py build_app.sh 2>/dev/null || true
+    chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh lumina_menu.sh self_repair_hub.sh wifi_uplink_fallback.sh hub_network.py build_app.sh 2>/dev/null || true
 
     # Single remembered operator command: `sudo lumina-hub` opens the menu.
     mkdir -p /usr/local/bin
@@ -139,7 +154,6 @@ fi
 # 2. Update and Install Core Dependencies
 if step_pending apt; then
     echo "[INFO] Installing System dependencies..."
-    PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode avahi-daemon)
     MISSING_PACKAGES=()
     for package in "${PACKAGES[@]}"; do
         if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
@@ -272,6 +286,7 @@ if step_pending provisioning; then
     python3 "$HUB_DIR/provisioning_config.py" --install-root "$HUB_DIR"
     systemctl daemon-reload
     systemctl enable lumina-self-repair 2>/dev/null || true
+    systemctl enable lumina-wifi-fallback.timer 2>/dev/null || true
     if systemctl list-unit-files avahi-daemon.service >/dev/null 2>&1; then
         systemctl enable avahi-daemon >/dev/null 2>&1 || true
         systemctl restart avahi-daemon 2>/dev/null || true
@@ -491,6 +506,134 @@ if step_pending rtc; then
     echo "[INFO] RTC wake alarm armed. Auto-boots on power restore."
     mark_step rtc
 fi
+
+# 14. Post-install verification: check everything, repair/retry anything missing.
+echo "[INFO] Verifying installation..."
+bash "$HUB_DIR/self_repair_hub.sh" || true
+
+MISSING_VERIFY=()
+for package in "${PACKAGES[@]}"; do
+    dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed \
+        || MISSING_VERIFY+=("$package")
+done
+if [ "${#MISSING_VERIFY[@]}" -gt 0 ]; then
+    echo "[WARN] Missing/unconfigured packages: ${MISSING_VERIFY[*]}; retrying installation..."
+    while true; do
+        apt update || true
+        if apt install -y "${MISSING_VERIFY[@]}"; then
+            break
+        fi
+        pause_for_network "Package verification"
+    done
+    for package in "${MISSING_VERIFY[@]}"; do
+        dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed \
+            || verify_fail "package $package is still not installed"
+    done
+fi
+echo "[OK] System packages verified."
+
+if [ ! -x venv/bin/python ]; then
+    python3 -m venv venv || verify_fail "Python venv could not be created"
+fi
+source venv/bin/activate
+if ! venv/bin/python -m pip check >/dev/null 2>&1; then
+    echo "[WARN] Python requirements incomplete; retrying installation..."
+    while true; do
+        if pip install -r requirements.txt; then
+            break
+        fi
+        pause_for_network "Python requirements verification"
+    done
+    venv/bin/python -m pip check >/dev/null 2>&1 || verify_fail "Python requirements are still inconsistent"
+fi
+echo "[OK] Python environment verified."
+
+if ! command -v cloudflared >/dev/null 2>&1; then
+    echo "[WARN] cloudflared missing; retrying installation..."
+    CLOUDFLARED_ARCH="$(dpkg --print-architecture)"
+    while true; do
+        if curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CLOUDFLARED_ARCH}.deb" -o /tmp/cloudflared.deb; then
+            if dpkg -i /tmp/cloudflared.deb; then
+                rm -f /tmp/cloudflared.deb
+                break
+            fi
+        fi
+        rm -f /tmp/cloudflared.deb
+        if network_online; then
+            verify_fail "cloudflared installation failed"
+        fi
+        pause_for_network "cloudflared verification"
+    done
+fi
+echo "[OK] cloudflared verified."
+
+if [ ! -x /usr/local/bin/lumina-hub ]; then
+    printf '#!/bin/bash\nexec bash %q "$@"\n' "$HUB_DIR/lumina_menu.sh" > /usr/local/bin/lumina-hub \
+        && chmod 755 /usr/local/bin/lumina-hub \
+        || verify_fail "could not install /usr/local/bin/lumina-hub"
+fi
+for required in main.py app static data/tls/hub.crt data/tls/hub.key data/tls/hub-ca.crt data/tls/hub-ca.key; do
+    [ -e "$required" ] || verify_fail "missing required path: $required"
+done
+echo "[OK] Core files, TLS material and operator command verified."
+
+for unit in lumina-hub.service lumina-self-repair.service lumina-banner.timer lumina-wifi-fallback.timer; do
+    if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+        systemctl enable "$unit" 2>/dev/null || true
+        systemctl is-enabled --quiet "$unit" 2>/dev/null || verify_fail "unit $unit is not enabled"
+    fi
+done
+
+for attempt in 1 2 3 4 5; do
+    if systemctl is-active --quiet lumina-hub.service \
+        && curl -fsS --max-time 5 --cacert data/tls/hub-ca.crt https://127.0.0.1:8000/ping >/dev/null 2>&1 \
+        && curl -fsS --max-time 5 http://127.0.0.1:8080/tls/hub-ca.crt >/dev/null 2>&1; then
+        break
+    fi
+    echo "[WARN] Hub service check failed (attempt $attempt/5); restarting lumina-hub..."
+    systemctl restart lumina-hub.service 2>/dev/null || true
+    sleep 4
+done
+systemctl is-active --quiet lumina-hub.service || verify_fail "lumina-hub.service is not active"
+curl -fsS --max-time 5 --cacert data/tls/hub-ca.crt https://127.0.0.1:8000/ping >/dev/null 2>&1 \
+    || verify_fail "hub HTTPS /ping is not responding"
+curl -fsS --max-time 5 http://127.0.0.1:8080/tls/hub-ca.crt >/dev/null 2>&1 \
+    || verify_fail "hub HTTP certificate endpoint (8080) is not responding"
+echo "[OK] Hub API and certificate endpoints verified."
+
+DB_CHECK="$(sqlite3 data/hub.db "PRAGMA integrity_check;" 2>/dev/null || true)"
+if [ "$DB_CHECK" != "ok" ]; then
+    echo "[WARN] Database integrity check failed; retrying self-repair..."
+    bash "$HUB_DIR/self_repair_hub.sh" || true
+    systemctl restart lumina-hub.service 2>/dev/null || true
+    sleep 4
+    DB_CHECK="$(sqlite3 data/hub.db "PRAGMA integrity_check;" 2>/dev/null || true)"
+    [ "$DB_CHECK" = "ok" ] || verify_fail "database integrity check failed"
+fi
+echo "[OK] Database integrity verified."
+
+if [ "${UPLINK_MODE:-}" != "wifi" ]; then
+    if ! systemctl is-active --quiet lumina-hotspot.service; then
+        echo "[WARN] Hotspot not active; retrying start..."
+        for attempt in 1 2 3; do
+            systemctl restart lumina-hotspot.service 2>/dev/null || true
+            sleep 2
+            systemctl is-active --quiet lumina-hotspot.service && break
+        done
+        systemctl is-active --quiet lumina-hotspot.service || verify_fail "lumina-hotspot.service is not active"
+    fi
+    echo "[OK] Lumina Hub hotspot verified."
+fi
+
+if command -v ufw >/dev/null 2>&1; then
+    if ! ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw --force enable >/dev/null 2>&1 || true
+        ufw status 2>/dev/null | grep -q "Status: active" || verify_fail "UFW firewall is not active"
+    fi
+    echo "[OK] Firewall verified."
+fi
+echo "[OK] Verification complete; everything is installed and responding."
+notify_event "setup" "notice" "Hub setup completed and verification passed"
 
 echo "-----------------------------------"
 echo "[SUCCESS] HARDENED SETUP COMPLETE!"
