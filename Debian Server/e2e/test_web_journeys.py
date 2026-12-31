@@ -19,6 +19,12 @@ def _url(hub, path: str) -> str:
     return hub.url.rstrip("/") + "/" + path.lstrip("/")
 
 
+def _goto(page: Page, hub, path: str) -> None:
+    """Open a page and wait until its DOMContentLoaded initializer has run."""
+    page.goto(_url(hub, path))
+    page.wait_for_selector("html[data-page-ready]", state="attached")
+
+
 def _row(page: Page, table_id: str, title: str):
     """Find a rendered table row by its meaningful title text."""
     return page.locator(f"#{table_id} tr").filter(has_text=title)
@@ -29,7 +35,7 @@ def test_teacher_login_history_logout_and_protected_revisit(
 ):
     """Exercise login history, logout protection, and default-admin recovery."""
     page = journey_page
-    page.goto(_url(live_hub, "/welcome"))
+    _goto(page, live_hub, "/welcome")
 
     page.route("**/token", lambda route: route.abort())
     page.locator("#username").fill("absentteacher")
@@ -73,7 +79,7 @@ def test_teacher_login_history_logout_and_protected_revisit(
     )
     assert teacher_created.status == 200, teacher_created.text()
     page.context.clear_cookies()
-    page.goto(_url(live_hub, "/welcome"))
+    _goto(page, live_hub, "/welcome")
     page.locator("#username").fill("browser_role_teacher")
     page.locator("#password").fill("TeacherRoleCheck!842")
     page.get_by_role("button", name="Sign In").click()
@@ -99,7 +105,7 @@ def test_teacher_login_history_logout_and_protected_revisit(
         restarted_page = restarted_context.new_page()
         restarted_page.route("**/whoami", lambda route: route.abort())
         with restarted_page.expect_request("**/whoami"):
-            restarted_page.goto(_url(live_hub, "/static/index"))
+            _goto(restarted_page, live_hub, "/static/index")
         assert restarted_page.evaluate("sessionStorage.getItem('lumina-role')") is None
         assert any(
             cookie["name"] == "lumina_session"
@@ -111,7 +117,7 @@ def test_teacher_login_history_logout_and_protected_revisit(
 
     page.context.clear_cookies()
     page.evaluate("sessionStorage.clear()")
-    page.goto(_url(live_hub, "/welcome"))
+    _goto(page, live_hub, "/welcome")
 
     page.locator("#username").fill("admin")
     page.locator("#password").fill("lumina2026")
@@ -148,10 +154,10 @@ def test_teacher_login_history_logout_and_protected_revisit(
 
     page.locator("aside").get_by_role("link", name="Log out").click()
     expect(page).to_have_url(re.compile(r".*/welcome(?:\.html)?$"))
-    page.goto(_url(live_hub, "/static/courses"))
+    _goto(page, live_hub, "/static/courses")
     expect(page.locator("#errorTitle")).to_have_text("Session Expired")
 
-    page.goto(_url(live_hub, "/welcome"))
+    _goto(page, live_hub, "/welcome")
     page.locator("#username").fill("recovery-admin")
     page.locator("#password").fill("RecoveryHelper!842")
     page.get_by_role("button", name="Sign In").click()
@@ -208,7 +214,7 @@ def test_resource_upload_edit_soft_delete_survives_reload(
     resource_path = journey_scratch / "browser-resource.txt"
     resource_path.write_text("Live browser upload test content.\n", encoding="utf-8")
 
-    page.goto(_url(live_hub, "/static/manage-content"))
+    _goto(page, live_hub, "/static/manage-content")
     expect(page.locator("#gradeSelect")).to_contain_text(upload_grade)
     page.locator("#btn-openUploadModal").click()
     page.locator("#title").fill(original_title)
@@ -311,7 +317,7 @@ def test_resource_upload_edit_soft_delete_survives_reload(
 def test_admin_updates_class_subject_and_removes_a_student(admin_page, live_hub):
     """Administrator changes persist and destructive table actions reach the hub."""
     page = admin_page
-    page.goto(_url(live_hub, "/static/manage-danger"))
+    _goto(page, live_hub, "/static/manage-danger")
     page.locator("#btn-addGrade").click()
     page.get_by_label("Grade Name", exact=True).filter(visible=True).fill("Browser class")
     page.locator("#btn-confirmAddGrade").click()
@@ -432,7 +438,7 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     )
     invalid_path.write_bytes(b"not an accepted course file")
 
-    page.goto(_url(live_hub, "/static/courses"))
+    _goto(page, live_hub, "/static/courses")
     page.locator("#btn-createCourse").click()
     page.get_by_label("Course Title").fill(course_title)
     expect(page.locator('#courseGrade option').filter(has_text=custom_grade)).to_have_count(0)
@@ -676,7 +682,7 @@ def test_course_draft_quiz_publish_cover_and_failed_upload_recovery(
     assert graded.ok, graded.text()
     assert graded.json()["score"] == 1
 
-    page.goto(_url(live_hub, "/static/courses"))
+    _goto(page, live_hub, "/static/courses")
     course_row = _row(page, "courseTable", revised_title)
     expect(course_row).to_be_visible()
     course_delete_pattern = re.compile(
@@ -705,7 +711,7 @@ def test_standalone_quiz_edit_preserves_previous_attempt(admin_page, live_hub, s
     page = admin_page
     request = student_api
     title = "Browser standalone quiz"
-    page.goto(_url(live_hub, "/static/manage-content"))
+    _goto(page, live_hub, "/static/manage-content")
     page.locator("#btn-openUploadModal").click()
     page.locator("#title").fill(title)
     page.get_by_label("Category", exact=True).click()
@@ -796,7 +802,7 @@ def test_flashcard_submission_approval_publishes_deck_after_reload(
     assert submitted.status == 200, submitted.text()
     submission_id = submitted.json()["id"]
 
-    page.goto(_url(live_hub, "/static/flashcards"))
+    _goto(page, live_hub, "/static/flashcards")
     submission_row = _row(page, "submissionTable", title)
     expect(submission_row).to_be_visible()
     expect(submission_row).to_contain_text("Pending")

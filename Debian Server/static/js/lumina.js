@@ -1410,6 +1410,7 @@ document.addEventListener('DOMContentLoaded', function() {
             loadWhoAmI();
         }
         initCurrentPage();
+        document.documentElement.setAttribute('data-page-ready', '');
     }).catch(function(e) {
         console.error('DOMContentLoaded loadTranslations error:', e);
         applyLanguage();
@@ -1417,5 +1418,6 @@ document.addEventListener('DOMContentLoaded', function() {
             loadWhoAmI();
         }
         initCurrentPage();
+        document.documentElement.setAttribute('data-page-ready', '');
     });
 });
