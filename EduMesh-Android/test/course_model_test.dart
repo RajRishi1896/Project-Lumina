@@ -100,20 +100,10 @@ void main() {
     // The web builder stores multi answers as a list under SINGULAR
     // correct_answer, and _answer_key echoes it. Reading only the plural
     // key dropped the answers and graded perfect responses wrong.
-    test('reads the list from either key', () {
-      expect(
-          multiAnswerKey(const {
-            'correct_answers': ['a', 'b']
-          }),
-          ['a', 'b']);
-      expect(
-          multiAnswerKey(const {
-            'correct_answer': ['a', 'b']
-          }),
-          ['a', 'b']);
-    });
-
-    test('returns null when neither key holds a list', () {
+    test('reads lists from singular or plural keys and rejects non-list values',
+        () {
+      expect(multiAnswerKey(const {'correct_answers': ['a', 'b']}), ['a', 'b']);
+      expect(multiAnswerKey(const {'correct_answer': ['a', 'b']}), ['a', 'b']);
       expect(multiAnswerKey(const {}), isNull);
       expect(multiAnswerKey(const {'correct_answer': 0}), isNull);
       expect(multiAnswerKey(const {'correct_answer': 'Paris'}), isNull);

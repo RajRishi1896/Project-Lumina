@@ -20,11 +20,9 @@ def test_parse_lan_addresses_excludes_hotspot_loopback_and_link_local():
         "192.168.50.1",
     ]
     assert hub_network.parse_hotspot_active(ip_output) is True
-
-
-def test_parse_hotspot_active_is_false_without_hotspot_address():
-    ip_output = "2: enp12s0    inet 192.168.0.42/24 scope global enp12s0"
-    assert hub_network.parse_hotspot_active(ip_output) is False
+    assert hub_network.parse_hotspot_active(
+        "2: enp12s0    inet 192.168.0.42/24 scope global enp12s0"
+    ) is False
 
 
 def test_parse_wifi_address_prefers_the_wireless_interface():
@@ -122,11 +120,6 @@ def test_issue_banner_shows_qr_error_when_wifi_cannot_be_found():
     )
     assert "waiting for a network address" in banner
     assert "QR error: no active WiFi connection found" in banner
-
-
-def test_issue_banner_waits_for_an_address_when_nothing_is_up():
-    banner = hub_network.render_issue([], "", hotspot_active=False)
-    assert "waiting for a network address" in banner
 
 
 def test_hub_urls_put_router_addresses_first_and_append_hotspot():

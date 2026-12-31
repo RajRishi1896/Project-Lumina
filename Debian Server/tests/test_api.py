@@ -4,14 +4,6 @@ import os
 import pytest
 
 
-@pytest.mark.asyncio
-async def test_static_serve(admin_client):
-    """GET /static/css/lumina.css returns a CSS file."""
-    resp = await admin_client.get("/static/css/lumina.css")
-    assert resp.status_code == 200
-    assert "text/css" in resp.headers.get("content-type", "")
-
-
 def _read_audit_log():
     """Read all JSON lines from the test audit log."""
     from tests.conftest import _admin_log

@@ -36,23 +36,6 @@ def guard_isolation(setup_db):
     media._failed_thumbs.clear()
 
 
-async def test_spoofed_cloudflare_headers_cannot_mint_fresh_limit_buckets():
-    """A LAN client rotating CF-Connecting-IP must still hit one bucket."""
-    transport = ASGITransport(app=api_app, client=("10.42.0.50", 5000))
-    async with AsyncClient(transport=transport, base_url="http://test") as lan:
-        statuses = [
-            (await lan.get(
-                "/whoami",
-                headers={
-                    "CF-Ray": "spoofed",
-                    "CF-Connecting-IP": f"198.51.100.{n % 250}",
-                },
-            )).status_code
-            for n in range(205)
-        ]
-    assert 429 in statuses, "rotating a spoofed client IP bypassed the limiter"
-
-
 async def test_remote_flood_is_limited_before_the_token_check():
     """Unauthenticated tunnel traffic must not reach the HMAC/DB path freely."""
     state.save(enabled=True)

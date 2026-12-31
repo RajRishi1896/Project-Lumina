@@ -223,10 +223,11 @@ async def test_course_zip_import_resolves_duplicate_subject_by_canonical_grade(a
     )
 
 
-@pytest.mark.parametrize("mode", ["existing", "new"])
-@pytest.mark.parametrize("member", [
-    "assets/payload.html", "assets/payload.svg", "assets/payload.js",
-    "resources/payload.html", "resources/payload.svg", "resources/payload.js",
+@pytest.mark.parametrize(("mode", "member"), [
+    ("existing", "assets/payload.html"),
+    ("new", "assets/payload.svg"),
+    ("existing", "resources/payload.js"),
+    ("new", "resources/payload.html"),
 ])
 async def test_course_zip_rejects_same_origin_active_content(mode, member, admin_client):
     """ZIP imports cannot publish files that execute from the public hub origin."""

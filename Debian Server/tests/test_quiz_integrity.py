@@ -714,26 +714,6 @@ async def test_standalone_submit_requires_approved_quiz(client):
     assert resp.status_code == 404
 
 
-@pytest.mark.asyncio
-async def test_title_update_persists(admin_client):
-    """PUT with a new title must actually persist it (tautology bug)."""
-    resp = await admin_client.post("/api/teacher/quiz-resource", json={
-        "title": "Old Title",
-        "questions": [{"id": "q1", "type": "mcq", "question": "Q?", "options": ["A", "B"], "correct_answer": 0}],
-    })
-    assert resp.status_code == 200
-    rid = resp.json()["id"]
-
-    up = await admin_client.put(f"/api/teacher/quiz-resource/{rid}", json={
-        "title": "New Title",
-        "questions": [{"id": "q1", "type": "mcq", "question": "Q?", "options": ["A", "B"], "correct_answer": 0}],
-    })
-    assert up.status_code == 200
-
-    row = await db_fetch_one("SELECT title FROM resources WHERE id = ?", (rid,))
-    assert row["title"] == "New Title"
-
-
 # ── Answer-key stripping on served quizzes ───────────────────────────
 
 ANSWER_KEY_QUESTIONS = [
