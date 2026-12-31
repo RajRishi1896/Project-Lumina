@@ -65,37 +65,56 @@ class _ConnectionGateState extends State<ConnectionGate> {
           top: MediaQuery.of(context).padding.top + AppSpacing.xs,
           left: AppSpacing.lg,
           right: AppSpacing.lg,
-          child: Material(
-            color: Colors.transparent,
-            child: Semantics(
-              liveRegion: true,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
-                decoration: BoxDecoration(
-                  color: cs.error,
-                  borderRadius: BorderRadius.circular(AppSpacing.md),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        l10n.connectionOfflineBanner,
-                        style: tt.bodyLarge?.copyWith(color: cs.onError),
+          child: Stack(
+            children: [
+              // The banner overlays the app bar; only its dismiss control
+              // should intercept taps so underlying actions stay usable.
+              Semantics(
+                liveRegion: true,
+                child: IgnorePointer(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.md,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cs.error,
+                        borderRadius: BorderRadius.circular(AppSpacing.md),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              l10n.connectionOfflineBanner,
+                              style: tt.bodyLarge?.copyWith(color: cs.onError),
+                            ),
+                          ),
+                          const SizedBox(
+                            width: AppSpacing.touchTarget,
+                            height: AppSpacing.touchTarget,
+                          ),
+                        ],
                       ),
                     ),
-                    SizedBox(
-                      width: AppSpacing.touchTarget,
-                      height: AppSpacing.touchTarget,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: _dismissBanner,
-                        child: Icon(Icons.close, color: cs.onError, size: 20),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              Positioned(
+                top: AppSpacing.md,
+                bottom: AppSpacing.md,
+                right: AppSpacing.lg,
+                width: AppSpacing.touchTarget,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _dismissBanner,
+                  child: Center(
+                    child: Icon(Icons.close, color: cs.onError, size: 20),
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       },
