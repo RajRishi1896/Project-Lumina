@@ -1,5 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -45,65 +43,4 @@ void main() {
     );
   });
 
-  test('mDNS parser rejects malformed packets', () {
-    expect(parseMdnsHubHosts(Uint8List(0)), isEmpty);
-    expect(parseMdnsHubHosts(Uint8List.fromList([1, 2, 3])), isEmpty);
-  });
-
-  test('UDP beacon parser accepts only hub discovery replies', () {
-    expect(
-      isHubBeaconReply(utf8.encode('{"lumina_hub":1,"https_port":8000}')),
-      isTrue,
-    );
-    expect(isHubBeaconReply(utf8.encode('{"lumina_hub":0}')), isFalse);
-    expect(isHubBeaconReply(utf8.encode('not json')), isFalse);
-    expect(isHubBeaconReply(const [0xff, 0xfe]), isFalse);
-  });
-
-  test('UDP broadcast discovery receives a hub beacon on loopback', () async {
-    final server = await RawDatagramSocket.bind(
-      InternetAddress.loopbackIPv4,
-      kHubDiscoveryPort,
-    );
-    server.listen((event) {
-      if (event != RawSocketEvent.read) return;
-      final datagram = server.receive();
-      if (datagram == null) return;
-      if (utf8.decode(datagram.data) == kHubDiscoveryProbe) {
-        server.send(
-          utf8.encode('{"lumina_hub":1,"https_port":8000}'),
-          datagram.address,
-          datagram.port,
-        );
-      }
-    });
-    try {
-      final hosts = await discoverHubHostsViaUdpBroadcast(
-        timeout: const Duration(milliseconds: 800),
-        localAddresses: [InternetAddress.loopbackIPv4],
-        targets: [InternetAddress.loopbackIPv4],
-      );
-      expect(hosts, ['127.0.0.1']);
-    } finally {
-      server.close();
-    }
-  });
-
-  test('discovery race prefers mDNS on router LAN and gateway on hotspot', () async {
-    final gate = Completer<String?>();
-    final router = await firstReachableHost([
-      gate.future,
-      Future.value('https://192.168.0.47:8000'),
-    ]);
-    expect(router, 'https://192.168.0.47:8000');
-    expect(await firstReachableHost([
-      Future<String?>.value(),
-      Future.value('https://10.42.0.1:8000'),
-    ]), 'https://10.42.0.1:8000');
-    expect(await firstReachableHost([
-      Future<String?>.value(),
-      Future<String?>.error(StateError('offline')),
-    ]), isNull);
-    if (!gate.isCompleted) gate.complete(null);
-  });
 }

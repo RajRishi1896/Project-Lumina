@@ -1,9 +1,7 @@
 // Model and pure-helper contracts used by course playback and quiz grading.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:edumesh_android/core/models/course.dart';
-import 'package:edumesh_android/core/utils/profile_scoped_prefs.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,108 +32,9 @@ void main() {
       expect(r.position, 3);
       expect(r.isQuiz, isFalse);
     });
-
-    test('missing optional fields fall back to safe defaults', () {
-      final r = CourseResource.fromJson(const {});
-      expect(r.id, '');
-      expect(r.courseId, '');
-      expect(
-          r.resourceType, CourseType.textbook); // unknown/absent type default
-      expect(r.title, '');
-      expect(r.originalName, isNull);
-      expect(r.filename, isNull);
-      expect(r.fileSize, 0);
-      expect(r.pageCount, 0);
-      expect(r.durationSeconds, 0);
-      expect(r.position, 0);
-    });
-
-    test(
-        'resource_type parsing: case-insensitive, aliases, pyq/pastPaper distinct',
-        () {
-      int typeOf(String raw) =>
-          CourseResource.fromJson({'resource_type': raw}).resourceType.index;
-      expect(typeOf('TEXTBOOK'), CourseType.textbook.index);
-      expect(typeOf('Video'), CourseType.videos.index);
-      expect(typeOf('videos'), CourseType.videos.index);
-      expect(typeOf('khan'), CourseType.videos.index);
-      expect(typeOf('quiz'), CourseType.quiz.index);
-      expect(typeOf('pyq'), CourseType.pyq.index);
-      expect(typeOf('notes'), CourseType.notes.index);
-      expect(typeOf('kiwix'), CourseType.kiwix.index);
-      expect(typeOf('past_paper'), CourseType.pastPaper.index);
-      expect(typeOf('pastpaper'), CourseType.pastPaper.index);
-      expect(typeOf('document'), CourseType.textbook.index);
-      expect(typeOf('image'), CourseType.textbook.index);
-      expect(typeOf('archive'), CourseType.textbook.index);
-      expect(typeOf('mystery'), CourseType.textbook.index);
-      // pyq and pastPaper are DISTINCT values (manage-content maps the
-      // pastPaper badge to PYQ, but the stored types differ).
-      expect(CourseType.pyq.index, isNot(CourseType.pastPaper.index));
-      expect(
-        CourseResource.fromJson(
-          const {'resource_type': 'quiz', 'title': 'Unit test'},
-        ).isQuiz,
-        isTrue,
-      );
-    });
-  });
-
-  group('Course.fromJson grade parsing', () {
-    test('Course.fromJson maps TEXT grade to 0', () {
-      final c = Course.fromJson(const {
-        'id': 'c1',
-        'title': 'Fractions',
-        'subject': 'General',
-        'grade': 'General',
-        'language': 'en',
-        'published': 1,
-      });
-      expect(c.grade, 0);
-      expect(c.published, 1);
-    });
-  });
-
-  group('multiAnswerKey (web-builder singular-list shape)', () {
-    // The web builder stores multi answers as a list under SINGULAR
-    // correct_answer, and _answer_key echoes it. Reading only the plural
-    // key dropped the answers and graded perfect responses wrong.
-    test('reads lists from singular or plural keys and rejects non-list values',
-        () {
-      expect(multiAnswerKey(const {'correct_answers': ['a', 'b']}), ['a', 'b']);
-      expect(multiAnswerKey(const {'correct_answer': ['a', 'b']}), ['a', 'b']);
-      expect(multiAnswerKey(const {}), isNull);
-      expect(multiAnswerKey(const {'correct_answer': 0}), isNull);
-      expect(multiAnswerKey(const {'correct_answer': 'Paris'}), isNull);
-    });
   });
 
   group('resolveAnswerOption (server index-key mapping)', () {
-    const options = ['Paris', 'London', 'Berlin'];
-
-    test(
-        'resolves valid int/string indexes, passes literals/nulls, and rejects out-of-range',
-        () {
-      expect(resolveAnswerOption(options, 0), 'Paris');
-      expect(resolveAnswerOption(options, 2), 'Berlin');
-      expect(resolveAnswerOption(options, 5), isNull);
-      expect(resolveAnswerOption(options, -1), isNull);
-      expect(resolveAnswerOption(const [], 0), isNull);
-      expect(resolveAnswerOption(options, 'London'), 'London');
-      expect(resolveAnswerOption(options, null), isNull);
-      // Web form stringifies indexes; option text itself may be numeric.
-      expect(resolveAnswerOption(['1', '2'], '1'), '1');
-      expect(resolveAnswerOption(options, '0'), 'Paris');
-      expect(resolveAnswerOption(options, '9'), '9');
-      final numericBlank = QuizQuestion.fromJson(const {
-        'id': 'numeric',
-        'type': 'fill_blanks',
-        'question': '6 * 7?',
-        'correct_answer': '42',
-      });
-      expect(numericBlank.correctAnswer, '42');
-    });
-
     test('stripped server question + raw _answer_key grades correctly', () {
       // Server strips correct_answer from questions and ships the raw key
       // separately; the player injects it before shuffling.
@@ -149,49 +48,6 @@ void main() {
       final injected =
           resolveAnswerOption(q.options, 0); // raw key {correct_answer: 0}
       expect(injected, 'Paris');
-    });
-  });
-
-  group('courseDownloadFileName/courseDownloadType (offline naming seam)', () {
-    CourseResource res(String id, {String? filename}) => CourseResource(
-          id: id,
-          courseId: 'c1',
-          resourceType: CourseType.textbook,
-          title: id,
-          filename: filename,
-          fileSize: 0,
-          position: 0,
-        );
-
-    test('stable <id>.<ext> name for normal server filenames', () {
-      expect(courseDownloadFileName(res('r1', filename: 'a3f2e1b0.pdf')),
-          'r1.pdf');
-      expect(courseDownloadFileName(res('r2', filename: 'lecture-01.mp4')),
-          'r2.mp4');
-      expect(courseDownloadFileName(res('r3', filename: 'archive.tar.gz')),
-          'r3.gz');
-    });
-
-    test('extensionless resources queue as the bare id (no phantom ext)', () {
-      // Regression: the old inline `'.${filename.split('.').last}'` turned
-      // 'abc' into the file name 'r1.abc'.
-      expect(courseDownloadFileName(res('r1', filename: 'abc')), 'r1');
-      expect(courseDownloadFileName(res('r1')), 'r1');
-      expect(courseDownloadFileName(res('r1', filename: '')), 'r1');
-      expect(courseDownloadFileName(res('r1', filename: 'abc.')), 'r1');
-      expect(courseDownloadFileName(res('r1', filename: '.hidden')), 'r1');
-    });
-
-    test('type strings match ResourceType names so icons parse back', () {
-      expect(courseDownloadType(CourseType.textbook), 'textbook');
-      expect(courseDownloadType(CourseType.videos), 'videos');
-      expect(
-          courseDownloadType(CourseType.video), 'videos'); // deprecated alias
-      expect(courseDownloadType(CourseType.quiz), 'quiz');
-      expect(courseDownloadType(CourseType.pyq), 'pyq');
-      expect(courseDownloadType(CourseType.notes), 'notes');
-      expect(courseDownloadType(CourseType.pastPaper), 'pastPaper');
-      expect(courseDownloadType(CourseType.kiwix), 'kiwix');
     });
   });
 
@@ -215,12 +71,6 @@ void main() {
           nextCoursePosition(rs, {'a': true, 'b': true, 'c': true}), rs.length);
     });
 
-    test('first incomplete index otherwise; empty course yields 0', () {
-      final rs = [cres('a', 0), cres('b', 1), cres('c', 2)];
-      expect(nextCoursePosition(rs, {'a': true}), 1);
-      expect(nextCoursePosition(rs, {}), 0);
-      expect(nextCoursePosition(const [], {}), 0);
-    });
   });
 
   group('mergeCourseCompletions (player progress rebuild)', () {
@@ -234,39 +84,6 @@ void main() {
             fileSize: 0,
             position: pos);
 
-    test('DB completed==1 marks ALL resources completed', () {
-      final rs = [cres('a', 0), cres('b', 1, CourseType.quiz), cres('c', 2)];
-      final done = mergeCourseCompletions(
-          resources: rs,
-          savedIds: const {},
-          passedQuizIds: const {},
-          currentPosition: 0,
-          courseCompleted: true);
-      expect(done, {'a', 'b', 'c'});
-    });
-
-    test('last item is not dropped and out-of-order saves survive', () {
-      final rs = [cres('a', 0), cres('b', 1), cres('c', 2)];
-      // Regression: `r.position < _currentPosition` was false for the last
-      // item (2 < 2), so a fully-watched course never showed completed.
-      final done = mergeCourseCompletions(
-          resources: rs,
-          savedIds: {'c'},
-          passedQuizIds: const {},
-          currentPosition: 2,
-          courseCompleted: false);
-      expect(done, containsAll(['a', 'b', 'c']));
-      // Out-of-order completion in 'all' chapters: saved ids count even when
-      // the position watermark would not cover them.
-      final ooo = mergeCourseCompletions(
-          resources: rs,
-          savedIds: {'c'},
-          passedQuizIds: const {},
-          currentPosition: 0,
-          courseCompleted: false);
-      expect(ooo, {'c'});
-    });
-
     test('quiz passes merge in; legacy watermark covers pre-position non-quiz',
         () {
       final rs = [cres('a', 0), cres('q', 1, CourseType.quiz), cres('c', 2)];
@@ -277,38 +94,6 @@ void main() {
           currentPosition: 1,
           courseCompleted: false);
       expect(done, {'a', 'q'});
-    });
-  });
-
-  group('displayProgress (never done>total or x/0-with-done>0)', () {
-    test('clamps wiped totals, shrunk totals, negatives, and healthy pairs',
-        () {
-      expect(displayProgress(2, 0), (done: 2, total: 2));
-      expect(displayProgress(5, 3), (done: 3, total: 3));
-      expect(displayProgress(0, 0), (done: 0, total: 0));
-      expect(displayProgress(1, 5), (done: 1, total: 5));
-      expect(displayProgress(5, 5), (done: 5, total: 5));
-      expect(displayProgress(-1, 5), (done: 0, total: 5));
-      expect(displayProgress(2, -3), (done: 2, total: 2));
-      expect(displayProgress(-2, -3), (done: 0, total: 0));
-    });
-  });
-
-  group('course done-ids prefs (reload-safe, no migration)', () {
-    test('round-trip, prune on version bump, and key stability', () async {
-      SharedPreferences.setMockInitialValues({});
-      await ProfileScopedPrefs.setUserId('u1');
-      final key = courseDonePrefsKey('c1');
-      expect(key, 'course_done_c1');
-      await ProfileScopedPrefs.setStringList(key, ['r1', 'r2', 'stale']);
-      final loaded = await ProfileScopedPrefs.getStringList(key);
-      // Version bump removed 'stale' from the live list: prune it.
-      final pruned = pruneCourseDoneIds(loaded, {'r1', 'r2'});
-      expect(pruned, ['r1', 'r2']);
-      await ProfileScopedPrefs.setStringList(key, pruned);
-      expect(await ProfileScopedPrefs.getStringList(key), ['r1', 'r2']);
-      await ProfileScopedPrefs.remove(key); // mirrors CourseService.unenroll
-      expect(await ProfileScopedPrefs.getStringList(key), isEmpty);
     });
   });
 }

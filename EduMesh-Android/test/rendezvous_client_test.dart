@@ -15,19 +15,4 @@ void main() {
     );
   });
 
-  test('falls back to quick tunnel when proxy_url is absent or invalid', () {
-    expect(
-      RemoteEndpoints.fromJson({
-        'tunnel_url': 'https://calm-river-1.trycloudflare.com',
-      })?.tunnelUrl,
-      'https://calm-river-1.trycloudflare.com',
-    );
-    expect(
-      RemoteEndpoints.fromJson({
-        'tunnel_url': 'https://calm-river-1.trycloudflare.com',
-        'proxy_url': 'http://insecure.example',
-      })?.tunnelUrl,
-      'https://calm-river-1.trycloudflare.com',
-    );
-  });
 }

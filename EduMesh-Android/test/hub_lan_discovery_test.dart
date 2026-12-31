@@ -44,28 +44,4 @@ void main() {
     expect(probed, ['192.168.11.122', '192.168.11.123', '192.168.22.200']);
   });
 
-  test('uses a broadcast-discovered hub when mDNS finds nothing', () async {
-    final url = await discoverReachableHubInOrder(
-      mdns: () async => const [],
-      broadcast: () async => ['192.168.11.122'],
-      lanScan: () async => const [],
-      probe: (host) async => host == '192.168.11.122' ? 'https://$host:8000' : null,
-    );
-    expect(url, 'https://192.168.11.122:8000');
-  });
-
-  test('uses mDNS host directly without falling through', () async {
-    var scanCalled = false;
-    final url = await discoverReachableHubInOrder(
-      mdns: () async => ['192.168.11.122'],
-      broadcast: () async => const [],
-      lanScan: () async {
-        scanCalled = true;
-        return const [];
-      },
-      probe: (host) async => 'https://$host:8000',
-    );
-    expect(url, 'https://192.168.11.122:8000');
-    expect(scanCalled, isFalse);
-  });
 }

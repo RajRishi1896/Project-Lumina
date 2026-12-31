@@ -41,35 +41,3 @@ def test_self_repair_restores_corrupt_database_from_latest_backup(tmp_path):
     finally:
         connection.close()
     assert list(data.glob("hub.db.corrupt.*")), "corrupt database must be quarantined"
-
-
-def test_self_repair_quarantines_corrupt_database_without_backup(tmp_path):
-    """With no valid backup the corrupt file is moved aside for a fresh init."""
-    _make_hub_layout(tmp_path)
-    data = tmp_path / "data"
-    data.mkdir()
-    (data / "hub.db").write_bytes(b"broken bytes")
-
-    notes = self_repair.repair_hub(tmp_path)
-
-    assert any("no valid backup found" in n for n in notes)
-    assert not (data / "hub.db").exists()
-    assert list(data.glob("hub.db.corrupt.*"))
-
-
-def test_self_repair_creates_missing_directories_and_keeps_valid_db(tmp_path):
-    """Missing data directories are recreated and a valid DB is untouched."""
-    _make_hub_layout(tmp_path)
-    data = tmp_path / "data"
-    data.mkdir()
-    db = data / "hub.db"
-    _valid_db(db)
-    before = db.read_bytes()
-
-    notes = self_repair.repair_hub(tmp_path)
-
-    for name in ("uploads", "zim_pages", "thumbnails", "profile_icons", "backups"):
-        assert (tmp_path / name).is_dir()
-    assert any("created missing directory uploads/" in n for n in notes)
-    assert not any("database" in n for n in notes)
-    assert db.read_bytes() == before

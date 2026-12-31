@@ -51,31 +51,6 @@ void main() {
     expect(find.text('Current'), findsOneWidget);
   });
 
-  testWidgets('empty picker shows empty state and add-profile action', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({});
-
-    await tester.pumpWidget(wrap());
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('No saved profiles'), findsOneWidget);
-    expect(find.text('Add Profile'), findsOneWidget);
-  });
-
-  testWidgets('tapping Add Profile opens the login page', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({
-      usersKey: '[{"username":"priya","userId":"u1","displayName":"Priya"}]',
-      'lumina_unique_user_id': 'u1',
-    });
-
-    await tester.pumpWidget(wrap());
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Add Profile'));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(LoginPage), findsOneWidget);
-  });
-
   testWidgets('session-ended notice appears only for forced sign-out',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});

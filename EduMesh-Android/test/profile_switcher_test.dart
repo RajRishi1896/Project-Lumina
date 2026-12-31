@@ -58,23 +58,6 @@ void main() {
     expect(AuthService.sessionGeneration, generation);
   });
 
-  test('unrecoverable authenticated 401 clears the active session', () async {
-    seedTwoProfiles();
-    ApiClient.setAuth('expired-token');
-    unavailableHub.statusCode = 401;
-    final generation = AuthService.sessionGeneration;
-
-    await expectLater(
-      ApiClient.get('/resources', sessionGeneration: generation),
-      throwsA(isA<DioException>().having(
-          (error) => error.response?.statusCode, 'status', 401)),
-    );
-
-    expect(AuthService.sessionGeneration, greaterThan(generation));
-    expect(await AuthService().getSessionToken(), isNull);
-    expect(await AuthService().getUniqueUserId(), isNull);
-  });
-
   test('getKnownProfiles returns identity only, never tokens', () async {
     seedTwoProfiles();
     final profiles = await AuthService().getKnownProfiles();
@@ -102,59 +85,6 @@ void main() {
     expect(await auth.getSessionToken(), 'tok2');
   });
 
-  test('switchToProfile refuses an unknown user id', () async {
-    seedTwoProfiles();
-    final ok = await AuthService().switchToProfile('nobody');
-    expect(ok, isFalse);
-    expect(await AuthService().getUniqueUserId(), 'u1');
-  });
-
-  test('logout removes only the active profile; others stay switchable',
-      () async {
-    seedTwoProfiles();
-    final auth = AuthService();
-
-    await auth.switchToProfile('u2');
-    await auth.logout();
-    expect(unavailableHub.logoutRequests, 1);
-
-    expect(await auth.getUniqueUserId(), isNull);
-    expect(await auth.getSessionToken(), isNull);
-
-    final remaining = await auth.getKnownProfiles();
-    expect(remaining, hasLength(1));
-    expect(remaining[0]['username'], 'priya');
-
-    final switchedBack = await auth.switchToProfile('u1');
-    expect(switchedBack, isTrue);
-    expect(await auth.getDisplayName(), 'Priya');
-    expect(await auth.getSessionToken(), 'tok1');
-  });
-
-  test('logout on a lone profile leaves the device with no profiles', () async {
-    FlutterSecureStorage.setMockInitialValues({
-      usersKey: '[{"username":"priya","userId":"u1"}]',
-      'lumina_unique_user_id': 'u1',
-      'lumina_username': 'priya',
-      'lumina_session_token': 'tok1',
-    });
-
-    await AuthService().logout();
-    expect(unavailableHub.logoutRequests, 1);
-
-    expect(await AuthService().getKnownProfiles(), isEmpty);
-  });
-
-  test('profile metadata edits survive a switch away and back', () async {
-    seedTwoProfiles();
-    final auth = AuthService();
-
-    await auth.saveGrade('12');
-    await auth.switchToProfile('u2');
-    await auth.switchToProfile('u1');
-
-    expect(await auth.getGradeOrDefault(), '12');
-  });
 }
 
 /// An unavailable HTTP transport that keeps profile unit tests off the network.

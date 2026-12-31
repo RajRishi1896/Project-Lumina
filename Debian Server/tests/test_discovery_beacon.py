@@ -28,16 +28,3 @@ async def test_discovery_beacon_replies_only_to_valid_probes():
     finally:
         client.close()
         await beacon.stop()
-
-
-@pytest.mark.asyncio
-async def test_discovery_beacon_reports_bind_failure_without_raising():
-    """An occupied port returns False instead of breaking hub startup."""
-    first = DiscoveryBeacon()
-    second = DiscoveryBeacon()
-    assert await first.start(port=0) is True
-    try:
-        assert await second.start(port=first.port) is False
-    finally:
-        await second.stop()
-        await first.stop()

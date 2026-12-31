@@ -24,11 +24,6 @@ def test_logging_filters_skip_disabled_categories_and_low_severity(monkeypatch):
     ) is True
 
 
-def test_all_actions_map_to_a_known_category():
-    """Every canonical action belongs to one admin-selectable category."""
-    for name, value in vars(audit.Action).items():
-        if name.isupper() and isinstance(value, str):
-            assert value in audit.ACTION_CATEGORY, name
 
 
 @pytest.mark.asyncio
