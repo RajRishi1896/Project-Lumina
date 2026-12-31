@@ -11,8 +11,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
+import re
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from app import audit
 
@@ -21,6 +24,57 @@ _LEVELS = {
     audit.Severity.CRITICAL: logging.ERROR,
     audit.Severity.WARNING: logging.WARNING,
 }
+
+
+def _console_device() -> str:
+    """Pick the laptop's active text console, or a safe fallback."""
+    override = os.environ.get("LUMINA_CONSOLE_DEVICE", "").strip()
+    if override:
+        return override
+    active = ""
+    try:
+        active = Path("/sys/class/tty/tty0/active").read_text(encoding="ascii").strip()
+    except OSError:
+        pass
+    candidates = []
+    if active:
+        candidates.append(f"/dev/{active}")
+    candidates.extend(("/dev/tty1", "/dev/console"))
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return "/dev/tty1"
+
+
+def format_console_line(event: dict) -> str:
+    """Format one event as a short line for the laptop console."""
+    severity = str(event.get("severity", "info")).upper()
+    summary = re.sub(r"[\x00-\x1f\x7f]", " ", str(event.get("summary", "Hub event")))
+    summary = summary.strip()[:240]
+    category = str(event.get("resource_type", "hub"))
+    return f"\r\n[LUMINA HUB {severity}] {summary} ({category})\r\n"
+
+
+def _write_console_event(event: dict) -> bool:
+    """Mirror a hub event to the laptop screen; best effort, never raises."""
+    if os.environ.get("LUMINA_CONSOLE_NOTIFY", "1").strip().lower() in (
+        "0", "false", "no", "off",
+    ):
+        return False
+    flags = (
+        os.O_WRONLY
+        | getattr(os, "O_NOCTTY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = os.open(_console_device(), flags)
+        try:
+            os.write(fd, format_console_line(event).encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+        return True
+    except OSError:
+        return False
 
 
 def record_hub_event(
@@ -49,6 +103,11 @@ def record_hub_event(
     logging.getLogger("lumina.events").log(
         _LEVELS.get(severity, logging.INFO), "%s", summary
     )
+    try:
+        if audit._should_log_event(event):
+            _write_console_event(event)
+    except Exception:
+        logging.getLogger("lumina.events").exception("Could not write console notification")
     try:
         audit._write_audit_line(event)
     except Exception:
