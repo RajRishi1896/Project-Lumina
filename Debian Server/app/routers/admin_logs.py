@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, Query
 import app.audit as audit_module
 from app.audit import audit, Action
-from app.async_db import db_exec, db_fetch, db_fetch_one
+from app.async_db import db_exec, db_fetch
 from app.models import AuditLogResponse, SettingsResponse, StatusResponse
 from app.dependencies import verify_admin
 from app import video_compression

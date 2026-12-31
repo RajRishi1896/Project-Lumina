@@ -20,7 +20,7 @@ _BLOCKED_PREFIXES = (
 _FORWARDED_HEADERS = ("authorization", "content-type", "accept")
 
 
-async def call_app(app, *, method: str, path: str, query: str = "",
+async def call_app(app, *, method: str, path: str, query: str = "",  # noqa: PLR0913
                    headers: dict | None = None, body: bytes = b"",
                    device_id: str | None = None) -> tuple[int, dict, bytes]:
     """Invoke the FastAPI app in-process and return ``(status, headers, body)``."""

@@ -28,7 +28,7 @@ HEALTH_GRACE_SECONDS = 900
 wake_event = asyncio.Event()
 
 
-async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
+async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,  # noqa: PLR0913
               max_iterations=None, lock=None, wake=None, network_probe=None):
     """Publish periodically, restarting a dead tunnel and backing off on failure.
 

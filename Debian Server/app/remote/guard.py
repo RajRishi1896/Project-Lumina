@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-from app.remote import identity, state, tokens
+from app.remote import state, tokens
 from app.remote.devices import device_key
 
 logger = logging.getLogger("lumina.remote")

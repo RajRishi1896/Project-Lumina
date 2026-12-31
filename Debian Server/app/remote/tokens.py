@@ -32,7 +32,7 @@ def _encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-def _signature(key: str, device_id: str, timestamp: str, nonce: str,
+def _signature(key: str, device_id: str, timestamp: str, nonce: str,  # noqa: PLR0913
                method: str, path: str, query: str) -> str:
     """Compute the canonical signature for one request."""
     message = "\n".join(

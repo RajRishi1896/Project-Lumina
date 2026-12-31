@@ -77,7 +77,7 @@ def _write_console_event(event: dict) -> bool:
         return False
 
 
-def record_hub_event(
+def record_hub_event(  # noqa: PLR0913
     summary: str,
     *,
     category: str = "system",

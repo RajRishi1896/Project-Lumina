@@ -256,7 +256,7 @@ def main() -> int:
     notes = repair_hub(args.root)
     if notes:
         for note in notes:
-            print(f"[self-repair] {note}")
+            print(f"[self-repair] {note}")  # noqa: T201
         root = args.root.resolve()
         _append_log(root, notes)
         try:
@@ -271,7 +271,7 @@ def main() -> int:
         except Exception:
             pass
     else:
-        print("[self-repair] Hub health check passed; no repairs needed.")
+        print("[self-repair] Hub health check passed; no repairs needed.")  # noqa: T201
     return 0
 
 

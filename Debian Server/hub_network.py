@@ -273,7 +273,7 @@ def _banner_content(ip_output: str) -> dict[str, object]:
     }
 
 
-def render_issue(
+def render_issue(  # noqa: PLR0913
     addresses: list[str],
     qr_block: str = "",
     *,
@@ -560,7 +560,7 @@ def main() -> int:
         if args.print:
             banner = _banner_content(ip_output)
             if banner["qr_error"]:
-                print(f"[ERROR] Could not build WiFi QR code: {banner['qr_error']}", file=sys.stderr)
+                print(f"[ERROR] Could not build WiFi QR code: {banner['qr_error']}", file=sys.stderr)  # noqa: T201
             sys.stdout.write(
                 render_issue(
                     addresses,
@@ -573,17 +573,17 @@ def main() -> int:
                 )
             )
         else:
-            print("\n".join(hub_urls(addresses, hotspot_active=hotspot_active)))
+            print("\n".join(hub_urls(addresses, hotspot_active=hotspot_active)))  # noqa: T201
         return 0
 
     result = refresh(restart=not args.no_restart, redraw=args.redraw)
     if result["qr_error"]:
-        print(f"[ERROR] Could not build WiFi QR code: {result['qr_error']}", file=sys.stderr)
+        print(f"[ERROR] Could not build WiFi QR code: {result['qr_error']}", file=sys.stderr)  # noqa: T201
     if not args.quiet:
         urls = hub_urls(
             result["addresses"], hotspot_active=bool(result["hotspot_active"])
         )
-        print(f"[INFO] Hub network refreshed ({' '.join(urls) or 'no address yet'})")
+        print(f"[INFO] Hub network refreshed ({' '.join(urls) or 'no address yet'})")  # noqa: T201
     return 0
 
 
