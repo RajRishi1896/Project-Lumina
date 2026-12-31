@@ -530,7 +530,8 @@
             dd.style.display = dd.style.display === 'block' ? 'none' : 'block';
             if (dd.style.display === 'block') {
                 renderWelcomeLangList('');
-                setTimeout(function(){ document.getElementById('welcomeLangSearch').focus(); }, 50);
+                const searchEl = document.getElementById('welcomeLangSearch');
+                if (searchEl) searchEl.focus();
             }
         }
 

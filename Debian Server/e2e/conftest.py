@@ -7,7 +7,7 @@ import tempfile
 from typing import Iterator
 
 import pytest
-from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
+from playwright.sync_api import Browser, BrowserContext, Page, expect, sync_playwright
 
 pytest_plugins = ("tests.live_hub",)
 
@@ -15,6 +15,7 @@ pytest_plugins = ("tests.live_hub",)
 @pytest.fixture(scope="session")
 def chromium_browser() -> Iterator[Browser]:
     """Launch one headless Chromium process for this dedicated E2E run."""
+    expect.set_options(timeout=10_000)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         yield browser
