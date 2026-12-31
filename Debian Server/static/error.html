@@ -95,8 +95,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
   loadTranslations(currentLang).then(function() {
     const info = messages[reason] || messages.access_denied;
+    titleEl.dataset.i18n = info.titleKey;
     titleEl.textContent = __(info.titleKey);
+    msgEl.dataset.i18n = info.msgKey;
     msgEl.textContent = __(info.msgKey);
+    badgeEl.dataset.i18n = info.badgeKey;
     badgeEl.textContent = __(info.badgeKey);
     badgeEl.className = 'reason-badge ' + info.badgeClass;
     btnEl.href = HOME;

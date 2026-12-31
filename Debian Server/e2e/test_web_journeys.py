@@ -156,6 +156,8 @@ def test_teacher_login_history_logout_and_protected_revisit(
     expect(page).to_have_url(re.compile(r".*/welcome(?:\.html)?$"))
     _goto(page, live_hub, "/static/courses")
     expect(page.locator("#errorTitle")).to_have_text("Session Expired")
+    page.evaluate("applyLanguage()")
+    expect(page.locator("#errorTitle")).to_have_text("Session Expired")
 
     _goto(page, live_hub, "/welcome")
     page.locator("#username").fill("recovery-admin")
