@@ -82,6 +82,10 @@ async def lifespan(application: FastAPI):
 
     await asyncio.to_thread(init_db)
 
+    from app.discovery_beacon import DiscoveryBeacon
+    discovery_beacon = DiscoveryBeacon()
+    await discovery_beacon.start()
+
     # Remote access is opt-in and persisted: a hub that was enabled before a
     # power cut republishes its new Quick Tunnel URL on the next boot.
     from app.remote import devices as remote_devices
@@ -229,6 +233,7 @@ async def lifespan(application: FastAPI):
         heartbeat_task, video_task, return_exceptions=True,
     )
     await video_compression.stop_worker()
+    await discovery_beacon.stop()
     try:
         await remote_tunnel.tunnel.stop()
         await asyncio.to_thread(remote_upnp.remove_port)

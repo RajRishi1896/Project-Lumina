@@ -488,7 +488,8 @@ class ApiClient {
   /// Returns `https://host:8000` when the hub CA endpoint answers at [host].
   static Future<String?> _probeHubHost(
     String host, {
-    Duration timeout = const Duration(milliseconds: 900),
+    // Loaded campus WiFi can take over a second to fetch the CA over HTTP.
+    Duration timeout = const Duration(seconds: 3),
   }) async {
     final normalized = host.trim();
     if (normalized.isEmpty) return null;
@@ -508,24 +509,23 @@ class ApiClient {
     candidates.add(Uri.parse(_gatewayFallback).host);
     final probes = <Future<String?>>[
       for (final host in candidates) _probeHubHost(host),
-      () async {
-        var hosts = await discoverHubHostsViaMdns();
-        if (hosts.isEmpty) {
-          hosts = await discoverHubHostsViaLanScan();
-        }
-        if (hosts.isEmpty) return null;
-        return firstReachableHost(
-          hosts
-              .map((host) => _probeHubHost(
-                    host,
-                    timeout: const Duration(milliseconds: 1200),
-                  ))
-              .toList(),
-        );
-      }(),
+      discoverReachableHubInOrder(
+        mdns: discoverHubHostsViaMdns,
+        broadcast: discoverHubHostsViaUdpBroadcast,
+        lanScan: discoverHubHostsViaLanScan,
+        probe: _probeHubHost,
+      ),
     ];
     return firstReachableHost(probes);
   }
+
+  /// Exposes the CA probe budget for discovery regression tests.
+  @visibleForTesting
+  static Future<String?> probeHubHostForTesting(
+    String host, {
+    Duration? timeout,
+  }) =>
+      timeout == null ? _probeHubHost(host) : _probeHubHost(host, timeout: timeout);
 
   static Future<void> _doInitialize() async {
     try {
@@ -852,7 +852,9 @@ class ApiClient {
       await _resolveCompleter!.future;
       return;
     }
-    if (now.difference(_lastResolveAttempt) < _resolveRetryWindow) return;
+    if (!force && now.difference(_lastResolveAttempt) < _resolveRetryWindow) {
+      return;
+    }
     _lastResolveAttempt = now;
     final completer = Completer<void>();
     _resolveCompleter = completer;

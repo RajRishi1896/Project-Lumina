@@ -84,6 +84,7 @@ if command -v ufw &>/dev/null; then
     ufw allow 53/udp 2>/dev/null || true
     ufw allow 53/tcp 2>/dev/null || true
     ufw allow 5353/udp 2>/dev/null || true
+    ufw allow 5354/udp 2>/dev/null || true
     if ufw status | grep -q "22/tcp"; then
         ufw --force enable 2>/dev/null || true
     else

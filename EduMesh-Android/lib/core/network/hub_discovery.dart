@@ -16,6 +16,10 @@ const String kHubMdnsAddress = '224.0.0.251';
 const int kHubMdnsPort = 5353;
 const int kHubServicePort = 8000;
 
+/// UDP LAN discovery protocol: one broadcast reaches every subnet size.
+const int kHubDiscoveryPort = 5354;
+const String kHubDiscoveryProbe = 'LUMINA_DISCOVER_V1';
+
 class _SrvRecord {
   const _SrvRecord(this.target, this.port);
 
@@ -134,6 +138,34 @@ List<String> parseMdnsHubHosts(Uint8List packet) {
   return _hubHostsFrom(parsed);
 }
 
+/// Runs the LAN discovery sources in order and probes each candidate host.
+///
+/// mDNS and UDP broadcast are cheap and cover filtered or large subnets; the
+/// /24 scan is the bounded fallback when neither announcement arrives. A host
+/// that was announced but fails its CA probe must not prevent later sources
+/// from being tried.
+Future<String?> discoverReachableHubInOrder({
+  required Future<List<String>> Function() mdns,
+  Future<List<String>> Function()? broadcast,
+  required Future<List<String>> Function() lanScan,
+  required Future<String?> Function(String host) probe,
+}) async {
+  final seen = <String>{};
+  Future<String?> tryHosts(List<String> hosts) async {
+    final unique = hosts.where(seen.add).toList();
+    if (unique.isEmpty) return null;
+    return firstReachableHost(unique.map(probe).toList());
+  }
+
+  final mdnsUrl = await tryHosts(await mdns());
+  if (mdnsUrl != null) return mdnsUrl;
+  if (broadcast != null) {
+    final broadcastUrl = await tryHosts(await broadcast());
+    if (broadcastUrl != null) return broadcastUrl;
+  }
+  return tryHosts(await lanScan());
+}
+
 /// Resolves to the first non-null probe result, or null when all probes fail.
 Future<String?> firstReachableHost(List<Future<String?>> probes) {
   if (probes.isEmpty) return Future<String?>.value();
@@ -168,7 +200,7 @@ List<String> selectHubAddresses(Iterable<InternetAddress> addresses) {
 
 /// Queries mDNS on every local IPv4 interface and returns hub IPv4 hosts.
 Future<List<String>> discoverHubHostsViaMdns({
-  Duration timeout = const Duration(milliseconds: 900),
+  Duration timeout = const Duration(milliseconds: 2000),
 }) async {
   final locals = await localIpv4Addresses();
   if (locals.isEmpty) return const [];
@@ -192,10 +224,109 @@ Future<List<String>> discoverHubHostsViaMdns({
   return result.future;
 }
 
+/// Whether a UDP datagram is a hub discovery beacon reply.
+bool isHubBeaconReply(List<int> data) {
+  try {
+    final decoded = jsonDecode(utf8.decode(data, allowMalformed: true));
+    return decoded is Map && decoded['lumina_hub'] == 1;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Sends the UDP discovery probe to the local broadcast domain and returns
+/// the IPv4 address of each responding hub.
+///
+/// Unlike the /24 scan this reaches hubs on any subnet size (the college WiFi
+/// is a /18) in one round trip. The responder only reveals the hub address;
+/// the app still pins the hub CA before any HTTPS traffic.
+Future<List<String>> discoverHubHostsViaUdpBroadcast({
+  Duration timeout = const Duration(milliseconds: 1400),
+  List<InternetAddress>? localAddresses,
+  List<InternetAddress>? targets,
+}) async {
+  final locals = localAddresses ?? await localIpv4Addresses();
+  if (locals.isEmpty) return const [];
+  final result = Completer<List<String>>();
+  var pending = locals.length;
+  for (final local in locals) {
+    unawaited(_discoverViaBroadcastOnInterface(local, timeout, targets).then(
+      (hosts) {
+        if (hosts.isNotEmpty) {
+          if (!result.isCompleted) result.complete(hosts);
+        } else if (--pending == 0 && !result.isCompleted) {
+          result.complete(const []);
+        }
+      },
+      onError: (Object _) {
+        if (--pending == 0 && !result.isCompleted) {
+          result.complete(const []);
+        }
+      },
+    ));
+  }
+  return result.future;
+}
+
+Future<List<String>> _discoverViaBroadcastOnInterface(
+  InternetAddress local,
+  Duration timeout,
+  List<InternetAddress>? targets,
+) async {
+  RawDatagramSocket? socket;
+  StreamSubscription<RawSocketEvent>? subscription;
+  Timer? repeat;
+  try {
+    socket = await RawDatagramSocket.bind(local, 0);
+    socket.broadcastEnabled = true;
+    final result = Completer<List<String>>();
+    final probe = utf8.encode(kHubDiscoveryProbe);
+    final destinations = targets ?? _broadcastTargets(local);
+    subscription = socket.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final datagram = socket?.receive();
+      if (datagram == null || !isHubBeaconReply(datagram.data)) return;
+      final host = datagram.address.address;
+      if (host.isEmpty) return;
+      if (!result.isCompleted) result.complete([host]);
+    }, onError: (Object _) {
+      if (!result.isCompleted) result.complete(const []);
+    });
+    void sendProbe() {
+      for (final destination in destinations) {
+        try {
+          socket?.send(probe, destination, kHubDiscoveryPort);
+        } catch (_) {}
+      }
+    }
+    sendProbe();
+    repeat = Timer.periodic(
+      const Duration(milliseconds: 300),
+      (_) => sendProbe(),
+    );
+    return await result.future.timeout(timeout, onTimeout: () => const []);
+  } catch (_) {
+    return const [];
+  } finally {
+    repeat?.cancel();
+    await subscription?.cancel();
+    socket?.close();
+  }
+}
+
+List<InternetAddress> _broadcastTargets(InternetAddress local) {
+  final targets = <InternetAddress>[InternetAddress('255.255.255.255')];
+  final parts = local.address.split('.');
+  if (parts.length == 4) {
+    targets.add(InternetAddress('${parts[0]}.${parts[1]}.${parts[2]}.255'));
+  }
+  return targets;
+}
+
 /// Last-resort discovery when multicast is filtered by the router or phone:
 /// probes the local /24 for the hub's plaintext CA endpoint on port 8080.
 Future<List<String>> discoverHubHostsViaLanScan({
-  Duration timeout = const Duration(milliseconds: 300),
+  Duration timeout = const Duration(milliseconds: 500),
 }) async {
   final locals = await localIpv4Addresses();
   final queue = <String>[];
@@ -386,7 +517,7 @@ Future<Uint8List?> _queryMdns(
       if (!result.isCompleted) result.complete(null);
     });
     socket.send(query, destination, kHubMdnsPort);
-    retry = Timer(const Duration(milliseconds: 250), () {
+    retry = Timer.periodic(const Duration(milliseconds: 400), (_) {
       try {
         socket?.send(query, destination, kHubMdnsPort);
       } catch (_) {}
@@ -417,6 +548,8 @@ Uint8List _encodeQuery(String name, int type) {
     bytes.addAll(encoded);
   }
   bytes.add(0);
-  bytes.addAll([(type >> 8) & 0xff, type & 0xff, 0, 1]);
+  // QU bit asks responders to unicast the reply to this ephemeral port instead
+  // of multicasting on 5353, which Android filters while the phone sleeps.
+  bytes.addAll([(type >> 8) & 0xff, type & 0xff, 0x80, 0x01]);
   return Uint8List.fromList(bytes);
 }
