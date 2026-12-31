@@ -232,6 +232,16 @@ class SettingsResponse(BaseModel):
         description="Whether uploaded videos are compressed automatically in the background.",
         json_schema_extra={"example": False},
     )
+    log_min_severity: str = Field(
+        default="info",
+        description="Minimum audit severity to record (info, notice, warning, error).",
+        json_schema_extra={"example": "info"},
+    )
+    log_disabled_categories: list[str] = Field(
+        default_factory=list,
+        description="Audit log categories that are muted.",
+        json_schema_extra={"example": ["auth"]},
+    )
 class HubStatsResponse(BaseModel):
     """Hub statistics response (actual /stats shape)."""
     scholars: int = Field(..., description="Total registered scholars.", json_schema_extra={"example": 42})

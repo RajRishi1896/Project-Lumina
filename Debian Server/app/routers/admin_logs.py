@@ -134,13 +134,25 @@ async def get_admin_settings(admin_user: str = Depends(verify_admin)):
         Dict with log_retention policy value and video_compression flag.
     """
     rows = await db_fetch(
-        "SELECT key, value FROM settings WHERE key IN ('log_retention', 'video_compression')"
+        "SELECT key, value FROM settings WHERE key IN "
+        "('log_retention', 'video_compression', 'log_min_severity', "
+        "'log_disabled_categories')"
     )
     values = {row[0]: row[1] for row in rows}
+    min_severity = (values.get("log_min_severity") or "info").strip().lower()
+    if min_severity not in audit_module.ALLOWED_LOG_SEVERITIES:
+        min_severity = "info"
+    disabled = [
+        item.strip()
+        for item in (values.get("log_disabled_categories") or "").split(",")
+        if item.strip() in audit_module.LOG_CATEGORIES
+    ]
     return {
         "log_retention": values.get("log_retention") or "30d",
         "video_compression": str(values.get("video_compression", "0")).strip().lower()
         in ("1", "true", "on", "yes"),
+        "log_min_severity": min_severity,
+        "log_disabled_categories": sorted(set(disabled)),
     }
 
 
@@ -163,11 +175,24 @@ async def set_admin_settings(data: dict, admin_user: str = Depends(verify_admin)
     """
     has_policy = "policy" in data
     has_video = "video_compression" in data
+    has_severity = "log_min_severity" in data
+    has_categories = "log_disabled_categories" in data
     if has_policy and data.get("policy") not in ALLOWED_RETENTION_POLICIES:
         raise HTTPException(status_code=400, detail="Invalid log retention policy.")  # i18n: user-facing error message
     if has_video and not isinstance(data.get("video_compression"), bool):
         raise HTTPException(status_code=400, detail="video_compression must be true or false.")  # i18n: user-facing error message
-    if not has_policy and not has_video:
+    if has_severity and data.get("log_min_severity") not in audit_module.ALLOWED_LOG_SEVERITIES:
+        raise HTTPException(status_code=400, detail="Invalid logging severity.")  # i18n: user-facing error message
+    disabled_categories: list[str] = []
+    if has_categories:
+        raw_categories = data.get("log_disabled_categories")
+        if not isinstance(raw_categories, list) or any(
+            not isinstance(item, str) or item not in audit_module.LOG_CATEGORIES
+            for item in raw_categories
+        ):
+            raise HTTPException(status_code=400, detail="Invalid logging categories.")  # i18n: user-facing error message
+        disabled_categories = sorted(set(raw_categories))
+    if not any((has_policy, has_video, has_severity, has_categories)):
         raise HTTPException(status_code=400, detail="No settings to update.")  # i18n: user-facing error message
     if has_policy:
         await db_exec(
@@ -185,6 +210,28 @@ async def set_admin_settings(data: dict, admin_user: str = Depends(verify_admin)
             resource_name="video_compression",
             context={"video_compression": bool(data.get("video_compression"))},
         )
+    if has_severity:
+        await db_exec(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('log_min_severity', ?)",
+            (data.get("log_min_severity"),),
+        )
+        await audit(
+            action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="settings",
+            resource_name="log_min_severity",
+            context={"log_min_severity": data.get("log_min_severity")},
+        )
+    if has_categories:
+        await db_exec(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('log_disabled_categories', ?)",
+            (",".join(disabled_categories),),
+        )
+        await audit(
+            action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="settings",
+            resource_name="log_disabled_categories",
+            context={"log_disabled_categories": disabled_categories},
+        )
+    if has_severity or has_categories:
+        audit_module.invalidate_audit_cache()
     return {"status": "success"}
 
 

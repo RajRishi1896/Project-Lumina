@@ -133,6 +133,58 @@ class Severity:
     CRITICAL = "critical"
 
 
+# Admin-selectable logging categories. Every action maps to one category so
+# admins can mute noisy groups without turning logging off completely.
+LOG_CATEGORIES = {
+    "auth": {
+        Action.LOGIN, Action.LOGOUT, Action.LOGIN_FAILED,
+        Action.TOKEN_REFRESH, Action.FORCE_LOGOUT,
+    },
+    "accounts": {
+        Action.CREATE_ACCOUNT, Action.DELETE_ACCOUNT,
+        Action.RESET_PASSWORD, Action.CHANGE_PASSWORD,
+        Action.FORCE_PASSWORD_CHANGE,
+    },
+    "content": {
+        Action.CREATE_COURSE, Action.UPDATE_COURSE, Action.DELETE_COURSE,
+        Action.PUBLISH_COURSE, Action.UNPUBLISH_COURSE, Action.ENROLL_COURSE,
+        Action.UNENROLL_COURSE, Action.UPLOAD_RESOURCE, Action.UPDATE_RESOURCE,
+        Action.DELETE_RESOURCE, Action.DEPRECATE_RESOURCE, Action.CREATE_QUIZ,
+        Action.UPDATE_QUIZ, Action.DELETE_QUIZ, Action.CREATE_TOPIC,
+        Action.UPDATE_TOPIC, Action.DELETE_TOPIC, Action.UPLOAD_ZIM,
+        Action.DELETE_ZIM, Action.UPLOAD_COURSE_RESOURCE, Action.IMPORT_ZIP,
+        Action.LINK_SIMILAR, Action.UNLINK_SIMILAR, Action.UPLOAD_REJECTED,
+    },
+    "academics": {
+        Action.CREATE_GRADE, Action.UPDATE_GRADE, Action.DELETE_GRADE,
+        Action.CREATE_SUBJECT, Action.UPDATE_SUBJECT, Action.DELETE_SUBJECT,
+    },
+    "security": {
+        Action.CHANGE_SETTINGS, Action.PERMISSION_DENIED,
+        Action.RATE_LIMITED, Action.VALIDATION_ERROR,
+    },
+    "system": {
+        Action.SERVER_START, Action.SERVER_REBOOT, Action.WIFI_BAND_CHANGE,
+        Action.WIFI_UPLINK_CHANGE, Action.DATABASE_BACKUP,
+        Action.DATABASE_RESTORE,
+    },
+    "events": {Action.HUB_EVENT},
+}
+LOG_CATEGORY_KEYS = tuple(LOG_CATEGORIES)
+ACTION_CATEGORY = {
+    action: category
+    for category, actions in LOG_CATEGORIES.items()
+    for action in actions
+}
+ALLOWED_LOG_SEVERITIES = ("info", "notice", "warning", "error")
+SEVERITY_RANK = {
+    Severity.INFO: 0, Severity.NOTICE: 1, Severity.WARNING: 2,
+    Severity.ERROR: 3, Severity.CRITICAL: 3,
+}
+_LOGGING_CACHE = None
+_LOGGING_CACHE_TS = 0.0
+
+
 # === Core logging function ===
 
 async def audit(  # noqa: PLR0913
@@ -259,11 +311,72 @@ def _get_retention_cached() -> str:
     return _RETENTION_CACHE
 
 
+def _get_logging_prefs_cached() -> dict:
+    """Return admin logging filters (min severity, disabled categories)."""
+    global _LOGGING_CACHE, _LOGGING_CACHE_TS
+    now = time.time()
+    if _LOGGING_CACHE is not None and (now - _LOGGING_CACHE_TS) < _RETENTION_CACHE_TTL:
+        return _LOGGING_CACHE
+    min_severity = "info"
+    disabled: set[str] = set()
+    try:
+        conn = sqlite3.connect(_get_db_path(), timeout=5.0)
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT key, value FROM settings WHERE key IN "
+                "('log_min_severity', 'log_disabled_categories')"
+            )
+            values = {row[0]: row[1] for row in cur.fetchall()}
+            candidate = (values.get("log_min_severity") or "info").strip().lower()
+            if candidate in ALLOWED_LOG_SEVERITIES:
+                min_severity = candidate
+            raw_disabled = values.get("log_disabled_categories") or ""
+            disabled = {
+                item.strip() for item in raw_disabled.split(",")
+                if item.strip() in LOG_CATEGORIES
+            }
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    _LOGGING_CACHE = {
+        "min_severity": min_severity,
+        "disabled": frozenset(disabled),
+    }
+    _LOGGING_CACHE_TS = now
+    return _LOGGING_CACHE
+
+
+def _should_log_event(event: dict) -> bool:
+    """Whether the event passes admin category and minimum-severity filters."""
+    prefs = _get_logging_prefs_cached()
+    severity = event.get("severity", Severity.INFO)
+    min_rank = SEVERITY_RANK.get(prefs["min_severity"], 0)
+    if SEVERITY_RANK.get(severity, 0) < min_rank:
+        return False
+    category = ACTION_CATEGORY.get(event.get("action", ""))
+    if category and category in prefs["disabled"]:
+        return False
+    return True
+
+
+def invalidate_audit_cache() -> None:
+    """Drop cached retention and logging filters after settings change."""
+    global _RETENTION_CACHE, _RETENTION_CACHE_TS, _LOGGING_CACHE, _LOGGING_CACHE_TS
+    _RETENTION_CACHE = None
+    _RETENTION_CACHE_TS = 0.0
+    _LOGGING_CACHE = None
+    _LOGGING_CACHE_TS = 0.0
+
+
 def _write_audit_line(event: dict):
     """Write one JSON line. Runs in worker thread."""
     retention = _get_retention_cached()
 
     if retention == "none":
+        return
+    if not _should_log_event(event):
         return
 
     json_line = json.dumps(event, ensure_ascii=False)
