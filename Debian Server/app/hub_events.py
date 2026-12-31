@@ -120,7 +120,26 @@ async def notify(summary: str, **kwargs) -> dict:
     return await asyncio.to_thread(record_hub_event, summary, **kwargs)
 
 
+def _configure_cli_logging() -> None:
+    """Ensure CLI invocations (shell scripts) also append to data/hub.log."""
+    logger = logging.getLogger()
+    if any(isinstance(handler, logging.FileHandler) for handler in logger.handlers):
+        return
+    log_path = Path("data") / "hub.log"
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(log_path, encoding="utf-8")
+    except OSError:
+        return
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    )
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_cli_logging()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--summary", required=True)
     parser.add_argument("--category", default="system")
