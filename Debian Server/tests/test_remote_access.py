@@ -390,3 +390,54 @@ async def test_clear_revoked_devices_removes_only_revoked(client, admin_client, 
 
     again = await admin_client.delete("/remote/devices/revoked")
     assert again.json()["removed"] == 0
+
+
+async def test_teacher_portal_pages_are_lan_only(client, admin_client, monkeypatch):
+    """Paired remote devices cannot open teacher/admin web pages; LAN still can."""
+    from app.api import app as api_app
+    from app.remote.asgi_bridge import call_app
+
+    monkeypatch.setenv("LUMINA_RENDEZVOUS_URL", "https://worker.test")
+    state.save(enabled=True)
+    code = (await admin_client.post("/remote/pairing-code")).json()["code"]
+    paired = (
+        await client.post(
+            "/remote/pair",
+            json={"code": code, "device_name": "Phone"},
+            headers={"CF-Ray": "test", "CF-Connecting-IP": "203.0.113.9"},
+        )
+    ).json()
+    tunnel = {"CF-Ray": "test", "CF-Connecting-IP": "203.0.113.9"}
+
+    for path in (
+        "/dashboard",
+        "/index.html",
+        "/static/index",
+        "/static/courses",
+        "/static/students",
+        "/static/manage-settings",
+        "/static/manage-content",
+    ):
+        signed = tokens.issue(paired["device_id"], paired["device_key"], "GET", path)
+        response = await client.get(
+            path,
+            headers={**tunnel, "X-Lumina-School-Token": signed},
+            follow_redirects=False,
+        )
+        assert response.status_code == 403, path
+        assert response.json()["error"] == "remote_admin_unavailable"
+
+    status, _, body = await call_app(
+        api_app, method="GET", path="/dashboard", device_id=paired["device_id"]
+    )
+    assert status == 403
+    assert json.loads(body)["error"] == "remote_admin_unavailable"
+
+    # Public pages and static assets stay reachable for remote browsers.
+    assert (await client.get("/welcome", headers=tunnel)).status_code == 200
+    assert (await client.get("/static/css/lumina.css", headers=tunnel)).status_code == 200
+    assert (await client.get("/static/lang/en.json", headers=tunnel)).status_code == 200
+
+    # The same dashboard path stays reachable on the LAN.
+    lan = await client.get("/dashboard", follow_redirects=False)
+    assert lan.status_code in (302, 307)

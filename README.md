@@ -275,14 +275,14 @@ A paired phone checks the hotspot gateway first, then races any advertised direc
 
 - `POST /remote/pairing-code` returns a short code, kept in memory and valid briefly.
 - While the phone is still on the hub WiFi, the student enters the code under **Remote access** on the login page. `POST /remote/pair` exchanges it for a per-device signing key; the hub stores the device ID and key hash in `remote_devices`.
-- `GET /remote/devices` lists paired devices; `DELETE /remote/devices/{device_id}` revokes one.
+- `GET /remote/devices` lists paired devices; `DELETE /remote/devices/{device_id}` revokes one; `DELETE /remote/devices/revoked` removes all revoked rows (active devices stay paired).
 
 Remote requests carry `X-Lumina-School-Token`: an HMAC over method, path, query, timestamp, and nonce. Tokens last five minutes for API calls and six hours for read-only media paths, because a player keeps one header for a whole video.
 
 Known limits:
 
 - Downloads, PDFs, and video streams use HTTP (tunnel or WAN origin); the WebRTC data channel refuses media paths.
-- The web dashboard and Kiwix article assets still need the LAN. Treat classroom administration and ZIM browsing as local-only until those flows sign every subresource request.
+- Teacher and admin web pages are LAN-only: `/dashboard`, `/index.html`, and every `/static/*` portal page are refused (403 `remote_admin_unavailable`) for remote requests, including paired-device tokens and WebRTC-bridged calls. Only `/welcome`, `/static` assets (css/js/assets/lang/fonts), and the error page stay remote-reachable. Kiwix article assets still need the LAN; treat ZIM browsing as local-only until those flows sign every subresource request.
 - `cloudflared`, `aiortc`, and `miniupnpc` are optional at boot: the hub starts without them and reports the affected tiers as unavailable. Direct WAN (Tier 3) is not advertised: the hub certificate names LAN addresses only, and serving plain HTTP over the WAN would expose passwords and session cookies. Add it only once a certificate covers a public name (for example a DDNS host); until then the tunnel is the only remote path.
 
 ### APK deployment

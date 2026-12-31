@@ -40,6 +40,31 @@ _EXEMPT_PREFIXES = (
     "/remote/pair/",
 )
 
+# Teacher/admin web pages are LAN-only: remote access exists for the paired
+# student app, not for administering the hub from the internet. Public welcome
+# and error pages plus static assets stay reachable for the tunneled landing
+# page and captive portal.
+_LAN_ONLY_PATHS = frozenset({"/dashboard", "/index.html"})
+_REMOTE_PUBLIC_STATIC_PAGES = frozenset({
+    "welcome", "welcome.html", "error", "error.html",
+})
+_REMOTE_PUBLIC_STATIC_DIRS = ("css/", "js/", "assets/", "lang/", "fonts/")
+
+
+def is_lan_only_path(path: str) -> bool:
+    """Whether the path belongs to the LAN-only teacher/admin web portal."""
+    normalized = path.rstrip("/") or "/"
+    if normalized in _LAN_ONLY_PATHS:
+        return True
+    if not normalized.startswith("/static/"):
+        return False
+    relative = normalized[len("/static/"):]
+    if ".." in relative:
+        return True
+    if relative in _REMOTE_PUBLIC_STATIC_PAGES:
+        return False
+    return not relative.startswith(_REMOTE_PUBLIC_STATIC_DIRS)
+
 
 def is_remote(request) -> bool:
     """Whether the request reached the hub through a public entry point.
@@ -74,6 +99,8 @@ class RemoteAccessMiddleware(BaseHTTPMiddleware):
         bridged = request.scope.get("lumina_p2p")
         if bridged:
             request.state.remote_device_id = bridged.get("device_id")
+            if is_lan_only_path(request.url.path):
+                return self._lan_only()
             return await call_next(request)
 
         if request.method == "OPTIONS" or not is_remote(request):
@@ -89,6 +116,8 @@ class RemoteAccessMiddleware(BaseHTTPMiddleware):
             )
 
         path = request.url.path
+        if is_lan_only_path(path):
+            return self._lan_only()
         if any(path == prefix.rstrip("/") or path.startswith(prefix)
                for prefix in _EXEMPT_PREFIXES):
             return await call_next(request)
@@ -109,6 +138,15 @@ class RemoteAccessMiddleware(BaseHTTPMiddleware):
 
         request.state.remote_device_id = verified
         return await call_next(request)
+
+    @staticmethod
+    def _lan_only() -> JSONResponse:
+        """Deny remote access to teacher/admin web pages."""
+        return JSONResponse(
+            {"error": "remote_admin_unavailable",
+             "message": "Teacher and admin pages are available only on the local network."},
+            status_code=403,
+        )
 
     @staticmethod
     def _reject(reason: str) -> JSONResponse:
