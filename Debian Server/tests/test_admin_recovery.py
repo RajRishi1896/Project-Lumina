@@ -12,6 +12,18 @@ from app.dependencies import verify_password
 
 
 @pytest.mark.asyncio
+async def test_emergency_reset_accepts_static_lumina2026_default():
+    """The documented static admin password remains usable through reset."""
+    calls = []
+    await reset_admin_password("lumina2026", restart_service=lambda: calls.append(1))
+    row = await db_fetch_one(
+        "SELECT hashed_password FROM users WHERE username = 'admin'"
+    )
+    assert verify_password("lumina2026", row["hashed_password"])
+    assert calls == [1]
+
+
+@pytest.mark.asyncio
 async def test_emergency_reset_restores_disabled_admin_and_revokes_tokens(client):
     """A chosen password restores login and clears every old credential chain."""
     session_token = "emergency-session-token"

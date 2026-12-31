@@ -2,7 +2,6 @@
 
 import logging
 import os
-import secrets
 import sqlite3
 import uuid
 
@@ -11,6 +10,7 @@ DB_PATH = "data/hub.db"
 PROFILE_ICONS_DIR = "profile_icons"
 THUMBNAILS_DIR = "thumbnails"
 BOOTSTRAP_PASSWORD_FILE = os.path.join("data", "admin_bootstrap_password.txt")
+DEFAULT_ADMIN_PASSWORD = "lumina2026"
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(PROFILE_ICONS_DIR, exist_ok=True)
@@ -66,12 +66,11 @@ def gen_composite_uid(conn, grade: int, subject: str, prefix: str) -> str:
 
 
 def _first_admin_password() -> str:
-    """Choose the first admin password without shipping a known default.
+    """Choose the first admin password: env override, saved value, or default.
 
-    Tests and automated installs set ``LUMINA_ADMIN_PASSWORD``. Otherwise a
-    random password is generated once and written to
-    ``data/admin_bootstrap_password.txt`` with mode 0600 so setup can print it
-    and the operator can sign in and change it.
+    Tests and automated installs set ``LUMINA_ADMIN_PASSWORD``. Otherwise the
+    static default ``lumina2026`` is used and written to
+    ``data/admin_bootstrap_password.txt`` with mode 0600 so setup can print it.
     """
     override = os.environ.get("LUMINA_ADMIN_PASSWORD")
     if override:
@@ -84,7 +83,7 @@ def _first_admin_password() -> str:
     except OSError:
         pass
 
-    password = secrets.token_urlsafe(12)
+    password = DEFAULT_ADMIN_PASSWORD
     os.makedirs(os.path.dirname(BOOTSTRAP_PASSWORD_FILE), exist_ok=True)
     try:
         descriptor = os.open(
@@ -105,9 +104,9 @@ def init_db() -> None:
 
     Creates current tables idempotently, applies additive migrations needed by
     preserved hub data, runs hot-path indexes, and seeds default grades,
-    subjects, and the first-run admin account. The first admin password is
-    never a known constant: it comes from the environment or is generated and
-    stored root-only by :func:`_first_admin_password`.
+    subjects, and the first-run admin account. The first admin password comes
+    from the environment, the saved bootstrap file, or the static default
+    ``lumina2026`` stored root-only by :func:`_first_admin_password`.
     """
     from app.dependencies import hash_password
     from app.schema import apply_schema

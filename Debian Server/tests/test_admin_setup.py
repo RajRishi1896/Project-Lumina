@@ -6,6 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api import app
+import app.database as database_module
 from app.database import BOOTSTRAP_PASSWORD_FILE
 
 
@@ -14,6 +15,15 @@ def _clear_bootstrap_file(setup_db):
     """Remove the setup password file after each test so its state cannot leak."""
     yield
     Path(BOOTSTRAP_PASSWORD_FILE).unlink(missing_ok=True)
+
+
+def test_first_admin_password_defaults_to_static_lumina2026(tmp_path, monkeypatch):
+    """A fresh hub without overrides uses the documented static default."""
+    path = tmp_path / "admin_bootstrap_password.txt"
+    monkeypatch.setattr(database_module, "BOOTSTRAP_PASSWORD_FILE", str(path))
+    monkeypatch.delenv("LUMINA_ADMIN_PASSWORD", raising=False)
+    assert database_module._first_admin_password() == "lumina2026"
+    assert path.read_text(encoding="utf-8").strip() == "lumina2026"
 
 
 @pytest.mark.asyncio

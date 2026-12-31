@@ -36,6 +36,9 @@ def test_menu_exposes_operator_actions_and_hotspot_switch():
     setup = (ROOT / "setup_hub.sh").read_text(encoding="utf-8")
     assert "/usr/local/bin/lumina-hub" in setup
     assert "lumina_menu.sh" in setup
+    assert "systemctl restart lumina-hotspot" in setup
+    assert "The WiFi hotspot is running now" in setup
+    assert "lumina2026" in setup
 
 
 def test_menu_help_and_syntax_work_when_bash_is_available():

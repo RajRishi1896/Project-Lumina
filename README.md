@@ -214,7 +214,7 @@ cd "EduMesh-Android"
 flutter run                          # Connects via lumina.hub -> 10.42.0.1:8000
 ```
 
-The first-boot admin login is `admin` with the generated password: `setup_hub.sh` prints it once and it is stored in `data/admin_bootstrap_password.txt`. On a fresh hub, choose it instead with `sudo LUMINA_ADMIN_PASSWORD='<password>' bash setup_hub.sh`; the value is validated against the same strength rules as every other account. Change it before allowing classroom access.
+The first-boot admin login is `admin` with the static default password `lumina2026`: `setup_hub.sh` prints it and stores it in `data/admin_bootstrap_password.txt`, and every setup run resets the built-in admin to that default unless `LUMINA_ADMIN_PASSWORD` is set. Override it with `sudo LUMINA_ADMIN_PASSWORD='<password>' bash setup_hub.sh`; the value is validated against the same strength rules as every other account. Change the default in Settings if the hub will be shared beyond a demo.
 
 On the hub, `sudo bash ./reset_admin.sh` prompts for a chosen password without echo, revokes the built-in admin's token chains, and restarts the service. It can restore a disabled account while its role remains `admin`. If interrupted or the restart fails, follow its recovery instruction before using the hub.
 
@@ -228,7 +228,7 @@ sudo bash ./setup_hub.sh             # Idempotent. Starts the hub.
 sudo systemctl start lumina-hotspot  # Activates the WiFi hotspot
 ```
 
-`setup_hub.sh` provisions system dependencies, a Python venv, UFW firewall rules, dnsmasq captive-portal DNS via NetworkManager, systemd services, lid-close sleep disable, nightly reboot, and a 65,535 file-descriptor limit. It needs internet for the initial `apt`/`pip` pass and is idempotent for offline re-runs when package caches are warm; `ffmpeg` and the Python ZIM bindings must be present for thumbnails and ZIM processing.
+`setup_hub.sh` provisions system dependencies, a Python venv, UFW firewall rules, dnsmasq captive-portal DNS via NetworkManager, systemd services, starts the Lumina Hub WiFi hotspot immediately (and on every boot), disables lid-close sleep and idle suspend, and sets a 65,535 file-descriptor limit. It needs internet for the initial `apt`/`pip` pass and is idempotent for offline re-runs when package caches are warm; `ffmpeg` and the Python ZIM bindings must be present for thumbnails and ZIM processing.
 
 `hub_network.py` keeps the boot banner (`/etc/issue`), LAN DNS config, and leaf certificate SANs in step with the hub's current addresses. It runs as a non-fatal `ExecStartPre` for `lumina-hub`, from the NetworkManager dispatcher hook on address changes, and via `lumina-banner.timer` 18 seconds after boot for a clean full-screen banner redraw. The banner shows only the server WiFi IP (no certificate URL) plus a QR code for the connected WiFi network (or hotspot), and prints a `QR error:` line when no connected WiFi network can be found. `sudo bash ./setup_uplink.sh` selects a base WiFi/router for internet and router-LAN portal access (`--wifi "SSID"`, `--ethernet`, or `--hotspot` to return to hotspot mode). With a single WiFi radio, base WiFi mode disables the hotspot; Ethernet DHCP works alongside the hotspot and is preferred automatically in base WiFi mode when plugged into a router. The same switch is available from the menu (`sudo lumina-hub`, option 2), or directly with `sudo lumina-hub hotspot`. Setup ends by offering `setup_remote.sh` (which prints the Cloudflare login link when Wrangler needs one).
 

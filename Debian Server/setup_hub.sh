@@ -5,8 +5,8 @@
 #          headroom tuning, and kernel-level concurrency limits.
 # Usage:   sudo bash ./setup_hub.sh
 # Args:    None
-# Env:     LUMINA_ADMIN_PASSWORD=<password> sets the first admin password;
-#          otherwise a random one is generated and stored mode 0600.
+# Env:     LUMINA_ADMIN_PASSWORD=<password> overrides the admin password;
+#          otherwise the static default is lumina2026 (stored mode 0600).
 #          LUMINA_SETUP_REMOTE=1 runs setup_remote.sh at the end without
 #          prompting (it may print a Cloudflare login link).
 #          LUMINA_BUILD_APP=0 skips the optional Android build step;
@@ -162,6 +162,9 @@ PY
         ( umask 077; printf '%s\n' "$LUMINA_ADMIN_PASSWORD" > data/admin_bootstrap_password.txt )
         echo "[INFO] First admin password set from LUMINA_ADMIN_PASSWORD."
     fi
+elif [ ! -f data/hub.db ]; then
+    ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
+    echo "[INFO] First admin password will be the static default: lumina2026"
 fi
 
 # 7a. Generate the HTTPS material before the service starts (idempotent).
@@ -192,6 +195,36 @@ fi
 systemctl daemon-reload
 systemctl enable lumina-banner.timer 2>/dev/null || true
 systemctl stop lumina-hub 2>/dev/null || true
+# Keep the admin account on the requested static password on every setup run
+# unless the operator supplied LUMINA_ADMIN_PASSWORD explicitly.
+if [ -z "${LUMINA_ADMIN_PASSWORD:-}" ] && [ -f data/hub.db ]; then
+    echo "[INFO] Setting the built-in admin password to the static default: lumina2026"
+    if "$HUB_DIR/venv/bin/python" - <<'PY'
+import sqlite3
+from app.dependencies import hash_password
+
+conn = sqlite3.connect("data/hub.db")
+try:
+    row = conn.execute(
+        "SELECT 1 FROM users WHERE username = 'admin' AND role = 'admin'"
+    ).fetchone()
+    if row is not None:
+        conn.execute(
+            "UPDATE users SET hashed_password = ? WHERE username = 'admin'",
+            (hash_password("lumina2026"),),
+        )
+        for table in ("sessions", "refresh_tokens", "persistent_keys"):
+            conn.execute(f"DELETE FROM {table} WHERE username = 'admin'")
+        conn.commit()
+finally:
+    conn.close()
+PY
+    then
+        ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
+    else
+        echo "[WARNING] Could not update the admin password; use: sudo lumina-hub reset-admin"
+    fi
+fi
 systemctl enable lumina-hub 2>/dev/null || true
 systemctl start lumina-hub
 echo "[INFO] Lumina Hub service started"
@@ -215,7 +248,13 @@ if [ "$UPLINK_MODE" = "wifi" ]; then
     systemctl disable lumina-hotspot 2>/dev/null || true
 else
     systemctl enable lumina-hotspot 2>/dev/null || true
-    echo "[INFO] Hotspot enabled. It will start on next boot (or run: systemctl start lumina-hotspot)"
+    echo "[INFO] Starting the Lumina Hub WiFi hotspot..."
+    if systemctl restart lumina-hotspot >/dev/null 2>&1 && systemctl is-active --quiet lumina-hotspot; then
+        echo "[INFO] Hotspot started: SSID 'Lumina Hub' (password: lumina2026)"
+        "$HUB_DIR/venv/bin/python" "$HUB_DIR/hub_network.py" --no-restart >/dev/null 2>&1 || true
+    else
+        echo "[WARNING] Hotspot did not start automatically; run: sudo lumina-hub hotspot (or check: journalctl -u lumina-hotspot -n 50)"
+    fi
 fi
 
 # 9. Prevent Sleep on Lid Close (Headless Laptop Mode)
@@ -291,27 +330,29 @@ cat <<EOF
 2. On a phone or laptop on the same WiFi/router, open:
      ${HUB_URLS}
 
-   The router-assigned address is shown at boot on the console
-   and any time with:  sudo bash ./show_hub_info.sh
+   The router-assigned address is shown at boot on the console and
+   any time with:  sudo lumina-hub info
 
-   To change the base WiFi/router or return to hotspot mode:
+   The operator menu asks what to do and where:
      sudo lumina-hub
-     (menu: 2 = local hotspot only, 3 = WiFi network, 4 = Ethernet)
+   Choose 2 to switch to local hotspot only, 3 to connect a WiFi
+   network, 4 for Ethernet, 5 to reset the admin password, and
+   8/9 to back up or restore (it asks where to save/restore from).
 
 3. Sign in as the administrator:
      username: admin
      password: ${ADMIN_PASSWORD}
+   (the static default is lumina2026; change it in Settings if this
+   hub will be shared beyond your demo)
 
-4. If you are still using the setup password, change it before
-   students arrive. After you sign in, the dashboard shows
-   "Finish setting up your hub"; step 1 opens Settings. The
-   setup password stops working once you set your own.
+4. After signing in, the dashboard shows "Finish setting up your hub";
+   step 1 opens Settings. Use the same checklist to add a teacher
+   account, upload content, and connect the first student device.
 
-After the password: use the same checklist to add a teacher
-account, upload content, and connect the first student device.
-
-All operator tools (one command): sudo lumina-hub
-  (info, hotspot/WiFi/Ethernet switch, admin reset, backup, logs)
+All operator tools are in one menu: sudo lumina-hub
+  Hub info, local-hotspot-only switch, WiFi/Ethernet uplink, admin reset,
+  service status/logs/restart, backup (asks where), restore (asks where
+  from), SSH recovery and boot banner.
 Re-run this summary any time:     sudo lumina-hub info
 Forgot the password?              sudo lumina-hub reset-admin
 ============================================================
@@ -322,36 +363,34 @@ cat <<EOF
   YOUR HUB IS READY. DO THESE FOUR THINGS:
 ============================================================
 
-1. Start the WiFi hotspot (stays on after reboots):
-     sudo systemctl start lumina-hotspot
-
-2. On a phone, join WiFi "Lumina Hub" (password: lumina2026)
+1. The WiFi hotspot is running now and starts automatically on every
+   boot. On a phone, join WiFi "Lumina Hub" (password: lumina2026)
    then open:  https://10.42.0.1:8000
 
    Current hub addresses:
      ${HUB_URLS}
 
-   To use the school WiFi/router as the base network so teachers
-   can open the portal at a router-assigned IP:
+2. The operator menu asks what to do and where:
      sudo lumina-hub
-     (menu: 2 = local hotspot only, 3 = WiFi network, 4 = Ethernet)
+   Choose 2 to switch to local hotspot only, 3 to connect a WiFi
+   network (school WiFi/router base uplink), or 4 for Ethernet.
    (An Ethernet cable to the router also works alongside the
    hotspot; the router-assigned IP is then shown automatically.)
 
 3. Sign in as the administrator:
      username: admin
      password: ${ADMIN_PASSWORD}
+   (the static default is lumina2026; change it in Settings if this
+   hub will be shared beyond your demo)
 
-4. If you are still using the setup password, change it before
-   students arrive. After you sign in, the dashboard shows
-   "Finish setting up your hub"; step 1 opens Settings. The
-   setup password stops working once you set your own.
+4. After signing in, the dashboard shows "Finish setting up your hub";
+   step 1 opens Settings. Use the same checklist to add a teacher
+   account, upload content, and connect the first student device.
 
-After the password: use the same checklist to add a teacher
-account, upload content, and connect the first student device.
-
-All operator tools (one command): sudo lumina-hub
-  (info, hotspot/WiFi/Ethernet switch, admin reset, backup, logs)
+All operator tools are in one menu: sudo lumina-hub
+  Hub info, local-hotspot-only switch, WiFi/Ethernet uplink, admin reset,
+  service status/logs/restart, backup (asks where), restore (asks where
+  from), SSH recovery and boot banner.
 Re-run this summary any time:     sudo lumina-hub info
 Forgot the password?              sudo lumina-hub reset-admin
 ============================================================
