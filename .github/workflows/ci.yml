@@ -156,6 +156,6 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter gen-l10n
       - run: dart analyze lib/ integration_test test
-      - run: flutter test
+      - run: flutter test --concurrency "$(nproc)"
       # Debug packaging uses the generated debug key and needs no release secrets.
       - run: flutter build apk --debug --target-platform android-arm,android-arm64

@@ -301,7 +301,7 @@ The split APKs stay under the 25 MB release budget (arm64 ~19.5 MB, armv7 ~17.5 
 
 ### Quality gates
 
-The normal suites cover unit, widget, API, and restore integration behavior. Browser tests live in `Debian Server/e2e/`, separately from `tests/`, so the normal server command does not require Chromium. `tests/live_hub.py` shares disposable server startup with browser tests and `scripts/run_android_e2e.py`; each browser journey gets a new database and browser context. Server fixtures isolate runtime files before importing the application.
+The normal suites cover unit, widget, API, and restore integration behavior. Browser tests live in `Debian Server/e2e/`, separately from `tests/`, so the normal server command does not require Chromium. `tests/live_hub.py` shares disposable server startup with browser tests and `scripts/run_android_e2e.py`; each browser journey gets a new database and browser context. Server fixtures isolate runtime files before importing the application. Both pytest suites run in parallel across CPU cores through `pytest-xdist` (`addopts = -n auto` in `Debian Server/pytest.ini`; set `PYTEST_XDIST_AUTO_NUM_WORKERS=4` to cap workers on a small machine; pass `-n 0` for a single focused test file; each worker gets its own isolated workspace). Flutter test files also run concurrently; use `flutter test --concurrency N` to tune and CI runs with `--concurrency "$(nproc)"`. Android integration journeys stay sequential because one emulator cannot host concurrent test apps.
 
 ```bash
 cd "EduMesh-Android"
