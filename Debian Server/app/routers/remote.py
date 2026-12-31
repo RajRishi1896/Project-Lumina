@@ -251,6 +251,22 @@ async def list_remote_devices(admin: str = Depends(verify_admin)) -> list[dict]:
     return await devices.list_devices()
 
 
+@router.delete("/remote/devices/revoked", summary="Clear revoked devices",
+               description="Permanently removes every revoked device row from the paired list. Active devices are kept.",
+               tags=["Remote"])
+async def clear_revoked_remote_devices(admin: str = Depends(verify_admin)) -> dict:
+    """Delete revoked device rows and report how many were removed."""
+    removed = await devices.clear_revoked_devices()
+    await audit(
+        Action.CHANGE_SETTINGS,
+        username=admin,
+        severity="notice",
+        resource_type="remote_device",
+        context={"action": "revoked_devices_cleared", "removed": removed},
+    )
+    return {"status": "cleared", "removed": removed}
+
+
 @router.delete("/remote/devices/{device_id}", summary="Revoke a paired device",
                description="Revokes one device's signing key. Its next request is rejected.",
                tags=["Remote"],

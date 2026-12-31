@@ -10,7 +10,7 @@ a login, and revoking the row disables it).
 import secrets
 import time
 
-from app.async_db import db_exec, db_fetch, db_fetch_one
+from app.async_db import db_exec, db_fetch, db_fetch_one, db_run
 
 PAIRING_TTL_SECONDS = 300
 _CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -87,3 +87,12 @@ async def revoke_device(device_id: str) -> bool:
     await db_exec("UPDATE remote_devices SET revoked = 1 WHERE id = ?", (device_id,))
     row = await db_fetch_one("SELECT revoked FROM remote_devices WHERE id = ?", (device_id,))
     return row is not None and bool(row["revoked"])
+
+
+async def clear_revoked_devices() -> int:
+    """Delete every revoked device row and return how many were removed."""
+    def _delete(conn):
+        cur = conn.execute("DELETE FROM remote_devices WHERE revoked = 1")
+        conn.commit()
+        return cur.rowcount
+    return int(await db_run(_delete))

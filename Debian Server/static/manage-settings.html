@@ -333,7 +333,10 @@
 
             <!-- Global Access paired devices -->
             <div>
-                <div style="font-size: 0.9rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.5rem;" data-i18n="settings.global_devices_title">Paired Devices</div>
+                <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem;">
+                    <div style="font-size: 0.9rem; font-weight: 700; color: var(--text-primary);" data-i18n="settings.global_devices_title">Paired Devices</div>
+                    <button id="btn-globalClearRevoked" type="button" class="btn btn-outline" style="display: none; min-height: 48px; padding: 0.4rem 0.9rem; font-size: 0.8rem; border-color: var(--danger); color: var(--danger); font-weight: 700;" data-i18n="settings.global_clear_revoked_btn">Clear revoked devices</button>
+                </div>
                 <div style="border: 1px solid var(--outline); border-radius: var(--radius-sm); overflow-x: auto;">
                     <table class="table" style="width: 100%; table-layout: auto;">
                         <thead>
@@ -1082,7 +1085,7 @@
 
         /** Apply the in-flight and configuration state to Global Access buttons. */
         function _applyGlobalBusy() {
-            ['btn-globalEnable', 'btn-globalDisable', 'btn-globalRepublish', 'btn-globalRefresh', 'btn-globalGenerateCode'].forEach(function(id) {
+            ['btn-globalEnable', 'btn-globalDisable', 'btn-globalRepublish', 'btn-globalRefresh', 'btn-globalGenerateCode', 'btn-globalClearRevoked'].forEach(function(id) {
                 const el = document.getElementById(id);
                 if (!el) return;
                 const blockedByConfig = id === 'btn-globalGenerateCode' && _globalStatus && !_globalStatus.rendezvous_configured;
@@ -1142,6 +1145,9 @@
         function _renderGlobalDevices() {
             const tbody = document.getElementById('globalDevicesTable');
             if (!tbody) return;
+            const revokedCount = _globalDevices.filter(function(device) { return !!device.revoked; }).length;
+            const clearBtn = document.getElementById('btn-globalClearRevoked');
+            if (clearBtn) clearBtn.style.display = revokedCount > 0 ? 'inline-flex' : 'none';
             if (!_globalDevices.length) {
                 tbody.innerHTML = '<tr><td colspan="5" class="empty-state">' + esc(__('settings.global_devices_empty')) + '</td></tr>';
                 return;
@@ -1340,6 +1346,32 @@
                 await loadGlobalDevices();
             } catch (e) {
                 console.error('Revoke device failed', e);
+                showNotification('globalAccessNotif', __('settings.connection_error'), true);
+            } finally {
+                _setGlobalBusy(false);
+            }
+        }
+
+        /** Confirm and delete every revoked device row, then reload the list. */
+        async function clearRevokedGlobalDevices() {
+            const revokedCount = _globalDevices.filter(function(device) { return !!device.revoked; }).length;
+            if (!revokedCount) return;
+            const confirmed = await showConfirm(
+                __('settings.global.confirm.clear_revoked_title'),
+                __('settings.global.confirm.clear_revoked_body'),
+                true,
+                __('settings.global.confirm.clear_revoked_btn')
+            );
+            if (!confirmed) return;
+            if (_globalBusy) return;
+            _setGlobalBusy(true);
+            try {
+                const res = await fetch('/remote/devices/revoked', {method: 'DELETE', credentials: 'include'});
+                if (!res.ok) { await _notifyGlobalFailure(res, 'settings.global.error.clear_revoked'); return; }
+                showNotification('globalAccessNotif', __('settings.global.notif.cleared_revoked'), false);
+                await loadGlobalDevices();
+            } catch (e) {
+                console.error('Clear revoked devices failed', e);
                 showNotification('globalAccessNotif', __('settings.connection_error'), true);
             } finally {
                 _setGlobalBusy(false);
@@ -1778,6 +1810,7 @@
             document.getElementById('btn-globalRepublish')?.addEventListener('click', republishGlobalAccess);
             document.getElementById('btn-globalGenerateCode')?.addEventListener('click', generateGlobalPairingCode);
             document.getElementById('btn-globalRefresh')?.addEventListener('click', refreshGlobalAccess);
+            document.getElementById('btn-globalClearRevoked')?.addEventListener('click', clearRevokedGlobalDevices);
             document.addEventListener('languageChanged', function() {
                 _renderAdminLogsPage();
                 if (_globalStatus) _renderGlobalStatus(_globalStatus);

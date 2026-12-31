@@ -349,3 +349,44 @@ async def test_p2p_bridge_refuses_file_paths():
     )
     assert status == 413
     assert "tunnel" in body.decode()
+
+
+async def test_clear_revoked_devices_removes_only_revoked(client, admin_client, monkeypatch):
+    """Clearing revoked rows keeps active paired devices working."""
+    monkeypatch.setenv("LUMINA_RENDEZVOUS_URL", "https://worker.test")
+    state.save(enabled=True)
+
+    async def pair(name):
+        code = (await admin_client.post("/remote/pairing-code")).json()["code"]
+        response = await client.post(
+            "/remote/pair",
+            json={"code": code, "device_name": name},
+            headers={"CF-Ray": "test", "CF-Connecting-IP": "203.0.113.9"},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    keep = await pair("Keep phone")
+    drop = await pair("Drop phone")
+    assert (await admin_client.delete(f"/remote/devices/{drop['device_id']}")).status_code == 200
+
+    cleared = await admin_client.delete("/remote/devices/revoked")
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {"status": "cleared", "removed": 1}
+
+    listed = await admin_client.get("/remote/devices")
+    assert [device["id"] for device in listed.json()] == [keep["device_id"]]
+
+    signed = tokens.issue(keep["device_id"], keep["device_key"], "GET", "/remote/status")
+    allowed = await client.get(
+        "/remote/status",
+        headers={
+            "CF-Ray": "test",
+            "CF-Connecting-IP": "203.0.113.9",
+            "X-Lumina-School-Token": signed,
+        },
+    )
+    assert allowed.status_code == 200, allowed.text
+
+    again = await admin_client.delete("/remote/devices/revoked")
+    assert again.json()["removed"] == 0
