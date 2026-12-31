@@ -336,10 +336,12 @@
                         window.location.href = '/static/index';
                     }
                 } else {
+                    error.dataset.i18n = 'welcome.invalid_creds';
                     error.textContent = __('welcome.invalid_creds');
                     error.classList.remove('hidden');
                 }
             } catch (e) {
+                error.dataset.i18n = 'students_connection_error';
                 error.textContent = __('students_connection_error');
                 error.classList.remove('hidden');
             }

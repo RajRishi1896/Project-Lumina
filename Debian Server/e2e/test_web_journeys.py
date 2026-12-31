@@ -39,6 +39,10 @@ def test_teacher_login_history_logout_and_protected_revisit(
     expect(page.locator("#loginError")).to_have_text(
         "Connection error. Check that the hub server is running."
     )
+    page.evaluate("applyLanguage()")
+    expect(page.locator("#loginError")).to_have_text(
+        "Connection error. Check that the hub server is running."
+    )
     page.unroute("**/token")
 
     page.locator("#btn-toggleWelcomeLang").click()
