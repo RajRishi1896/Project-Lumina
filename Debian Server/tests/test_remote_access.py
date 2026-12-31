@@ -38,6 +38,7 @@ def test_token_binds_method_path_and_query():
 def test_tunnel_url_pattern_only_matches_quick_tunnels():
     assert URL_PATTERN.search("https://calm-river-1234.trycloudflare.com")
     assert not URL_PATTERN.search("https://example.com")
+    assert not URL_PATTERN.search("https://api.trycloudflare.com")
 
 
 def test_media_paths_accept_older_tokens_than_api_paths():

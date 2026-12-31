@@ -22,8 +22,8 @@ echo "  username: admin"
 if [ -s "$SCRIPT_DIR/data/admin_bootstrap_password.txt" ]; then
     echo "  password: $(cat "$SCRIPT_DIR/data/admin_bootstrap_password.txt")"
     echo ""
-    echo "  The static default is lumina2026. Change it in Settings if this hub"
-    echo "  will be shared; changing it deletes the file this line reads."
+    echo "  Static default is lumina2026. Changing it in Settings deletes the"
+    echo "  file this line reads."
 else
     echo "  password: the one you set yourself (default password already replaced)"
 fi

@@ -16,14 +16,21 @@ import json
 import logging
 import re
 import shutil
+import time
+import urllib.error
+import urllib.request
 
 from app.remote import state
 
 logger = logging.getLogger("lumina.remote")
 
-URL_PATTERN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+# Exclude Cloudflare's API hostname printed in startup logs (not a tunnel).
+URL_PATTERN = re.compile(
+    r"https://(?!api\.|www\.)[a-z0-9-]+\.trycloudflare\.com"
+)
 START_TIMEOUT_SECONDS = 25
 STOP_TIMEOUT_SECONDS = 8
+HEALTH_PROBE_TIMEOUT_SECONDS = 10
 
 
 class TunnelError(RuntimeError):
@@ -42,12 +49,38 @@ class QuickTunnel:
 
     def __init__(self) -> None:
         self._process: asyncio.subprocess.Process | None = None
-        self._pump: asyncio.Task | None = None
+        self._readers: list[asyncio.Task] = []
+        self._started_at = 0.0
 
     @property
     def url(self) -> str | None:
         """The current public URL, or None while stopped."""
         return state.load()["tunnel_url"]
+
+    @property
+    def started_at(self) -> float:
+        """Monotonic time when the current tunnel URL became ready."""
+        return self._started_at
+
+    async def probe(self) -> bool:
+        """Check that the public tunnel URL currently proxies the hub /ping."""
+        url = self.url
+        if not url:
+            return False
+
+        def _fetch() -> bool:
+            request = urllib.request.Request(
+                f"{url}/ping", headers={"User-Agent": "LuminaHub/1.0"}
+            )
+            try:
+                with urllib.request.urlopen(
+                    request, timeout=HEALTH_PROBE_TIMEOUT_SECONDS
+                ) as response:
+                    return 200 <= response.status < 300
+            except (urllib.error.URLError, OSError, ValueError):
+                return False
+
+        return await asyncio.to_thread(_fetch)
 
     async def start(self) -> str:
         """Spawn cloudflared and return the printed public URL."""
@@ -84,21 +117,27 @@ class QuickTunnel:
             asyncio.create_task(self._read(self._process.stdout, found, tail)),
             asyncio.create_task(self._read(self._process.stderr, found, tail)),
         ]
-        pumps = [*reads, asyncio.create_task(self._fail_if_exited(reads, found))]
+        # Keep reading after the URL is found so cloudflared's log pipe never
+        # fills and blocks its connection goroutines.
+        self._readers = reads
+        fail_task = asyncio.create_task(self._fail_if_exited(reads, found))
         try:
             url = await asyncio.wait_for(found, START_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
+            fail_task.cancel()
+            await asyncio.gather(fail_task, return_exceptions=True)
             await self.stop()
             detail = tail[-1] if tail else "no output"
             raise TunnelError(f"cloudflared did not publish a URL: {detail}") from None
         except TunnelError:
+            fail_task.cancel()
+            await asyncio.gather(fail_task, return_exceptions=True)
             await self.stop()
             raise
-        finally:
-            for task in pumps:
-                task.cancel()
-            await asyncio.gather(*pumps, return_exceptions=True)
+        fail_task.cancel()
+        await asyncio.gather(fail_task, return_exceptions=True)
 
+        self._started_at = time.monotonic()
         state.save(tunnel_url=url)
         logger.info("Quick Tunnel ready: %s", url)
         return url
@@ -127,10 +166,19 @@ class QuickTunnel:
                 TunnelError("cloudflared exited before publishing a URL")
             )
 
+    async def _cancel_readers(self) -> None:
+        readers = self._readers
+        self._readers = []
+        for task in readers:
+            task.cancel()
+        if readers:
+            await asyncio.gather(*readers, return_exceptions=True)
+
     async def stop(self) -> None:
         """Terminate cloudflared and clear the published URL."""
         process = self._process
         self._process = None
+        self._started_at = 0.0
         if process is not None and process.returncode is None:
             process.terminate()
             try:
@@ -138,6 +186,7 @@ class QuickTunnel:
             except asyncio.TimeoutError:
                 process.kill()
                 await process.wait()
+        await self._cancel_readers()
         state.save(tunnel_url=None)
 
     def alive(self) -> bool:

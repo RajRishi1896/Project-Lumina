@@ -462,8 +462,6 @@ cat <<EOF
 3. Sign in as the administrator:
      username: admin
      password: ${ADMIN_PASSWORD}
-   (the static default is lumina2026; change it in Settings if this
-   hub will be shared beyond your demo)
 
 4. After signing in, the dashboard shows "Finish setting up your hub";
    step 1 opens Settings. Use the same checklist to add a teacher
@@ -500,8 +498,6 @@ cat <<EOF
 3. Sign in as the administrator:
      username: admin
      password: ${ADMIN_PASSWORD}
-   (the static default is lumina2026; change it in Settings if this
-   hub will be shared beyond your demo)
 
 4. After signing in, the dashboard shows "Finish setting up your hub";
    step 1 opens Settings. Use the same checklist to add a teacher

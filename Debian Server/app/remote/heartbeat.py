@@ -10,10 +10,14 @@ instead of polling; enabling or disabling remote access wakes it immediately.
 
 import asyncio
 import logging
+import time
 
 HEALTHY_INTERVAL_SECONDS = 240
 INITIAL_RETRY_SECONDS = 15
 MAX_RETRY_SECONDS = 240
+# Cloudflare quick-tunnel hostnames take minutes to publish in DNS; do not
+# restart a fresh tunnel until it has had time to become reachable.
+HEALTH_GRACE_SECONDS = 900
 
 # Set by the remote admin routes after enable/disable so the heartbeat stops
 # its idle wait or healthy sleep and re-reads state at once. The app lifespan
@@ -64,6 +68,19 @@ async def run(state, tunnel, rendezvous, *, sleep=asyncio.sleep,
                     await tunnel.start()
                 if not tunnel.url:
                     raise RuntimeError("tunnel URL is not ready")
+                probe = getattr(tunnel, "probe", None)
+                started_at = getattr(tunnel, "started_at", 0.0)
+                if (
+                    callable(probe)
+                    and started_at
+                    and time.monotonic() - started_at >= HEALTH_GRACE_SECONDS
+                    and not await probe()
+                ):
+                    logging.getLogger("lumina.remote").warning(
+                        "Quick Tunnel health check failed; restarting cloudflared"
+                    )
+                    await tunnel.stop()
+                    await tunnel.start()
                 published = await rendezvous.publish()
                 if published is False:
                     raise RuntimeError("rendezvous publish failed")

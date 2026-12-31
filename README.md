@@ -214,7 +214,7 @@ cd "EduMesh-Android"
 flutter run                          # Connects via lumina.hub -> 10.42.0.1:8000
 ```
 
-The first-boot admin login is `admin` with the static default password `lumina2026`: `setup_hub.sh` prints it and stores it in `data/admin_bootstrap_password.txt`, and every setup run resets the built-in admin to that default unless `LUMINA_ADMIN_PASSWORD` is set. Override it with `sudo LUMINA_ADMIN_PASSWORD='<password>' bash setup_hub.sh`; the value is validated against the same strength rules as every other account. Change the default in Settings if the hub will be shared beyond a demo.
+The first-boot admin login is `admin` with the static default password `lumina2026`: `setup_hub.sh` prints it and stores it in `data/admin_bootstrap_password.txt`, and every setup run resets the built-in admin to that default unless `LUMINA_ADMIN_PASSWORD` is set. Override it with `sudo LUMINA_ADMIN_PASSWORD='<password>' bash setup_hub.sh`; the value is validated against the same strength rules as every other account.
 
 On the hub, `sudo bash ./reset_admin.sh` prompts for a chosen password without echo, revokes the built-in admin's token chains, and restarts the service. It can restore a disabled account while its role remains `admin`. If interrupted or the restart fails, follow its recovery instruction before using the hub.
 

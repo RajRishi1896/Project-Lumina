@@ -199,6 +199,7 @@ configure_wifi() {
         connection.autoconnect yes \
         connection.autoconnect-priority 100 \
         ipv4.method auto ipv6.method auto \
+        ipv4.ignore-auto-dns yes ipv4.dns "1.1.1.1 8.8.8.8" \
         802-11-wireless.powersave 2
     if [ -n "$password" ]; then
         nmcli connection modify "$BASE_PROFILE" wifi-sec.key-mgmt "$key_mgmt" wifi-sec.psk "$password"
