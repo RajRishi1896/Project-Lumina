@@ -58,9 +58,16 @@ def test_menu_exposes_operator_actions_and_hotspot_switch():
     assert "Hub API and certificate endpoints verified" in setup
     assert "app.hub_events" in setup
     fallback = (ROOT / "wifi_uplink_fallback.sh").read_text(encoding="utf-8")
-    assert "setup_uplink.sh\" --hotspot" in fallback or "setup_uplink.sh' --hotspot" in fallback or "setup_uplink.sh" in fallback
+    assert "setup_uplink.sh" in fallback
+    assert "--hotspot" in fallback
+    assert "--wifi" in fallback
+    assert "wifi_uplink_retry" in fallback
     assert "uplink_mode" in fallback
     assert "hub_events" in fallback
+    uplink = (ROOT / "setup_uplink.sh").read_text(encoding="utf-8")
+    assert "remember_wifi_retry" in uplink
+    assert "clear_wifi_retry" in uplink
+    assert "wifi_uplink_retry" in uplink
     settings = (ROOT / "static" / "manage-settings.html").read_text(encoding="utf-8")
     assert "hubEventToasts" in settings
     assert "pollHubNotifications" in settings

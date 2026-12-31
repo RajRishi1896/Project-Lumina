@@ -29,7 +29,13 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 MODE_FILE="$SCRIPT_DIR/data/uplink_mode"
+RETRY_FILE="$SCRIPT_DIR/data/wifi_uplink_retry"
 BASE_PROFILE="LuminaBase"
+clear_wifi_retry() { rm -f "$RETRY_FILE" 2>/dev/null || true; }
+remember_wifi_retry() {
+    mkdir -p "$SCRIPT_DIR/data"
+    printf '%s\n' "$1" > "$RETRY_FILE" 2>/dev/null || true
+}
 WIFI_IF="$(nmcli -t -f DEVICE,TYPE device 2>/dev/null | awk -F: '$2=="wifi" {print $1; exit}')"
 PYTHON="$SCRIPT_DIR/venv/bin/python"
 if [ ! -x "$PYTHON" ]; then
@@ -222,6 +228,8 @@ configure_wifi() {
                 --summary "Could not join WiFi \"$ssid\"; restoring local Lumina Hub hotspot" >/dev/null 2>&1 || true
         fi
         configure_hotspot || echo "[WARNING] Hotspot did not restore automatically; run: sudo bash ./setup_uplink.sh --hotspot" >&2
+        # Keep trying to return to this WiFi from the hotspot watchdog.
+        remember_wifi_retry "$ssid"
         exit 1
     fi
 
@@ -239,6 +247,8 @@ configure_wifi() {
     # ponytail: a cable attached to a non-DHCP device retries every 45s until
     # unplugged; acceptable compared with losing wired speed whenever present.
     set_wired_dhcp yes || true
+    clear_wifi_retry
+    rm -f "$SCRIPT_DIR/data/wifi_uplink_retry_last" 2>/dev/null || true
     refresh_hub
     echo ""
     echo "[SUCCESS] Base WiFi \"$ssid\" is active."
@@ -253,6 +263,8 @@ configure_wifi() {
 }
 
 configure_hotspot() {
+    clear_wifi_retry
+    rm -f "$SCRIPT_DIR/data/wifi_uplink_retry_last" 2>/dev/null || true
     write_mode hotspot
     if nmcli connection show "$BASE_PROFILE" >/dev/null 2>&1; then
         nmcli connection modify "$BASE_PROFILE" connection.autoconnect no >/dev/null 2>&1 || true
