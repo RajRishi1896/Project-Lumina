@@ -13,6 +13,8 @@
 #          prompting (it may print a Cloudflare login link).
 #          LUMINA_BUILD_APP=0 skips the optional Android build step;
 #          LUMINA_APP_DIR/FLUTTER_BIN override build_app.sh autodetection.
+#          LUMINA_SETUP_RETRY_SECONDS=30 sets the automatic internet retry
+#          interval while downloads wait for connectivity.
 # Idempotent: Yes, safe to re-run as a repair install. Existing configs
 #             are overwritten with the latest defaults.
 set -e
@@ -21,7 +23,7 @@ case "${1:-}" in
     "") ;;
     --restart|--fresh) ;;
     -h|--help)
-        sed -n '2,17p' "${BASH_SOURCE[0]}"
+        sed -n '2,19p' "${BASH_SOURCE[0]}"
         exit 0
         ;;
     *)
@@ -52,11 +54,51 @@ step_pending() {
     CURRENT_STEP="$1"
     return 0
 }
+SETUP_RETRY_SECONDS="${LUMINA_SETUP_RETRY_SECONDS:-30}"
+network_online() {
+    getent hosts deb.debian.org >/dev/null 2>&1 || return 1
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 8 -o /dev/null https://deb.debian.org/ 2>/dev/null
+        return
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        wget -q --timeout=8 -O /dev/null https://deb.debian.org/ 2>/dev/null
+        return
+    fi
+    # Minimal Debian before apt may lack curl/wget/python; probe TCP with bash.
+    timeout 8 bash -c 'exec 3<>/dev/tcp/deb.debian.org/80' 2>/dev/null
+}
+wait_until_online() {
+    if network_online; then
+        return 0
+    fi
+    echo "[WAITING] Internet is offline. Waiting for connectivity; retrying every ${SETUP_RETRY_SECONDS}s..."
+    echo "          Progress is saved. Press Ctrl+C to stop; re-run setup later to resume."
+    local checks=0
+    while ! network_online; do
+        sleep "$SETUP_RETRY_SECONDS"
+        checks=$((checks + 1))
+        if [ $((checks % 10)) -eq 0 ]; then
+            echo "[WAITING] Still waiting for internet..."
+        fi
+    done
+    echo "[INFO] Internet is back online; continuing."
+}
 pause_for_network() {
-    echo "[ERROR] $1" >&2
-    echo "        Check the internet connection and re-run: sudo bash ./setup_hub.sh" >&2
-    echo "        Setup resumes from this step; use --restart for a full run." >&2
-    exit 1
+    local what="$1"
+    if network_online; then
+        echo "[ERROR] $what failed even though internet appears reachable." >&2
+        echo "        Fix the error and re-run: sudo bash ./setup_hub.sh (resumes at this step)" >&2
+        exit 1
+    fi
+    echo "[WAITING] $what needs internet; waiting for connectivity..."
+    wait_until_online
+}
+internet_steps_pending() {
+    for step in apt python cloudflared app_build; do
+        step_done "$step" || return 0
+    done
+    return 1
 }
 CURRENT_STEP="startup"
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "[ERROR] Setup stopped during: $CURRENT_STEP" >&2; echo "        Re-run: sudo bash ./setup_hub.sh (resumes at this step; --restart reruns all)" >&2; fi' ERR
@@ -68,28 +110,7 @@ if [ -s "$PROGRESS_FILE" ]; then
 fi
 echo "-----------------------------------"
 
-# 1. Update and Install Core Dependencies
-if step_pending apt; then
-    echo "[INFO] Installing System dependencies..."
-    PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode avahi-daemon)
-    MISSING_PACKAGES=()
-    for package in "${PACKAGES[@]}"; do
-        if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
-            MISSING_PACKAGES+=("$package")
-        fi
-    done
-    if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
-        apt update || echo "[WARNING] apt update failed; trying available package lists/cache."
-        if ! apt install -y "${MISSING_PACKAGES[@]}"; then
-            pause_for_network "Package installation failed (the internet may have dropped)."
-        fi
-    else
-        echo "[INFO] System dependencies already installed; skipping apt update."
-    fi
-    mark_step apt
-fi
-
-# 2. Create Directory Structure
+# 1. Create local directory structure and install the operator command.
 if step_pending structure; then
     echo "[INFO] Creating Hub structure..."
     mkdir -p uploads data static app zim_pages thumbnails profile_icons
@@ -106,6 +127,39 @@ if step_pending structure; then
     mark_step structure
 fi
 
+# === INTERNET PHASE ===
+# Every download runs together up front, waiting automatically for internet
+# and retrying after connectivity returns. Later steps are all local.
+if internet_steps_pending; then
+    echo "[INFO] Download phase: packages, Python requirements, cloudflared and optional app build."
+    echo "[INFO] All internet downloads run in this phase; later steps work offline."
+    wait_until_online
+fi
+
+# 2. Update and Install Core Dependencies
+if step_pending apt; then
+    echo "[INFO] Installing System dependencies..."
+    PACKAGES=(python3 python3-pip python3-venv openssl dnsmasq network-manager ufw iptables libzim-dev ffmpeg sqlite3 curl ca-certificates iw qrencode avahi-daemon)
+    MISSING_PACKAGES=()
+    for package in "${PACKAGES[@]}"; do
+        if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+            MISSING_PACKAGES+=("$package")
+        fi
+    done
+    if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
+        while true; do
+            apt update || echo "[WARNING] apt update failed; trying available package lists/cache."
+            if apt install -y "${MISSING_PACKAGES[@]}"; then
+                break
+            fi
+            pause_for_network "Package installation"
+        done
+    else
+        echo "[INFO] System dependencies already installed; skipping apt update."
+    fi
+    mark_step apt
+fi
+
 # 3. Install Python requirements
 if step_pending python; then
     echo "[INFO] Installing Python requirements..."
@@ -115,9 +169,12 @@ if step_pending python; then
     fi
     source venv/bin/activate
     pip install --upgrade pip 2>/dev/null || true
-    if ! pip install -r requirements.txt; then
-        pause_for_network "Python requirements could not be installed (the internet may have dropped)."
-    fi
+    while true; do
+        if pip install -r requirements.txt; then
+            break
+        fi
+        pause_for_network "Python requirements installation"
+    done
     mark_step python
 fi
 # Keep the venv active for later steps that call python tools.
@@ -125,26 +182,16 @@ if [ -f "venv/bin/activate" ]; then
     source venv/bin/activate
 fi
 
-# 3a. Optional: build the Android app when source, Flutter/Android SDK, and
-# release signing exist on this machine. Low-spec hubs skip it and keep any
-# prebuilt uploads/EduMesh.apk; see build_app.sh for the toolchain requirements.
-if step_pending app_build; then
-    if [ -x "$HUB_DIR/build_app.sh" ]; then
-        bash "$HUB_DIR/build_app.sh" || echo "[WARNING] App build failed; keeping existing uploads/EduMesh.apk."
-    fi
-    mark_step app_build
-fi
-
-# 4. Cloudflare Quick Tunnel binary (Tier 4 fallback). Optional: without it
+# 3a. Cloudflare Quick Tunnel binary (Tier 4 fallback). Optional: without it
 # the hub still boots and reports the tier as unavailable.
 if step_pending cloudflared; then
     if ! command -v cloudflared &>/dev/null; then
         echo "[INFO] Installing cloudflared..."
         CLOUDFLARED_ARCH="$(dpkg --print-architecture)"
-        if ! curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CLOUDFLARED_ARCH}.deb" -o /tmp/cloudflared.deb; then
+        while ! curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CLOUDFLARED_ARCH}.deb" -o /tmp/cloudflared.deb; do
             rm -f /tmp/cloudflared.deb
-            pause_for_network "cloudflared download failed (the internet may have dropped)."
-        fi
+            pause_for_network "cloudflared download"
+        done
         if dpkg -i /tmp/cloudflared.deb; then
             rm -f /tmp/cloudflared.deb
         else
@@ -154,6 +201,27 @@ if step_pending cloudflared; then
     fi
     mark_step cloudflared
 fi
+
+# 3b. Optional: build the Android app when source, Flutter/Android SDK, and
+# release signing exist on this machine. Low-spec hubs skip it and keep any
+# prebuilt uploads/EduMesh.apk; see build_app.sh for the toolchain requirements.
+if step_pending app_build; then
+    if [ -x "$HUB_DIR/build_app.sh" ]; then
+        while true; do
+            if bash "$HUB_DIR/build_app.sh"; then
+                break
+            fi
+            if network_online; then
+                echo "[WARNING] App build failed; keeping existing uploads/EduMesh.apk."
+                break
+            fi
+            pause_for_network "Android app build"
+        done
+    fi
+    mark_step app_build
+fi
+
+# === OFFLINE PHASE ===
 
 # 5. Configure Firewall (Secure Lockdown)
 if step_pending firewall; then

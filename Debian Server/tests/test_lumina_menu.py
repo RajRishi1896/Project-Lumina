@@ -45,6 +45,10 @@ def test_menu_exposes_operator_actions_and_hotspot_switch():
     assert "step_pending" in setup
     assert "--restart" in setup
     assert "pause_for_network" in setup
+    assert "wait_until_online" in setup
+    assert "Download phase" in setup
+    assert "OFFLINE PHASE" in setup
+    assert "LUMINA_SETUP_RETRY_SECONDS" in setup
     assert "systemctl enable lumina-self-repair" in setup
     assert "self_repair_hub.sh" in setup
 
