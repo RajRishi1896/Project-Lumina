@@ -1,0 +1,44 @@
+"""Operator menu contract: hotspot switch, admin reset, wrapper installation."""
+import shutil
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MENU = ROOT / "lumina_menu.sh"
+
+
+def test_menu_exposes_operator_actions_and_hotspot_switch():
+    """The menu wraps hotspot-only, admin reset, and the other operator scripts."""
+    text = MENU.read_text(encoding="utf-8")
+    for expected in (
+        "Switch to local hotspot only",
+        "Reset admin password",
+        "setup_uplink.sh --hotspot",
+        "show_hub_info.sh",
+        "reset_admin.sh",
+        "backup_hub.sh",
+        "restore_hub.sh",
+        "restore_ssh.sh",
+        "hotspot)",
+    ):
+        assert expected in text
+    setup = (ROOT / "setup_hub.sh").read_text(encoding="utf-8")
+    assert "/usr/local/bin/lumina-hub" in setup
+    assert "lumina_menu.sh" in setup
+
+
+def test_menu_help_and_syntax_work_when_bash_is_available():
+    """Help lists the one-command subcommands and the script parses cleanly."""
+    bash = shutil.which("bash")
+    if not bash:
+        return
+    syntax = subprocess.run(
+        [bash, "-n", str(MENU)], capture_output=True, text=True, timeout=10
+    )
+    assert syntax.returncode == 0, syntax.stderr
+    help_run = subprocess.run(
+        [bash, str(MENU), "help"], capture_output=True, text=True, timeout=10
+    )
+    assert help_run.returncode == 0, help_run.stderr
+    assert "hotspot" in help_run.stdout
+    assert "reset-admin" in help_run.stdout

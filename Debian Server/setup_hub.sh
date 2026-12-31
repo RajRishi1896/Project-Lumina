@@ -40,7 +40,16 @@ fi
 # 2. Create Directory Structure
 echo "[INFO] Creating Hub structure..."
 mkdir -p uploads data static app zim_pages thumbnails profile_icons
-chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh hub_network.py build_app.sh 2>/dev/null || true
+chmod +x start_hotspot.sh backup_hub.sh reset_admin.sh show_hub_info.sh show_banner.sh setup_uplink.sh lumina_menu.sh hub_network.py build_app.sh 2>/dev/null || true
+
+# Single remembered operator command: `sudo lumina-hub` opens the menu.
+mkdir -p /usr/local/bin
+if printf '#!/bin/bash\nexec bash %q "$@"\n' "$HUB_DIR/lumina_menu.sh" > /usr/local/bin/lumina-hub; then
+    chmod 755 /usr/local/bin/lumina-hub
+    echo "[INFO] Operator menu installed: sudo lumina-hub"
+else
+    echo "[WARNING] Could not install /usr/local/bin/lumina-hub; run: sudo bash $HUB_DIR/lumina_menu.sh"
+fi
 
 # 3. Install Python requirements
 echo "[INFO] Installing Python requirements..."
@@ -286,7 +295,8 @@ cat <<EOF
    and any time with:  sudo bash ./show_hub_info.sh
 
    To change the base WiFi/router or return to hotspot mode:
-     sudo bash ./setup_uplink.sh
+     sudo lumina-hub
+     (menu: 2 = local hotspot only, 3 = WiFi network, 4 = Ethernet)
 
 3. Sign in as the administrator:
      username: admin
@@ -300,8 +310,10 @@ cat <<EOF
 After the password: use the same checklist to add a teacher
 account, upload content, and connect the first student device.
 
-Re-run this summary any time:  sudo bash ./show_hub_info.sh
-Forgot the password?           sudo bash ./reset_admin.sh
+All operator tools (one command): sudo lumina-hub
+  (info, hotspot/WiFi/Ethernet switch, admin reset, backup, logs)
+Re-run this summary any time:     sudo lumina-hub info
+Forgot the password?              sudo lumina-hub reset-admin
 ============================================================
 EOF
 else
@@ -321,7 +333,8 @@ cat <<EOF
 
    To use the school WiFi/router as the base network so teachers
    can open the portal at a router-assigned IP:
-     sudo bash ./setup_uplink.sh
+     sudo lumina-hub
+     (menu: 2 = local hotspot only, 3 = WiFi network, 4 = Ethernet)
    (An Ethernet cable to the router also works alongside the
    hotspot; the router-assigned IP is then shown automatically.)
 
@@ -337,8 +350,10 @@ cat <<EOF
 After the password: use the same checklist to add a teacher
 account, upload content, and connect the first student device.
 
-Re-run this summary any time:  sudo bash ./show_hub_info.sh
-Forgot the password?           sudo bash ./reset_admin.sh
+All operator tools (one command): sudo lumina-hub
+  (info, hotspot/WiFi/Ethernet switch, admin reset, backup, logs)
+Re-run this summary any time:     sudo lumina-hub info
+Forgot the password?              sudo lumina-hub reset-admin
 ============================================================
 EOF
 fi
