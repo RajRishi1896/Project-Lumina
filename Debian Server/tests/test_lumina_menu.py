@@ -22,6 +22,17 @@ def test_menu_exposes_operator_actions_and_hotspot_switch():
         "hotspot)",
     ):
         assert expected in text
+    for expected in (
+        "Where should the backup be saved?",
+        "Restore from where?",
+        "choose_backup_destination",
+        "do_restore",
+        "confirm ",
+    ):
+        assert expected in text
+    backup = (ROOT / "backup_hub.sh").read_text(encoding="utf-8")
+    assert 'if [ "$#" -gt 0 ]' in backup
+    assert 'BACKUP_ROOT="$1"' in backup
     setup = (ROOT / "setup_hub.sh").read_text(encoding="utf-8")
     assert "/usr/local/bin/lumina-hub" in setup
     assert "lumina_menu.sh" in setup

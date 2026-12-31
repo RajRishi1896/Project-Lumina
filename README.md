@@ -218,7 +218,7 @@ The first-boot admin login is `admin` with the generated password: `setup_hub.sh
 
 On the hub, `sudo bash ./reset_admin.sh` prompts for a chosen password without echo, revokes the built-in admin's token chains, and restarts the service. It can restore a disabled account while its role remains `admin`. If interrupted or the restart fails, follow its recovery instruction before using the hub.
 
-The operator menu wraps maintenance behind one command: `sudo lumina-hub` opens an interactive menu and also accepts direct subcommands such as `sudo lumina-hub hotspot` (switch to local hotspot only), `sudo lumina-hub reset-admin`, `sudo lumina-hub wifi [SSID]`, `sudo lumina-hub backup`, and `sudo lumina-hub restore <backup>`. `setup_hub.sh` installs the `/usr/local/bin/lumina-hub` launcher.
+The operator menu wraps maintenance behind one command: `sudo lumina-hub` opens an interactive menu and also accepts direct subcommands that ask for needed choices and locations: `sudo lumina-hub hotspot` (confirms local-hotspot-only switch), `sudo lumina-hub wifi` (scans and asks which network), `sudo lumina-hub backup` (asks where to save, including a mounted external drive), and `sudo lumina-hub restore` (lists backups and asks where to restore from). `setup_hub.sh` installs the `/usr/local/bin/lumina-hub` launcher.
 
 ### Production (Debian laptop)
 

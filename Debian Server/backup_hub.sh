@@ -1,8 +1,9 @@
 #!/bin/bash
 # Purpose: Backup the Lumina Hub database and critical small data.
-# Usage:   sudo bash ./backup_hub.sh
-# Args:    None
+# Usage:   sudo bash ./backup_hub.sh [DEST_DIR]
+# Args:    $1 = optional destination directory (default: <hub>/backups).
 # Idempotent: Yes, creates timestamped backup directory each run.
+#            A mounted external drive path can be passed as DEST_DIR.
 # Note:    Uploads (PDFs, videos, ZIM archives) are NOT backed up.
 #          They are large and can be re-uploaded by teachers.
 #          The database, profile icons, and small logs are backed up.
@@ -18,11 +19,27 @@ if ! command -v sqlite3 >/dev/null 2>&1; then
 fi
 
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-BACKUP_ROOT="$HUB_DIR/backups"
-mkdir -p "$BACKUP_ROOT"
-chmod 700 "$BACKUP_ROOT"
-BACKUP_DIR=$(mktemp -d "$BACKUP_ROOT/${TIMESTAMP}_XXXXXX")
-chmod 700 "$BACKUP_DIR"
+if [ "$#" -gt 0 ] && [ -n "${1:-}" ]; then
+    BACKUP_ROOT="$1"
+else
+    BACKUP_ROOT="$HUB_DIR/backups"
+fi
+if ! mkdir -p -- "$BACKUP_ROOT" 2>/dev/null; then
+    echo "[ERROR] Could not create backup destination: $BACKUP_ROOT" >&2
+    exit 1
+fi
+if [ ! -d "$BACKUP_ROOT" ] || [ ! -w "$BACKUP_ROOT" ]; then
+    echo "[ERROR] Backup destination is not a writable directory: $BACKUP_ROOT" >&2
+    exit 1
+fi
+if [ "$BACKUP_ROOT" = "$HUB_DIR/backups" ]; then
+    chmod 700 "$BACKUP_ROOT" 2>/dev/null || true
+fi
+if ! BACKUP_DIR=$(mktemp -d "$BACKUP_ROOT/${TIMESTAMP}_XXXXXX"); then
+    echo "[ERROR] Could not create a backup folder in $BACKUP_ROOT" >&2
+    exit 1
+fi
+chmod 700 "$BACKUP_DIR" 2>/dev/null || true
 
 echo "[INFO] Starting backup to $BACKUP_DIR ..."
 
