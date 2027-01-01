@@ -2,11 +2,16 @@
 from functools import lru_cache
 import secrets
 import threading
-import time
 import bcrypt as bcrypt_lib
-from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, Request
-from app.async_db import db_fetch_one, db_exec, db_run
+from app.async_db import db_fetch_one, db_exec
+from app.session_store import (
+    _cache_get,
+    _cache_put,
+    _is_session_stale,
+    generate_session_token as generate_session_token,
+    invalidate_tokens_for_user as invalidate_tokens_for_user,
+)
 
 # bcrypt is deliberately slow, which is what makes a stolen hash expensive and
 # also what makes a login flood cheap for the attacker: 253 hotspot clients at
@@ -19,74 +24,6 @@ _hash_slots = threading.BoundedSemaphore(_MAX_CONCURRENT_HASHES)
 # OWASP-recommended bcrypt work factor. Raise only after measuring login
 # latency on the target hub; older lower-cost hashes upgrade on next login.
 _BCRYPT_ROUNDS = 12
-
-# ponytail: per-token session cache. Avoids DB hit on every authenticated request.
-# TTL 60s, max 2000 entries. Upgrade to Redis-backed if multi-node.
-_session_cache: dict[str, tuple[dict, float] | tuple[dict, float, str | float | int | None]] = {}
-_SESSION_CACHE_TTL = 60  # seconds
-_SESSION_CACHE_MAX = 2000
-
-
-def _is_expiry_passed(expiry: str | float | int | None, now: float) -> bool:
-    """Return True when a session expiry timestamp or ISO string has passed."""
-    if expiry is None:
-        return False
-    if isinstance(expiry, (int, float)):
-        return now >= float(expiry)
-    try:
-        dt = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return now >= dt.timestamp()
-    except (ValueError, TypeError):
-        return True
-
-
-def _cache_get(token: str) -> dict | None:
-    """Return a cached session dict for ``token``, or None if absent/expired."""
-    entry = _session_cache.get(token)
-    if entry is not None:
-        now = time.time()
-        user = entry[0]
-        cached_at = entry[1]
-        expiry = entry[2] if len(entry) > 2 else user.get("expiry")
-        if (now - cached_at) < _SESSION_CACHE_TTL and not _is_expiry_passed(expiry, now):
-            return user
-    _session_cache.pop(token, None)
-    return None
-
-
-def _cache_put(token: str, user: dict, expiry: str | float | int | None = None):
-    """Store a session in the cache, evicting stale or oldest entries when over the cap."""
-    now = time.time()
-    effective_expiry = expiry if expiry is not None else user.get("expiry")
-    if _is_expiry_passed(effective_expiry, now):
-        _session_cache.pop(token, None)
-        return
-    _session_cache.pop(token, None)
-    _session_cache[token] = (user, now, effective_expiry)
-    if len(_session_cache) > _SESSION_CACHE_MAX:
-        cutoff = now - _SESSION_CACHE_TTL
-        stale = [
-            k for k, v in _session_cache.items()
-            if v[1] < cutoff or _is_expiry_passed(v[2] if len(v) > 2 else v[0].get("expiry"), now)
-        ]
-        for k in stale:
-            _session_cache.pop(k, None)
-        if len(_session_cache) > _SESSION_CACHE_MAX:
-            # ponytail: evict oldest quarter (or enough to bring size within cap)
-            evict_count = max(len(_session_cache) - _SESSION_CACHE_MAX, _SESSION_CACHE_MAX // 4)
-            oldest = sorted(_session_cache.items(), key=lambda item: item[1][1])[:evict_count]
-            for k, _ in oldest:
-                if k != token or len(_session_cache) > _SESSION_CACHE_MAX:
-                    _session_cache.pop(k, None)
-
-
-def _cache_invalidate_user(username: str):
-    """Drop every cached session belonging to ``username``."""
-    to_del = [k for k, v in _session_cache.items() if v[0].get("username") == username]
-    for k in to_del:
-        _session_cache.pop(k, None)
 
 
 def hash_password(password: str) -> str:
@@ -186,23 +123,12 @@ def validate_password_strength(password: str) -> tuple[bool, str]:
     return True, ""
 
 
-def _is_session_stale(dt_str: str | None, minutes: int = 5) -> bool:
-    """Check if a datetime string is older than the given threshold."""
-    if dt_str is None:
-        return True
-    try:
-        dt = datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) - dt > timedelta(minutes=minutes)
-    except (ValueError, TypeError):
-        return True
-
-
 async def _extract_user(request: Request) -> dict:
     """Extract and validate the session token from the incoming request.
 
     Checks the ``lumina_session`` cookie first, then the ``Authorization``
-    header.  Returns a dict with ``username`` and ``role`` on success.
-    Results are cached in-memory for 60 seconds to avoid repeated DB hits.
+    header. Returns a dict with ``username``, ``role``, and
+    ``reset_required`` on success. Results are cached in-memory for 60 seconds.
 
     Raises:
         HTTPException: 401 if no valid session token is found.
@@ -223,9 +149,14 @@ async def _extract_user(request: Request) -> dict:
         return cached
 
     row = await db_fetch_one(
-        "SELECT username, role, last_accessed, expiry FROM sessions WHERE token = ? "
-        "AND role IN ('admin', 'teacher', 'student') AND used = 0 "
-        "AND julianday(expiry) > julianday('now')",
+        "SELECT s.username, s.role, s.last_accessed, s.expiry, "
+        "CASE WHEN s.role = 'student' THEN COALESCE(sc.reset_required, 0) "
+        "ELSE COALESCE(u.reset_required, 0) END AS reset_required "
+        "FROM sessions s "
+        "LEFT JOIN scholars sc ON s.role = 'student' AND sc.id = s.username "
+        "LEFT JOIN users u ON s.role != 'student' AND u.username = s.username "
+        "WHERE s.token = ? AND s.role IN ('admin', 'teacher', 'student') "
+        "AND s.used = 0 AND julianday(s.expiry) > julianday('now')",
         (token,)
     )
     if row:
@@ -235,7 +166,11 @@ async def _extract_user(request: Request) -> dict:
             except Exception:
                 import logging as _log
                 _log.warning("Failed to update last_accessed for token")
-        result = {"username": row["username"], "role": row["role"]}
+        result = {
+            "username": row["username"],
+            "role": row["role"],
+            "reset_required": bool(row["reset_required"]),
+        }
         _cache_put(token, result, row["expiry"])
         request.state._user = result
         return result
@@ -253,6 +188,12 @@ def _log_auth_failure(reason: str, request: Request):
     _log.warning(f"AUTH_FAIL reason={reason} ip={ip} path={request.url.path}")
 
 
+def _reject_reset_pending(user: dict) -> None:
+    """Block normal API use until an administrator-issued reset is completed."""
+    if user.get("reset_required"):
+        raise HTTPException(status_code=403, detail="Password change required before continuing.")  # i18n: user-facing auth error
+
+
 async def verify_teacher(request: Request) -> str:
     """Require teacher or admin role for the current session."""
     user = await _extract_user(request)
@@ -262,6 +203,15 @@ async def verify_teacher(request: Request) -> str:
         if hasattr(request, "client") and request.client:
             ip = request.client.host
         _log.warning(f"PERM_DENIED user={user['username']} role={user['role']} need=teacher ip={ip} path={request.url.path}")
+        raise HTTPException(status_code=403, detail="Teacher privilege required.")  # i18n: user-facing auth error
+    _reject_reset_pending(user)
+    return user["username"]
+
+
+async def verify_teacher_allow_reset(request: Request) -> str:
+    """Require teacher/admin access while the account must change its password."""
+    user = await _extract_user(request)
+    if user["role"] not in ("teacher", "admin"):
         raise HTTPException(status_code=403, detail="Teacher privilege required.")  # i18n: user-facing auth error
     return user["username"]
 
@@ -276,6 +226,7 @@ async def verify_admin(request: Request) -> str:
             ip = request.client.host
         _log.warning(f"PERM_DENIED user={user['username']} role={user['role']} need=admin ip={ip} path={request.url.path}")
         raise HTTPException(status_code=403, detail="Admin privilege required.")  # i18n: user-facing auth error
+    _reject_reset_pending(user)
     return user["username"]
 
 
@@ -289,6 +240,7 @@ async def verify_user(request: Request) -> str:
         Username of the authenticated user.
     """
     user = await _extract_user(request)
+    _reject_reset_pending(user)
     return user["username"]
 
 
@@ -311,70 +263,8 @@ async def can_manage_resource(actor_username: str, owner_username: str | None) -
     return bool(user and user["role"] == "admin")
 
 
-async def generate_session_token(username: str, role: str) -> dict:
-    """Create a session token, refresh token, and persistent key for a user.
-
-    Invalidates any existing cached sessions for this user, then inserts
-    new rows into ``sessions``, ``refresh_tokens``, and ``persistent_keys``.
-    Old sessions beyond the most recent 5 are pruned.
-
-    Args:
-        username: The authenticated user's username.
-        role: The user's role (``admin``, ``teacher``, or ``student``).
-
-    Returns:
-        Dict with ``session_token``, ``refresh_token``, and ``persistent_key``.
-    """
-    _cache_invalidate_user(username)
-    stoken = f"LUMINA_HUB-{secrets.token_urlsafe(32)}"
-    rtoken = f"LUMINA_REF-{secrets.token_urlsafe(32)}"
-    ptoken = f"LUMINA_PER-{secrets.token_urlsafe(32)}"
-
-    def _create_tokens(conn):
-        """Prune old sessions and insert the new session/refresh/persistent rows."""
-        conn.execute("DELETE FROM sessions WHERE username = ? AND rowid NOT IN (SELECT rowid FROM sessions WHERE username = ? ORDER BY rowid DESC LIMIT 5)", (username, username))
-        conn.execute("INSERT INTO sessions (token, username, role, used, expiry) VALUES (?, ?, ?, 0, datetime('now', '+1 day'))", (stoken, username, role))
-        conn.execute("INSERT INTO refresh_tokens (token, username, role, expires_at) VALUES (?, ?, ?, datetime('now', '+7 days'))", (rtoken, username, role))
-        conn.execute("INSERT INTO persistent_keys (token, username, role, expires_at) VALUES (?, ?, ?, datetime('now', '+365 days'))", (ptoken, username, role))
-        conn.commit()
-    await db_run(_create_tokens)
-    return {"session_token": stoken, "refresh_token": rtoken, "persistent_key": ptoken}
-
-
-async def invalidate_tokens_for_user(username: str):
-    """Clear all session, refresh, and persistent tokens for a user.
-
-    Removes cached entries from the in-memory session cache and deletes
-    all token rows from the database, effectively logging the user out.
-
-    Args:
-        username: The user whose tokens should be invalidated.
-    """
-    _cache_invalidate_user(username)
-    def _delete_tokens(conn):
-        """Delete all session/refresh/persistent rows for the user in one transaction."""
-        conn.execute("DELETE FROM sessions WHERE username = ?", (username,))
-        conn.execute("DELETE FROM refresh_tokens WHERE username = ?", (username,))
-        conn.execute("DELETE FROM persistent_keys WHERE username = ?", (username,))
-        conn.commit()
-    await db_run(_delete_tokens)
-    _cache_invalidate_user(username)
-
-
-async def verify_student(request: Request) -> str:
-    """FastAPI dependency that validates the session and enforces student role.
-
-    Composes ``_extract_user`` (shared token extraction + cache) with a
-    student role check and a scholar-exists lookup, so students resolve
-    through the same session path as teachers/admins.
-
-    Returns:
-        The student's username (scholar ID).
-
-    Raises:
-        HTTPException: 401 if not authenticated, not a student, or the
-            scholar account has been deleted.
-    """
+async def _require_student(request: Request) -> dict:
+    """Require a student session whose scholar row still exists."""
     user = await _extract_user(request)
     if user["role"] != "student":
         raise HTTPException(status_code=401, detail="Not authenticated")  # i18n: user-facing auth error
@@ -384,4 +274,17 @@ async def verify_student(request: Request) -> str:
         if not exists:
             raise HTTPException(status_code=401, detail="Account no longer exists.")  # i18n: user-facing auth error
         request.state._scholar_exists = True
+    return user
+
+
+async def verify_student(request: Request) -> str:
+    """Validate a student session and block it while a password reset is pending."""
+    user = await _require_student(request)
+    _reject_reset_pending(user)
+    return user["username"]
+
+
+async def verify_student_allow_reset(request: Request) -> str:
+    """Validate a student session for the password-change endpoint itself."""
+    user = await _require_student(request)
     return user["username"]

@@ -15,13 +15,23 @@ def _clear_bootstrap_file(setup_db):
     Path(BOOTSTRAP_PASSWORD_FILE).unlink(missing_ok=True)
 
 
-def test_first_admin_password_defaults_to_static_lumina2026(tmp_path, monkeypatch):
-    """A fresh hub without overrides uses the documented static default."""
-    path = tmp_path / "admin_bootstrap_password.txt"
+def test_first_admin_password_generates_random_strong_secret(monkeypatch):
+    """A fresh hub without overrides generates a random strong password once."""
+    from app.dependencies import validate_password_strength
+
+    path = Path("data") / "bootstrap-generation-test.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
     monkeypatch.setattr(database_module, "BOOTSTRAP_PASSWORD_FILE", str(path))
     monkeypatch.delenv("LUMINA_ADMIN_PASSWORD", raising=False)
-    assert database_module._first_admin_password() == "lumina2026"
-    assert path.read_text(encoding="utf-8").strip() == "lumina2026"
+    try:
+        first = database_module._first_admin_password()
+        assert first != "lumina2026"
+        assert validate_password_strength(first)[0]
+        assert path.read_text(encoding="utf-8").strip() == first
+        assert database_module._first_admin_password() == first
+    finally:
+        path.unlink(missing_ok=True)
 
 
 @pytest.mark.asyncio
@@ -46,3 +56,24 @@ async def test_admin_changes_bootstrap_password_from_web(admin_client, client):
         "/token", data={"username": "admin", "password": "BrandNew123"}
     )
     assert new_login.status_code == 200
+
+    # A pending admin reset blocks normal APIs but still permits profile
+    # inspection and the forced password-change endpoint.
+    from app.async_db import db_exec
+    from app.session_store import _session_cache
+
+    await db_exec("UPDATE users SET reset_required = 1 WHERE username = 'admin'")
+    _session_cache.clear()
+    blocked = await client.get("/api/admin/admins")
+    assert blocked.status_code == 403
+    me = await client.get("/teacher/me")
+    assert me.status_code == 200 and me.json()["reset_required"] == 1
+    forced = await client.post(
+        "/teacher/force-change-password", json={"new_password": "ForcedNew456"},
+    )
+    assert forced.status_code == 200, forced.text
+    final_login = await client.post(
+        "/token", data={"username": "admin", "password": "ForcedNew456"},
+    )
+    assert final_login.status_code == 200
+    assert final_login.json()["reset_required"] == 0

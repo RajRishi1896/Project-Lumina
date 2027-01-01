@@ -161,7 +161,7 @@ def database_template():
 @pytest.fixture(autouse=True)
 async def setup_db(database_template):
     """Restore an independent DB snapshot and clear per-process caches."""
-    from app.dependencies import _session_cache
+    from app.session_store import _session_cache
     from app.routers.resource_catalog import invalidate_catalog_cache
     import zim_handler
 

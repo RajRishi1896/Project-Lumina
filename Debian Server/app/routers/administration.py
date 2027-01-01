@@ -48,6 +48,11 @@ async def enable_default_admin(data: PasswordResetRequest, admin_user: str = Dep
     hashed = await asyncio.to_thread(hash_password, new_password)
     await db_exec("UPDATE users SET hashed_password = ? WHERE username = 'admin'", (hashed,))
     await invalidate_tokens_for_user("admin")
+    from app.database import BOOTSTRAP_PASSWORD_FILE
+    try:
+        await asyncio.to_thread(os.remove, BOOTSTRAP_PASSWORD_FILE)
+    except OSError:
+        pass
     await audit(action=Action.CHANGE_SETTINGS, username=admin_user, resource_type="account",
                 resource_id="admin", resource_name="default admin", context={"enabled": True})
     return {"status": "success"}

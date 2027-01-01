@@ -7,8 +7,8 @@
 # Args:    --restart clears saved progress and re-runs every step. With no
 #          argument an interrupted setup resumes from the first unfinished
 #          step (completed steps are skipped).
-# Env:     LUMINA_ADMIN_PASSWORD=<password> overrides the admin password;
-#          otherwise the static default is lumina2026 (stored mode 0600).
+# Env:     LUMINA_ADMIN_PASSWORD=<password> overrides the first admin password;
+#          otherwise a random one is generated and stored mode 0600.
 #          LUMINA_SETUP_REMOTE=1 runs setup_remote.sh at the end without
 #          prompting (it may print a Cloudflare login link).
 #          LUMINA_BUILD_APP=0 skips the optional Android build step;
@@ -335,8 +335,8 @@ PY
             echo "[INFO] First admin password set from LUMINA_ADMIN_PASSWORD."
         fi
     elif [ ! -f data/hub.db ]; then
-        ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
-        echo "[INFO] First admin password will be the static default: lumina2026"
+        rm -f data/admin_bootstrap_password.txt
+        echo "[INFO] First admin password will be generated randomly at first start."
     fi
     mark_step admin_password
 fi
@@ -372,51 +372,26 @@ if step_pending banner; then
     mark_step banner
 fi
 
-# Service start, static admin password enforcement, and first-boot wait.
+# Service start and first-boot wait. Existing admin credentials are never
+# rewritten here; use reset_admin.sh for an explicit recovery reset.
 if step_pending service; then
     systemctl daemon-reload
     systemctl enable lumina-banner.timer 2>/dev/null || true
     systemctl stop lumina-hub 2>/dev/null || true
-    # Keep the admin account on the requested static password on every setup
-    # run unless the operator supplied LUMINA_ADMIN_PASSWORD explicitly.
-    if [ -z "${LUMINA_ADMIN_PASSWORD:-}" ] && [ -f data/hub.db ]; then
-        echo "[INFO] Setting the built-in admin password to the static default: lumina2026"
-        if "$HUB_DIR/venv/bin/python" - <<'PY'
-import sqlite3
-from app.dependencies import hash_password
-
-conn = sqlite3.connect("data/hub.db")
-try:
-    row = conn.execute(
-        "SELECT 1 FROM users WHERE username = 'admin' AND role = 'admin'"
-    ).fetchone()
-    if row is not None:
-        conn.execute(
-            "UPDATE users SET hashed_password = ? WHERE username = 'admin'",
-            (hash_password("lumina2026"),),
-        )
-        for table in ("sessions", "refresh_tokens", "persistent_keys"):
-            conn.execute(f"DELETE FROM {table} WHERE username = 'admin'")
-        conn.commit()
-finally:
-    conn.close()
-PY
-        then
-            ( umask 077; printf 'lumina2026\n' > data/admin_bootstrap_password.txt )
-        else
-            echo "[WARNING] Could not update the admin password; use: sudo lumina-hub reset-admin"
-        fi
-    fi
+    WAIT_FOR_BOOTSTRAP=0
+    [ ! -f data/hub.db ] && WAIT_FOR_BOOTSTRAP=1
     systemctl enable lumina-hub 2>/dev/null || true
     systemctl start lumina-hub
     echo "[INFO] Lumina Hub service started"
 
-    # Wait for the service to write the first-boot admin password so the
-    # final summary can print it. There is no known default password.
-    for _ in $(seq 1 20); do
-        [ -f data/admin_bootstrap_password.txt ] && break
-        sleep 1
-    done
+    # A fresh database gets a generated admin password; existing databases
+    # already hold their own credential and need no file wait.
+    if [ "$WAIT_FOR_BOOTSTRAP" = "1" ]; then
+        for _ in $(seq 1 20); do
+            [ -f data/admin_bootstrap_password.txt ] && break
+            sleep 1
+        done
+    fi
     mark_step service
 fi
 

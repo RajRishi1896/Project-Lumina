@@ -92,11 +92,14 @@ void main() async {
         final username = await authService.getLoggedUsername();
         unawaited(ApiClient.autoConfigureRemote(deviceName: username));
       } on DioException catch (e) {
-        // Dio throws on non-2xx: a 401/404 here means the stored account no
-        // longer exists on the hub. The interceptor also force-logs-out on
-        // 401; this keeps the probe's own path correct if it ever fires first.
+        // Dio throws on non-2xx: a 401/404 means the stored account no longer
+        // exists, and a 403 means the hub requires a password reset. Remove
+        // the stuck profile so login can show the reset dialog.
         final code = e.response?.statusCode;
-        if (code == 401 || code == 404) {
+        if (code == 401 || code == 403 || code == 404) {
+          if (code == 403) {
+            await authService.logoutLocal();
+          }
           final navigator = navigatorKey.currentState;
           if (navigator != null) {
             unawaited(routeAfterLogout(navigator, forced: true));

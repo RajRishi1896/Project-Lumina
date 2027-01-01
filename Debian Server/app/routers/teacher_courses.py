@@ -46,8 +46,10 @@ def _assets_dir(course_id: str) -> str:
 async def _ensure_course_exists(course_id: str):
     """Verify the course exists.
 
-    Any authenticated teacher may edit any course; ownership is not
-    enforced (all courses are shared hub content).
+    Courses are shared hub content: any authenticated teacher may manage any
+    course (including archive, publish, export, and delete) so shared courses
+    are not stranded when their creator leaves. Ownership remains enforced for
+    standalone resources, quizzes, flashcard decks, and ZIM archives.
 
     Returns the course row if it exists.
 
@@ -193,8 +195,8 @@ async def create_course(data: CourseCreate, teacher_user: str = Depends(verify_t
 
 
 @router.get("/api/teacher/courses",
-            summary="List own courses", tags=["Teacher Courses"],
-            description="Lists all non-archived courses, ordered by last update. Admins see all courses; teachers see their own.",
+            summary="List teacher courses", tags=["Teacher Courses"],
+            description="Lists non-archived courses, ordered by last update. Admins see all; teachers see courses they created. Courses are shared hub content: any teacher may still manage any course by ID.",
             response_model=list,
             responses={200: {"description": "List of courses"}})
 async def list_courses(teacher_user: str = Depends(verify_teacher)):
@@ -202,7 +204,7 @@ async def list_courses(teacher_user: str = Depends(verify_teacher)):
 
     Includes a resource_count subquery for each course.
     """
-    # Non-admin teachers only see their own courses
+    # Dashboard list stays creator-scoped; shared management works by course ID.
     user_role = await db_fetch_one("SELECT role FROM users WHERE username = ?", (teacher_user,))
     is_admin = user_role and user_role["role"] == "admin"
     if is_admin:
@@ -228,10 +230,7 @@ async def get_course_detail(course_id: str, teacher_user: str = Depends(verify_t
     Raises:
         HTTPException: 404 if the course does not exist.
     """
-    row = await db_fetch_one("SELECT * FROM courses WHERE id = ?", (course_id,))
-    if not row:
-        raise HTTPException(status_code=404, detail="Course not found.")  # i18n: user-facing error message
-    await _ensure_course_exists(course_id)
+    row = await _ensure_course_exists(course_id)
     resources = await db_fetch(
         "SELECT * FROM course_resources WHERE course_id = ? ORDER BY position ASC", (course_id,))
     topics = await db_fetch(

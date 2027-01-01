@@ -16,12 +16,14 @@ PAIRING_TTL_SECONDS = 300
 _CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _pairings: dict[str, float] = {}
 _key_cache: dict[str, str] = {}
+_revoked_ids: set[str] = set()
 
 
 def reset_cache() -> None:
-    """Forget cached device keys and outstanding pairing codes."""
+    """Forget cached device keys, revocations, and outstanding pairing codes."""
     _pairings.clear()
     _key_cache.clear()
+    _revoked_ids.clear()
 
 
 def create_pairing_code() -> tuple[str, int]:
@@ -60,6 +62,8 @@ async def redeem_pairing_code(code: str, device_name: str) -> dict | None:
 
 async def device_key(device_id: str) -> str | None:
     """Return the signing key for an active device, or None when revoked."""
+    if device_id in _revoked_ids:
+        return None
     cached = _key_cache.get(device_id)
     if cached is not None:
         return cached
@@ -67,7 +71,7 @@ async def device_key(device_id: str) -> str | None:
         "SELECT device_key FROM remote_devices WHERE id = ? AND revoked = 0",
         (device_id,),
     )
-    if row is None:
+    if row is None or device_id in _revoked_ids:
         return None
     _key_cache[device_id] = row["device_key"]
     return row["device_key"]
@@ -82,9 +86,11 @@ async def list_devices() -> list[dict]:
 
 
 async def revoke_device(device_id: str) -> bool:
-    """Revoke one device and drop its cached key."""
+    """Revoke one device and drop its cached key after the DB update."""
+    _revoked_ids.add(device_id)
     _key_cache.pop(device_id, None)
     await db_exec("UPDATE remote_devices SET revoked = 1 WHERE id = ?", (device_id,))
+    _key_cache.pop(device_id, None)
     row = await db_fetch_one("SELECT revoked FROM remote_devices WHERE id = ?", (device_id,))
     return row is not None and bool(row["revoked"])
 

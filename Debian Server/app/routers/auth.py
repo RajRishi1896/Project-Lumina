@@ -54,8 +54,8 @@ def _check_rate_limit(request: Request, username: str | None = None):
         _enforce_bucket(_account_key(username), _MAX_ACCOUNT_ATTEMPTS, _ACCOUNT_WINDOW, now)
 
 
-def _record_failed_login(request: Request, username: str | None = None):
-    """Record a failed login attempt per IP and per account."""
+def _record_attempt(request: Request, username: str | None = None):
+    """Record an auth attempt per IP and optional account."""
     ip = request_client_ip(request)
     now = time.time()
     # ponytail: cap dict size; drop oldest entries if over limit
@@ -71,6 +71,11 @@ def _record_failed_login(request: Request, username: str | None = None):
         attempts = _login_attempts.get(key, [])
         attempts.append(now)
         _login_attempts[key] = attempts
+
+
+def _record_failed_login(request: Request, username: str | None = None):
+    """Record a failed login attempt per IP and per account."""
+    _record_attempt(request, username)
 
 
 def _clear_account_failures(username: str):
@@ -145,6 +150,7 @@ async def register_scholar(scholar: ScholarReg, request: Request):
         HTTPException 400: If the password fails strength validation or registration otherwise fails.
     """
     _check_rate_limit(request)
+    _record_attempt(request)
     display_name = scholar.name or scholar.username
     grade_val = scholar.grade or "General"
 

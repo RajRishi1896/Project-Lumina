@@ -14,22 +14,30 @@ from app.remote import devices, rooms, state, tokens
 
 @pytest.fixture(autouse=True)
 def remote_isolation(setup_db):
-    """Keep identity, device, and room caches inside the per-test workspace."""
+    """Keep identity, device, room, and replay caches inside the per-test workspace."""
     state.reset()
     devices.reset_cache()
     rooms.reset()
+    tokens.reset_cache()
     yield
     state.reset()
     devices.reset_cache()
     rooms.reset()
+    tokens.reset_cache()
 
 
 def test_token_binds_method_path_and_query():
     token = tokens.issue("DEV-abc", "secret", "GET", "/remote/status", "a=1")
-    assert tokens.verify(token, "secret", "GET", "/remote/status", "a=1") == "DEV-abc"
     assert tokens.verify(token, "secret", "GET", "/remote/status", "a=2") is None
     assert tokens.verify(token, "secret", "POST", "/remote/status", "a=1") is None
     assert tokens.verify(token, "wrong", "GET", "/remote/status", "a=1") is None
+    assert tokens.verify(token, "secret", "GET", "/remote/status", "a=1") == "DEV-abc"
+    assert tokens.verify(token, "secret", "GET", "/remote/status", "a=1") is None
+
+    # Native players reuse one media header across Range requests and seeks.
+    media_token = tokens.issue("DEV-abc", "secret", "GET", "/files/lesson.mp4")
+    assert tokens.verify(media_token, "secret", "GET", "/files/lesson.mp4") == "DEV-abc"
+    assert tokens.verify(media_token, "secret", "GET", "/files/lesson.mp4") == "DEV-abc"
 
 
 

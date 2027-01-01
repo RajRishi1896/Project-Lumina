@@ -25,7 +25,12 @@ async def get_similar_courses(student_id: str = Depends(verify_student)):
     Returns:
         List of dicts with course_id and similar_course_id for all links.
     """
-    rows = await db_fetch("SELECT course_id, similar_course_id, created_by, created_at FROM similar_courses")
+    rows = await db_fetch(
+        "SELECT sc.course_id, sc.similar_course_id, sc.created_by, sc.created_at "
+        "FROM similar_courses sc "
+        "JOIN courses src ON src.id = sc.course_id AND src.published = 1 "
+        "JOIN courses dst ON dst.id = sc.similar_course_id AND dst.published = 1"
+    )
     return [
         {"course_id": r["course_id"], "similar_course_id": r["similar_course_id"],
          "created_by": r["created_by"], "created_at": r["created_at"]}
@@ -133,7 +138,9 @@ async def get_course_detail(course_id: str, student_id: str = Depends(verify_stu
     )
 
     similar = await db_fetch(
-        "SELECT sc.similar_course_id, c.title, c.subject, c.grade FROM similar_courses sc JOIN courses c ON c.id = sc.similar_course_id WHERE sc.course_id = ?",
+        "SELECT sc.similar_course_id, c.title, c.subject, c.grade FROM similar_courses sc "
+        "JOIN courses c ON c.id = sc.similar_course_id AND c.published = 1 "
+        "WHERE sc.course_id = ?",
         (course_id,)
     )
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.async_db import db_exec, db_fetch_one
 from app.models import StatusResponse, PasswordResetRequest, TeacherChangePasswordRequest, TeacherForceChangePasswordRequest
 from app.dependencies import (hash_password, verify_password, validate_password_strength,
-                               verify_teacher, verify_admin, invalidate_tokens_for_user)
+                               verify_teacher_allow_reset, verify_admin, invalidate_tokens_for_user)
 from app.audit import audit, Action
 
 router = APIRouter()
@@ -17,7 +17,7 @@ router = APIRouter()
              description="Changes the authenticated teacher's or admin's password after verifying the current password.",
              tags=["Teacher"],
              responses={400: {"description": "Incorrect password, weak password, or update failed"}, 401: {"description": "Unauthorized"}, 422: {"description": "Missing or invalid request fields"}})
-async def change_password(data: TeacherChangePasswordRequest, teacher_user: str = Depends(verify_teacher)):
+async def change_password(data: TeacherChangePasswordRequest, teacher_user: str = Depends(verify_teacher_allow_reset)):
     """Change the authenticated user's password.
 
     Args:
@@ -56,7 +56,7 @@ async def change_password(data: TeacherChangePasswordRequest, teacher_user: str 
              description="Changes password when reset_required is set (used for first-login forced password reset).",
              tags=["Teacher"],
              responses={400: {"description": "Reset not required, weak password, or update failed"}, 401: {"description": "Unauthorized"}, 422: {"description": "Missing or invalid request fields"}})
-async def force_change_password(data: TeacherForceChangePasswordRequest, teacher_user: str = Depends(verify_teacher)):
+async def force_change_password(data: TeacherForceChangePasswordRequest, teacher_user: str = Depends(verify_teacher_allow_reset)):
     """Force a password change when reset is required.
 
     Args:

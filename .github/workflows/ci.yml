@@ -59,6 +59,8 @@ jobs:
           for script in Debian\ Server/static/js/*.js; do
             node --check "$script"
           done
+      - name: Check Worker URL construction
+        run: node --test cloudflare-worker/test/*.test.mjs
       - name: Check shell script syntax
         run: |
           for script in Debian\ Server/*.sh; do

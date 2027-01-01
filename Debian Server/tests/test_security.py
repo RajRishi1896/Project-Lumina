@@ -1,7 +1,7 @@
 """Security regression tests for audit findings.
 
-Covers: teacher-only course operations (suggest-similar auth, course
-detail ownership), admin-only scholar deletion and subject deletion,
+Covers: teacher-only course operations (suggest-similar auth and shared
+course management), admin-only scholar deletion and subject deletion,
 and session invalidation on student password reset.
 """
 import base64
@@ -167,6 +167,21 @@ async def test_reset_password_uses_typed_value_and_kills_old_sessions(client):
     resp = await client.post("/student/token", json={"username": "stud_reset", "password": "FreshPass456"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["reset_required"] is True
+    pending_token = resp.json()["token"]
+    blocked = await client.get("/student/profile", headers=_auth(pending_token))
+    assert blocked.status_code == 403
+    assert "Password change required" in blocked.json()["detail"]
+    changed = await client.post(
+        "/student/change-password",
+        json={"new_password": "FreshPass789"},
+        headers=_auth(pending_token),
+    )
+    assert changed.status_code == 200, changed.text
+    final_login = await client.post(
+        "/student/token", json={"username": "stud_reset", "password": "FreshPass789"},
+    )
+    assert final_login.status_code == 200, final_login.text
+    assert final_login.json()["reset_required"] is False
 
 
 
@@ -199,6 +214,27 @@ async def test_expired_zulu_session_and_one_time_tokens_are_rejected(client):
     assert (await client.post(
         "/student/renew-session", json={"persistent_key": persistent_key},
     )).status_code == 401
+
+    # New logins cap all three token tables at five rows; older keys stop working.
+    from app.dependencies import generate_session_token
+
+    tokens_issued = [
+        await generate_session_token("stud_token_cap", "student")
+        for _ in range(7)
+    ]
+    for table in ("sessions", "refresh_tokens", "persistent_keys"):
+        rows = await _fetch_rows(
+            f"SELECT token FROM {table} WHERE username = ?", ("stud_token_cap",),
+        )
+        assert len(rows) == 5, table
+    assert (await client.post(
+        "/student/renew-session",
+        json={"persistent_key": tokens_issued[0]["persistent_key"]},
+    )).status_code == 401
+    assert (await client.post(
+        "/student/renew-session",
+        json={"persistent_key": tokens_issued[-1]["persistent_key"]},
+    )).status_code == 200
 
 
 

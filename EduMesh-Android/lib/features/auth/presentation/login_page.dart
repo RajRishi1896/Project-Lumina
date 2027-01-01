@@ -345,7 +345,11 @@ class _LoginPageState extends ConsumerState<LoginPage>
     newPwdController.dispose();
     confirmPwdController.dispose();
 
-    if (result == null || !mounted) return;
+    if (!mounted) return;
+    if (result == null) {
+      await AuthService().logout();
+      return;
+    }
 
     setState(() => _isLoading = true);
     try {

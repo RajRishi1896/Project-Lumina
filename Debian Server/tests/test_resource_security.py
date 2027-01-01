@@ -1,5 +1,5 @@
-"""Security tests: resource editing/deletion, course export ownership,
-and auth gating on quiz-resource endpoints."""
+"""Security tests: resource editing/deletion, shared course management,
+archived-file visibility, and auth gating on quiz-resource endpoints."""
 import os
 import uuid
 
@@ -113,6 +113,33 @@ async def test_teacher_ownership_enforced_on_edit_and_delete(client, admin_clien
     response = await client.delete(f"/teacher/zim/{archive_id}", headers=_auth(token_a))
     assert response.status_code == 200, response.text
 
+    # Courses are shared hub content: another teacher may still manage,
+    # export, or archive a course after its creator leaves.
+    course_id = f"CRS-{uuid.uuid4().hex[:12]}"
+    await db_exec(
+        "INSERT INTO courses (id, title, teacher_username, published) VALUES (?, 'Shared course', ?, 0)",
+        (course_id, teacher_a),
+    )
+    assert (await client.get(
+        f"/api/teacher/courses/{course_id}", headers=_auth(token_b),
+    )).status_code == 200
+    assert (await client.put(
+        f"/api/teacher/courses/{course_id}",
+        json={"title": "Shared edit", "subject": "General", "grade": 5, "language": "en"},
+        headers=_auth(token_b),
+    )).status_code == 200
+    assert (await client.post(
+        f"/api/teacher/courses/{course_id}/topics",
+        json={"title": "Shared topic"},
+        headers=_auth(token_b),
+    )).status_code == 200
+    assert (await client.get(
+        f"/api/teacher/courses/{course_id}/export", headers=_auth(token_b),
+    )).status_code == 200
+    assert (await client.delete(
+        f"/api/teacher/courses/{course_id}", headers=_auth(token_b),
+    )).status_code == 200
+
 
 async def test_soft_deleted_resource_cannot_be_downloaded_from_raw_file_routes(
         client, admin_client):
@@ -141,6 +168,44 @@ async def test_soft_deleted_resource_cannot_be_downloaded_from_raw_file_routes(
         response = await client.get(route)
         assert response.status_code == 200, f"{route}: {response.status_code}"
         assert response.content == apk_content
+
+    # Course files are public only while the course is published.
+    cid = f"CRS-{uuid.uuid4().hex[:12]}"
+    course_resource_id = f"CRS-RES-{uuid.uuid4().hex[:8]}"
+    await db_exec(
+        "INSERT INTO courses (id, title, teacher_username, published) VALUES (?, 'Live course', 'admin', 1)",
+        (cid,),
+    )
+    await db_exec(
+        "INSERT INTO course_resources (id, course_id, resource_type, title, filename, position) "
+        "VALUES (?, ?, 'textbook', 'Lesson', 'lesson.pdf', 0)",
+        (course_resource_id, cid),
+    )
+    course_dir = os.path.join(UPLOAD_DIR, "courses", cid, "resources")
+    os.makedirs(course_dir, exist_ok=True)
+    with open(os.path.join(course_dir, "lesson.pdf"), "wb") as lesson:
+        lesson.write(b"published lesson bytes")
+    from app.routers.media import THUMBNAILS_DIR
+
+    os.makedirs(THUMBNAILS_DIR, exist_ok=True)
+    with open(os.path.join(THUMBNAILS_DIR, f"{course_resource_id}_previews.jpg"), "wb") as sprite:
+        sprite.write(b"cached sprite")
+    course_routes = (
+        f"/files/courses/{cid}/resources/lesson.pdf",
+        f"/api/stream/courses/{cid}/resources/lesson.pdf",
+    )
+    for route in course_routes:
+        assert (await client.get(route)).status_code == 200, route
+    assert (await admin_client.get(
+        f"/api/video/previews/{course_resource_id}/sprite",
+    )).status_code == 200
+    await db_exec("UPDATE courses SET published = -1 WHERE id = ?", (cid,))
+    for route in course_routes:
+        assert (await client.get(route)).status_code == 404, route
+    assert (await client.get(f"/api/thumbnail/{course_resource_id}")).status_code == 404
+    assert (await admin_client.get(
+        f"/api/video/previews/{course_resource_id}/sprite",
+    )).status_code == 404
 
 
 

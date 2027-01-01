@@ -22,10 +22,10 @@ echo "  username: admin"
 if [ -s "$SCRIPT_DIR/data/admin_bootstrap_password.txt" ]; then
     echo "  password: $(cat "$SCRIPT_DIR/data/admin_bootstrap_password.txt")"
     echo ""
-    echo "  Static default is lumina2026. Changing it in Settings deletes the"
-    echo "  file this line reads."
+    echo "  This is the first-login password. Changing it in Settings"
+    echo "  deletes the file this line reads."
 else
-    echo "  password: the one you set yourself (default password already replaced)"
+    echo "  password: the one you set yourself (first-login password already replaced)"
 fi
 echo ""
 echo "Student instructions:"

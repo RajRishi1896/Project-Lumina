@@ -177,7 +177,7 @@ async def lifespan(application: FastAPI):
                     conn.execute("DELETE FROM persistent_keys WHERE expires_at < datetime('now')")
                     conn.commit()
                 await db_run(_prune_sessions)
-                from app.dependencies import _session_cache
+                from app.session_store import _session_cache
                 _session_cache.clear()
             except Exception:
                 logging.exception("Session pruning failed")

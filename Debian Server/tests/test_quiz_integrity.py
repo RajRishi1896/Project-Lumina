@@ -220,6 +220,10 @@ async def test_files_mount_blocks_quiz_answer_keys(client):
     """/files must 404 quiz answer-key JSON at any depth; other files serve."""
     cid = str(uuid.uuid4())
     rid = str(uuid.uuid4())
+    await db_exec(
+        "INSERT INTO courses (id, title, teacher_username, published) VALUES (?, 'Files course', 'admin', 1)",
+        (cid,),
+    )
 
     # The /files mount serves ./uploads relative to the server CWD (not the
     # test temp UPLOAD_DIR), so seed the block test there and clean up.

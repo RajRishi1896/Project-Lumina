@@ -112,7 +112,11 @@ async def _resolve_resource(resource_id: str):
     table = "resources"
     if not row:
         row = await db_fetch_one(
-            "SELECT id, course_id, filename, resource_type, duration_seconds FROM course_resources WHERE id = ?", (resource_id,))
+            "SELECT cr.id, cr.course_id, cr.filename, cr.resource_type, cr.duration_seconds "
+            "FROM course_resources cr JOIN courses c ON c.id = cr.course_id "
+            "WHERE cr.id = ? AND c.published = 1",
+            (resource_id,),
+        )
         table = "course_resources"
     if not row:
         return None, None, None
@@ -248,6 +252,9 @@ async def video_preview_sprite(resource_id: str, user: str = Depends(verify_user
     Raises:
         HTTPException 404: If no sprite sheet exists yet.
     """
+    row, _table, _file_path = await _resolve_resource(resource_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Resource not found")
     sprite_path = os.path.join(THUMBNAILS_DIR, f"{resource_id}_previews.jpg")
     if not await asyncio.to_thread(os.path.exists, sprite_path):
         raise HTTPException(status_code=404, detail="Sprite not found")  # i18n: user-facing error message

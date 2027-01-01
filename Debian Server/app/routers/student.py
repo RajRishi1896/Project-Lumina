@@ -15,6 +15,7 @@ from app.dependencies import (
     validate_password_strength,
     verify_password,
     verify_student,
+    verify_student_allow_reset,
     verify_user,
 )
 from app.models import (
@@ -113,7 +114,7 @@ async def get_profile_icon(scholar_id: str, user: str = Depends(verify_user)):
 
 
 @router.post("/student/change-password", response_model=StatusResponse, summary="Change student password", description="Changes the student's password. When reset_required is set, old password is not needed. Otherwise verifies the current password. Clears the reset-required flag on success.", tags=["Auth", "Profile"], responses={200: {"description": "Password changed successfully"}, 400: {"description": "Incorrect current password, password not set, or change failed"}})
-async def student_change_password(data: StudentChangePasswordRequest, student_id: str = Depends(verify_student), request: Request = None):
+async def student_change_password(data: StudentChangePasswordRequest, student_id: str = Depends(verify_student_allow_reset), request: Request = None):
     """Change a student's password and invalidate prior sessions."""
     try:
         row = await db_fetch_one("SELECT hashed_password, reset_required FROM scholars WHERE id = ?", (student_id,))

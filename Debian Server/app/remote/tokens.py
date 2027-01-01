@@ -20,6 +20,13 @@ TOKEN_TTL_SECONDS = 300
 MEDIA_TTL_SECONDS = 6 * 60 * 60
 _MEDIA_PREFIXES = ("/files/", "/api/thumbnail/", "/zim/asset", "/zim/thumbnail")
 _VERSION = "v1"
+_MAX_SEEN_NONCES = 4096
+_seen_nonces: dict[tuple[str, str], float] = {}
+
+
+def reset_cache() -> None:
+    """Forget consumed nonces between tests or process resets."""
+    _seen_nonces.clear()
 
 
 def _ttl_for(path: str) -> int:
@@ -66,15 +73,35 @@ def parse(token: str) -> tuple[str, str, str, str] | None:
 
 def verify(token: str, key: str, method: str, path: str,
            query: str = "") -> str | None:
-    """Return the device ID when the token matches this request, else None."""
+    """Validate a signed request; API tokens are single-use, media may repeat."""
     parsed = parse(token)
     if parsed is None:
         return None
     device_id, timestamp, nonce, signature = parsed
-    age = abs(time.time() - int(timestamp))
-    if age > _ttl_for(path):
+    now = time.time()
+    ttl = _ttl_for(path)
+    timestamp_value = int(timestamp)
+    if abs(now - timestamp_value) > ttl:
         return None
     expected = _signature(key, device_id, timestamp, nonce, method, path, query)
     if not hmac.compare_digest(expected, signature):
         return None
+    # Native media players reuse one header for Range requests, seeking, and
+    # retries, so read-only media tokens stay repeatable within their TTL.
+    if path.startswith(_MEDIA_PREFIXES):
+        return device_id
+
+    nonce_key = (device_id, nonce)
+    previous_expiry = _seen_nonces.get(nonce_key)
+    if previous_expiry is not None and previous_expiry > now:
+        return None
+    if len(_seen_nonces) >= _MAX_SEEN_NONCES:
+        for seen_key, expires in tuple(_seen_nonces.items()):
+            if expires <= now:
+                _seen_nonces.pop(seen_key, None)
+        if len(_seen_nonces) >= _MAX_SEEN_NONCES:
+            # ponytail: bounded replay cache; evicting the oldest lets a
+            # paired-device flood reopen a replay window. Raise only if needed.
+            _seen_nonces.pop(next(iter(_seen_nonces)), None)
+    _seen_nonces[nonce_key] = max(now, float(timestamp_value)) + ttl
     return device_id

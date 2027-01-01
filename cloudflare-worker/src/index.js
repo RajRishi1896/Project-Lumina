@@ -60,8 +60,20 @@ function validate(record, schoolId) {
   return null;
 }
 
+// Build the upstream URL by assigning pathname/search on the validated tunnel
+// origin. Concatenating them into new URL(...) treats "//host" as a new origin.
+export function buildUpstreamUrl(tunnelUrl, pathname, search) {
+  const target = new URL(tunnelUrl);
+  target.pathname = pathname;
+  target.search = search;
+  return target;
+}
+
 // Reverse-proxy a non-API request to the newest published tunnel URL.
 async function proxyToHub(request, env, url) {
+  if (url.pathname.startsWith("//")) {
+    return json({ error: "invalid_path" }, 400);
+  }
   const listing = await env.LUMINA_KV.list({ prefix: KEY_PREFIX, limit: 1 });
   if (!listing.keys.length) {
     return json({ error: "hub_offline", detail: "No hub is currently published." }, 503);
@@ -73,7 +85,7 @@ async function proxyToHub(request, env, url) {
   }
 
   const tunnelOrigin = new URL(tunnelUrl);
-  const target = new URL(url.pathname + url.search, tunnelOrigin);
+  const target = buildUpstreamUrl(tunnelUrl, url.pathname, url.search);
   const headers = new Headers(request.headers);
   headers.delete("host");
   const init = { method: request.method, headers, redirect: "manual" };

@@ -15,6 +15,7 @@ from app.dependencies import (
     validate_password_strength,
     verify_admin,
     verify_teacher,
+    verify_teacher_allow_reset,
 )
 from app.models import (
     DepartmentUpdate,
@@ -252,7 +253,7 @@ async def delete_teacher_profile(username: str, request: Request = None, admin_u
             description="Returns the profile of the currently authenticated teacher or admin.",
             tags=["Teacher"],
             responses={401: {"description": "Unauthorized"}})
-async def get_teacher_me(teacher_user: str = Depends(verify_teacher)):
+async def get_teacher_me(teacher_user: str = Depends(verify_teacher_allow_reset)):
     """Get the profile of the authenticated user.
 
     Returns:

@@ -48,12 +48,9 @@ async def reset_admin_password(
     This replaces the ``DISABLED`` sentinel when present, but refuses to
     change a built-in account whose role is no longer ``admin``.
     """
-    from app.database import DEFAULT_ADMIN_PASSWORD
-
-    if password != DEFAULT_ADMIN_PASSWORD:
-        valid, reason = validate_password_strength(password)
-        if not valid:
-            raise ValueError(reason)
+    valid, reason = validate_password_strength(password)
+    if not valid:
+        raise ValueError(reason)
 
     password_hash = await asyncio.to_thread(hash_password, password)
 

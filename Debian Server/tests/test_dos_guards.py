@@ -42,7 +42,21 @@ async def test_remote_flood_is_limited_before_the_token_check():
             )).status_code
             for _ in range(205)
         ]
-    assert 429 in statuses, "the remote guard answered every request without a limit"
+        assert 429 in statuses, "the remote guard answered every request without a limit"
+
+        # Registration attempts are recorded and throttled; weak-password
+        # failures still consume the bucket, so the 11th attempt is refused.
+        for index in range(10):
+            weak = await local.post(
+                "/register",
+                json={"username": f"reg-limit-{index}", "password": "weakpass"},
+            )
+            assert weak.status_code == 400, weak.text
+        blocked = await local.post(
+            "/register",
+            json={"username": "reg-limit-final", "password": "weakpass"},
+        )
+        assert blocked.status_code == 429, blocked.text
 
 
 
